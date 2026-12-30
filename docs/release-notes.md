@@ -39,8 +39,10 @@ it.
   the time the session gives it; every change it keeps is measured again by the session before it counts, committed
   on the branch and merged into the integration branch as a specialist's is. The word `engine` asks for the
   engine: the checkout `HYPERLOOM_ENGINE_ROOT` names, else the folder `hyperloom/campaign` of a clone, when there is
-  an engine in it; an agent of your own in a folder named `engine` is now given as `./engine`. An installed wheel
-  carries no engine, and a session asked for the engine where none is
+  an engine in it; an agent of your own in a folder named `engine` is now given as `./engine`. The wheel carries
+  the engine, without its tests, in the folder `hyperloom/campaign` where its packages are installed, so a
+  `pip install` is enough and there is nothing to clone and no variable to set. A session asked for the engine
+  where none is
   found, or by an installation that declares no adapter for it, is refused as a usage error, and so is a
   `run --resume` of such a session there. Hyperloom
   now declares the engine's adapter itself (entry-point group `hyperloom_multibranch.component_agents`): before, no
@@ -158,6 +160,19 @@ it.
   unless the baseline was measured more than once.
 
 ### Changed
+
+- **FINAL measures the root again beside its candidates, and the gain it reports is over the higher of that value and
+  the baseline.** **Breaking** for a reader of `gain_pct` (see
+  [Upgrade](reference/upgrade.md#required-a-reader-of-a-session-s-final-gain-reads-it-over-the-higher-of-two-root-values)).
+  The gain was over the baseline PRELUDE measured hours earlier, so a baseline that was measured too low was reported
+  as a gain. FINAL now cold-starts the root once, in the same queue as its candidates, and `MB-report.md` gives both
+  values. FINAL takes one root test longer; an AgentX test at the default trace window takes 75 to 90 minutes.
+
+- **The Recipe KB is given the gain FINAL reports.** CLOSE wrote the gain over PRELUDE's baseline, so one that was
+  measured too low raised the gain of the record, and an AgentX champion is chosen by its gain. An AgentX record's
+  `candidate_interactivity` and `baseline_interactivity` are the two values that gain compares. When FINAL could not
+  measure the root, an InferenceX record is written without its gain and an AgentX one is not written
+  (`root_not_measured`). A record an earlier session wrote keeps its gain.
 
 - **`--max-branches` defaults to 1 for every way of starting a session.** **Breaking** for `python -m
   hyperloom.cli.session run`, which opened four branches without the option and now opens one; `hyperloom run` is
@@ -306,8 +321,7 @@ it.
   (`host_setup/assets/install.sh`) among them; the pages of the `hyperloom-setup`
   and `hyperloom-run` skills are in `hyperloom/skills/`; and a checkout is
   installed again after it is updated. The inference suite's package is in
-  `hyperloom/tools/bench-config-mgr/`, and the sealed runner's lock with it
-  (`hyperloom/tools/bench-config-mgr/inference_suite/runner.lock`). KernelForge's package is in
+  `hyperloom/tools/bench-config-mgr/`. KernelForge's package is in
   `hyperloom/libs/kernelforge/`, its packaged examples with it (`hyperloom/libs/kernelforge/examples/`), and
   `hyperloom_common` is beside it in `hyperloom/libs/`. The folders that were at the top of `examples/` for a
   session of the program (`custom-workload`, `multibranch-agent-launch` and the three demo skills) are in
@@ -326,6 +340,33 @@ it.
   an agent given with `--autonomous-agent`, GEAK's among them, is imported without `HF_TOKEN`, whose value is written
   down nowhere, and without `GSM8K_MIN` and `GSM8K_LIMIT`, which the branch log names as left out. Before, an agent
   that reported one of them in its accepted environment had it imported as part of its change.
+
+- **A profile test runs alone.** The toolbox's queue starts a `profile` test only when no test runs and starts nothing
+  beside it: from when its turn comes the tests of its priority or a lower one wait for it, and a test of a higher
+  priority still goes first. A profiled server keeps what it records in the host's memory until it has written its
+  trace, and beside another test's server it took the host to its memory limit. PRELUDE lasts longer by the root
+  profile, which runs before or after the baseline tests and not beside them. In EXPLORE every profile a branch asks for
+  keeps the other test slots empty for its length, and for as long as the tests running at its turn take to end, so a
+  session runs fewer tests the more profiles its branches ask for. The queue is held for a profile only while it is
+  expected to end by its branch's deadline when started as those tests end; one that is not is withdrawn at its turn
+  as `test_after_deadline`, and the tests behind it start. A profile of a branch with no deadline, the integration
+  head's, is held to the latest deadline any branch has, when exploration ends; the head it was withdrawn from stays
+  unprofiled, which the decision log records as `integration head not profiled: its profile was withdrawn`. A running
+  test is expected to take as long as the longest test of its kind that succeeded so far (of any kind, while none of
+  its kind has), from when it started, and one that has run longer than that to take as long again.
+  The queue looks again with every tick of EXPLORE, so a hold taken behind a test that then runs longer than any
+  before it is given up at the next look. It remains an expectation: after such a test, a queued test that takes
+  longer than the profile, by more than the time the profile had to spare, is withdrawn too, and a profile of whose
+  kind no test has finished is not checked against the deadline. A test that waits out an infrastructure retry still
+  counts as running: a profile whose turn has come waits for that test's last attempt, and the queue with it. While a
+  profile runs or waits at its turn `idle_test_slots` and `free_test_slots` read 0; the judge's prompt says so, so the
+  `judge_prompt` version in `policy_versions` changes. When EXPLORE ends, the integration head's profile is taken back
+  before a merge waiting for its confirm gets its time, so the confirm does not wait behind the profile. A profile whose
+  replay client failed while its `/stop_profile` went unanswered for the request's ten minutes now ends as the
+  infrastructure failure `profiler_stop_timed_out: /stop_profile: timed out`; it is retried once, in a fresh sandbox,
+  and one that fails so again ends `measurement_failed`. Before, it read as an unclear `no_known_signature`, and when
+  its rerun failed the same way the profiled commit was recorded `candidate_failed`. A client that failed more than a
+  minute after that wait is still left to the logs.
 
 ### Removed
 
@@ -427,6 +468,14 @@ it.
 
 ### Resolved Issues
 
+- **Staging the load tools no longer changes the Python that serves.** `install.sh` and
+  `python -m inference_suite.staging stage` installed lm-eval and its whole dependency tree into the interpreter they
+  ran under, which moved packages the framework needs: with the vLLM 0.35.0 image, `vllm serve` then exited because
+  `transformers` refused the `huggingface-hub` it found. lm-eval is now staged into an environment of its own in the
+  tool cache, as the AgentX harness is, and rounds and the engine's GSM8K check run it from there. A tool cache staged
+  before is staged again once. See
+  [Upgrade](reference/upgrade.md#required-lm-eval-is-staged-into-an-environment-of-its-own).
+
 - **`hyperloom setup`, `check` and the session commands start in a clean Python.** In a workspace where the wheel was
   installed with `pip install ... --target .` into a Python without PyYAML or packaging, `hyperloom setup` and
   `hyperloom check` exited with `ModuleNotFoundError: No module named 'yaml'` before doing anything: setup imports
@@ -443,6 +492,21 @@ it.
   runs a third test and clears the speed refusals if two of the three runs keep every applicable guard. A request
   completion, power or accuracy failure still prevents acceptance. A FINAL cut before the third test ended, or in a
   leg too short for it, runs that test alone when it goes on, on the same node and against the same record.
+- **A source change is kept on an image that installs a release.** A release's version names no commit
+  (`0.35.0+rocm101`, `0.1.30.post2`), so a session could not label a change to a framework's or aiter's source and
+  left aiter out of the specialists' source base. It now takes the `HEAD` of the checkout the package is installed in
+  place from, else the commit of the tag `v<version>` in its upstream repository, each only when the source files
+  that commit holds of the package, and of aiter's `csrc` and `hsa`, are installed unchanged (aiter's tuned tables,
+  the `.csv` files below `aiter/configs`, aside). The tag is read once per component by `git ls-remote` and
+  `git fetch` over https, with 30 s allowed for each command. A read that fails at once (a name that does not
+  resolve, a refused connection) is made again, up to three reads 2 s apart; one whose command runs into the 30 s is
+  not, so a host that does not answer delays the session's start by 30 s, or by up to a minute when only the fetch
+  hangs. The read takes a proxy from the environment (`https_proxy` and the like) and checks the server against the
+  system's certificate store; git's own configuration (`http.proxy`, `http.sslCAInfo`) and the `GIT_*` variables
+  (`GIT_SSL_CAINFO`) are not read. On a host that cannot reach the repository the session goes on as before, and a
+  `WARNING`, `<package path> names no upstream commit: ...`, says why. A
+  `component_layout` entry of the rule pack may add `repository` and `tuned`, both optional; see
+  [Upgrade](reference/upgrade.md#recommended-the-shipped-rule-pack-is-version-33).
 
 ## Hyperloom 1.3.0 release
 

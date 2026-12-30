@@ -5,7 +5,7 @@
 
 A session publishes it before its toolbox is built, never at import time and never in a runner: the staging of the
 ``inference_suite`` this interpreter imports (:func:`publish_own_inference_suite`), run as ``python -m
-inference_suite publish``. It downloads the pinned CPython build and the client lock's wheels, verifies both by
+inference_suite publish``. It downloads the pinned CPython build and the client locks' files, verifies both by
 sha256, fetches InferenceX at its pin, and publishes the staging by rename under its staging key
 (:func:`inference_suite.staging_key`). A staging already published is verified and used as it is.
 """

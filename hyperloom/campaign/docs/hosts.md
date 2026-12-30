@@ -205,7 +205,7 @@ flag or one environment variable made KEEPs fail at the gate, or measured them o
     - the flags the host or Arbor owns are left out: host, port, model path, served name, and the record's
       `runner_owned.args`.
   - **the environment**, every variable but the GPU masks, the pack's eval settings (`GSM8K_MIN`, `GSM8K_LIMIT`,
-    `GSM8K_BATCH`) and
+    `GSM8K_BATCH`, `LM_EVAL_PYTHON`) and
     the record's `runner_owned.env`. The golden acceptance variables are base environment like any other.
 - **A difference refuses the start:** exit 2, with each difference in `component_refused.json`. A record that does not
   read, is not `hyperloom-base-launch/1`, or whose `digest` is not the one the host gave refuses too.
@@ -423,7 +423,8 @@ schemas, the exit table and the timing are the contract, `interface.md` (`python
     change.patch   this KEEP alone: `git apply` at `parent` (the previous KEEP's commit, or root)
     served.patch   the whole served tree: `git apply` at `root`
     config.json    server_flags and server_env as measured (without GPU masks)
-    tables/<VAR>/  every file an env var of that config names, its sha256 in keep.json;
+    tables/<VAR>/  every file an env var of that config names, its sha256 in keep.json
+                   (not one a correctness check's variable names, such as LM_EVAL_PYTHON);
                    a `:`-separated list (aiter's tables) as tables/<VAR>/<k>-<name>,
                    listed in order in keep.json's tables.<VAR>.files
     outside.json   when the tree links outside itself: each link's target, sha256 and size

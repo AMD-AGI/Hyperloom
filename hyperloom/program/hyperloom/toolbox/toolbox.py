@@ -75,6 +75,7 @@ from hyperloom.toolbox.pending_builds import (
     BuildNeed,
     PendingBuilds,
     build_failure_result,
+    longest_test_seconds,
     median_test_seconds,
 )
 from hyperloom.toolbox.quarantine import Quarantine
@@ -253,7 +254,8 @@ class RealToolbox:
             self._queue.check_branch_listed(request)
             self._queue.check_backpressure(request)
             needs = self._builds.plan(request, prepared.environment)
-            self._check_deadline(request, needs)
+            deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
+            self._check_deadline(request, needs, self._clock(), deadline)
             if request.purpose is Purpose.BASELINE:
                 await self._record_measured_on()
             priority = self._queue.policy.priority_of(request)
@@ -293,11 +295,14 @@ class RealToolbox:
             return None
         return branch_end - median_test_seconds(self._log.entries(), request.kind)
 
-    def _check_deadline(self, request: TestRequest, needs: tuple[BuildNeed, ...]) -> None:
-        deadline = self._queue.policy.branch_deadline.get(request.branch_id, 0.0)
+    def _check_deadline(
+        self, request: TestRequest, needs: tuple[BuildNeed, ...], start: float, deadline: float
+    ) -> None:
+        """Refuse ``request`` when its builds ``needs`` and one run of its kind, begun at ``start``, would end past
+        ``deadline``; 0 is no deadline."""
         if deadline:
             test_seconds = median_test_seconds(self._log.entries(), request.kind)
-            self._builds.check_deadline(needs, deadline, test_seconds, self._clock())
+            self._builds.check_deadline(needs, deadline, test_seconds, start)
 
     async def cancel(self, request_id: str) -> CancelOutcome:
         entry = self._log.get(request_id)
@@ -704,18 +709,55 @@ class RealToolbox:
         return None
 
     def _pump(self) -> None:
+        """Start every test the queue hands out. The queue stays held for a test that waits at its turn for the running
+        tests to end only while one run of it, begun at their expected end (:meth:`_running_seconds_left`), ends by the
+        deadline of its turn: one that would not is withdrawn now, so the tests behind it start beside the running ones.
+
+        That end is an expectation, so every call looks at the hold again, and the scheduler that gives a branch its
+        deadline sets the policy, which calls this, with every tick of EXPLORE. A hold taken behind a test that then
+        outruns every finished test is given up at the next look unless that test may take as long again; a test behind
+        it that takes longer than the test the queue was held for, by more than the time the hold had to spare, has
+        missed its own deadline by then. A held test of whose kind none has finished is not checked, as at its submit."""
         if self._closed:
             return
         while (item := self._queue.take(self._parallel_limit())) is not None:
-            try:  # it waited for cards, or its deadline came forward, since it was admitted; its builds are ready
-                self._check_deadline(item.request, ())
-            except RequestRejected as late:
-                self._queue.remove(item.request_id)
-                self._builds.forget(item.request_id)
-                self._tasks[item.request_id] = self._spawn(self._withdraw_unstarted(item.request_id, str(late)))
-                continue
-            item.started_at = self._clock()
-            self._tasks[item.request_id] = self._spawn(self._run(item))
+            # It waited for cards, or its deadline came forward, since it was admitted; its builds are ready.
+            if not self._withdraw_if_late(item, 0.0):
+                item.started_at = self._clock()
+                self._tasks[item.request_id] = self._spawn(self._run(item))
+        held = self._queue.waits_alone()
+        if held is not None and self._withdraw_if_late(held, self._running_seconds_left()):
+            self._pump()
+
+    def _withdraw_if_late(self, item: QueuedTest, wait: float) -> bool:
+        """Withdraw ``item`` unstarted when one run of it, begun ``wait`` seconds from now, would end past the deadline
+        of its turn (:meth:`~hyperloom.toolbox.queue.QueuePolicy.turn_deadline`); whether it was withdrawn."""
+        try:
+            deadline = self._queue.policy.turn_deadline(item.request)
+            self._check_deadline(item.request, (), self._clock() + wait, deadline)
+        except RequestRejected as late:
+            after = f", begun once the running tests have ended (expected to end in {wait:.0f} s)" if wait else ""
+            self._queue.remove(item.request_id)
+            self._builds.forget(item.request_id)
+            self._tasks[item.request_id] = self._spawn(self._withdraw_unstarted(item.request_id, f"{late}{after}"))
+            return True
+        return False
+
+    def _running_seconds_left(self) -> float:
+        """The seconds until the running tests are expected to have ended, none of them sooner than the submit log gives
+        reason to: each takes the longest finished test of its kind (:func:`longest_test_seconds`) from when it
+        started, and one that has outrun that takes as long again from now, as nothing says when it ends. One whose
+        outcome the log holds has ended and takes no more time: it keeps its slot only until that outcome is written.
+        0 before any test has succeeded."""
+        entries, now = self._log.entries(), self._clock()
+        left = 0.0
+        for item in self._queue.items():
+            entry = self._log.get(item.request_id)
+            if item.started_at is not None and (entry is None or entry.waiting):
+                longest = longest_test_seconds(entries, item.request.kind)
+                end = item.started_at + longest
+                left = max(left, end - now if end > now else longest)
+        return left
 
     async def _withdraw_unstarted(self, request_id: str, reason: str) -> None:
         try:

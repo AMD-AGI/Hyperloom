@@ -15,7 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from hyperloom_common.contract_fields import ContractFields, field_names
@@ -83,11 +83,6 @@ class NormalisedManifest:
                 raise NormalisedError(f"a package must be a PackageIdentity, got {package!r}")
         _FIELDS.unique([package.name for package in packages], "package names")
         object.__setattr__(self, "packages", packages)
-
-    def with_packages(self, extra: Sequence[PackageIdentity]) -> NormalisedManifest:
-        return NormalisedManifest(
-            self.inferencex, self.interpreter_version, self.interpreter_sha256, (*self.packages, *extra)
-        )
 
     def to_document(self) -> dict[str, object]:
         return {

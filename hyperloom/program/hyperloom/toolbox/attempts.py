@@ -22,8 +22,8 @@ attempts into the request's single result:
   An infrastructure
   failure every sandbox repeats (:data:`UNRETRIED_INFRA_REASONS`) ends as ``measurement_failed`` at once; one it
   likely repeats (:data:`ONCE_RETRIED_INFRA_REASONS`: an aiter build past the watchdog, a
-  sandbox that failed before it ran, a merge smoke that could not run, a profile's server that died in its window) is
-  retried once. One that says nothing about
+  sandbox that failed before it ran, a merge smoke that could not run, a profile's server that died in its window or
+  left the window's close unanswered) is retried once. One that says nothing about
   the node (:data:`NODE_BLAMELESS_INFRA_REASONS`: a runner that could not start, a runner lost, a Hub download refused
   for its rate limit, a result file whose download came back short) is retried like any other, after its wait.
 * ``candidate`` failure (a known failure signature): ``candidate_failed`` at once.
@@ -58,6 +58,7 @@ from hyperloom.measure.failures import (
     PROFILER_DIED,
     PROFILER_HUNG,
     PROFILER_SNAPSHOT_FAILED,
+    PROFILER_STOP_TIMED_OUT,
     PROFILE_REFUSED,
     PROFILE_TRACE_CUT,
     RESULT_DOWNLOAD_INCOMPLETE,
@@ -128,8 +129,11 @@ UNRETRIED_INFRA_REASONS: frozenset[str] = frozenset(
 #: fault of the first sandbox, which would otherwise end the test and, through the failed profile,
 #: switch profiling off for the session. A profile whose retry dies the same way ends ``measurement_failed``, and the
 #: session asks for no profile again.
+#: A profile whose replay client failed while the window's close went unanswered (``PROFILER_STOP_TIMED_OUT``) had a
+#: server busy with its trace for longer than the replay bears, which a host short of memory does to it; the retry
+#: separates that from a trace every sandbox takes as long to write, for the same reason.
 ONCE_RETRIED_INFRA_REASONS: frozenset[str] = frozenset(
-    {JIT_BUILD_TIMEOUT, SANDBOX_CREATE_FAILED, SMOKE_NOT_RUN, PROFILER_DIED}
+    {JIT_BUILD_TIMEOUT, SANDBOX_CREATE_FAILED, SMOKE_NOT_RUN, PROFILER_DIED, PROFILER_STOP_TIMED_OUT}
 )
 #: Infrastructure failures retried like any other but never held against the node they ran on. A runner that could not
 #: start failed on what its sandbox was given (the template, an entry of the runner cache that is not what its manifest

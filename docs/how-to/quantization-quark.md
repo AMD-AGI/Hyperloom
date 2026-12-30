@@ -71,3 +71,17 @@ also published on PyPI (`pip install amd-quark`). The
 the `release/0.12` branch (and later), so clone that branch. The checkout given
 as `--quark-root` or `QUARK_ROOT` must contain
 `.claude/skills/quark-torch-ptq/SKILL.md` plus the validator and eval skills.
+
+## Evaluation without Docker
+
+Quark's `quark-torch-llm-eval` runs its evaluation in a container. On a host
+without Docker it runs in the host's Python instead, which must hold the serving
+framework and lm-eval, and it installs neither. Install lm-eval there before the
+run:
+
+```bash
+python3 -m pip install "lm_eval[api]==0.4.13"
+```
+
+Without it the run writes `eval_skipped.txt` and ends `partial`, with no score
+for the quantized model.

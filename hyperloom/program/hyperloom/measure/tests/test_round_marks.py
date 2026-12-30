@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,7 @@ from hyperloom.measure.round_marks import (
 from hyperloom.rounds.grid.grid_base import grid_run_dirs, variant_slot
 from hyperloom.rounds.suite.rounds import _next_run_dir
 from inference_suite.contracts import FailedStep, ReadyStamp, RunLayout
+from inference_suite.profile import inject
 from inference_suite.profile.inject import START_PROFILE_PATH, STOP_PROFILE_PATH
 from inference_suite.runtime.phases import Phase
 from inference_suite.tests import test_config_contract
@@ -437,6 +439,94 @@ def test_a_profile_stall_is_a_stalled_round_in_its_window_and_names_its_server_l
         (directory / "server.log").write_text(log, encoding="utf-8")
 
     assert profile_stall(directory, step) == stall
+
+
+#: An AgentX round whose window ran its whole duration, 400 to 700, and whose client the round found gone when the
+#: closing request returned, ten minutes later.
+_CLOSED_UNDER_THE_CLIENT = {"measured": 100.0, "profile_open": 400.0, "profile_close": 700.0, "finished": 1300.5}
+#: One whose client exited at 900 with the window open: the round closed the window at its next poll.
+_CLOSED_BY_THE_CLIENTS_END = {"measured": 100.0, "profile_open": 400.0, "finished": 900.0, "profile_close": 900.3}
+_TIMED_OUT_STOP = "/stop_profile: timed out"
+_REFUSED_STOP = "/stop_profile: <urlopen error [Errno 111] Connection refused>"
+
+
+@pytest.mark.parametrize(
+    ("marks", "error", "stall"),
+    [
+        (_CLOSED_UNDER_THE_CLIENT, _TIMED_OUT_STOP, _TIMED_OUT_STOP),
+        (
+            _CLOSED_UNDER_THE_CLIENT,
+            "/stop_profile: <urlopen error timed out>",
+            "/stop_profile: <urlopen error timed out>",
+        ),
+        # The client had ended before the request was sent: whatever ended it may have hung the server too.
+        (_CLOSED_BY_THE_CLIENTS_END, _TIMED_OUT_STOP, None),
+        ({**_CLOSED_UNDER_THE_CLIENT, "profile_close": 1300.5}, _TIMED_OUT_STOP, None),
+        # The server answered again and the replay ran on: what failed the client half an hour later is not known.
+        ({**_CLOSED_UNDER_THE_CLIENT, "finished": 3000.0}, _TIMED_OUT_STOP, None),
+        ({**_CLOSED_UNDER_THE_CLIENT, "finished": 1360.0}, _TIMED_OUT_STOP, _TIMED_OUT_STOP),
+        ({**_CLOSED_UNDER_THE_CLIENT, "finished": 1360.5}, _TIMED_OUT_STOP, None),
+        # A refused connection returned at once: the server was gone, not busy with its trace.
+        (_CLOSED_UNDER_THE_CLIENT, _REFUSED_STOP, None),
+        (_CLOSED_UNDER_THE_CLIENT, "/stop_profile: Remote end closed connection without response", None),
+        (_CLOSED_UNDER_THE_CLIENT, "/stop_profile: HTTP Error 400: Bad Request", None),
+        (_CLOSED_UNDER_THE_CLIENT, f"{START_PROFILE_PATH}: timed out", None),
+        (_CLOSED_UNDER_THE_CLIENT, None, None),
+        ({"measured": 100.0, "profile_open": 400.0, "profile_close": 700.0}, _TIMED_OUT_STOP, None),
+        ({"measured": 100.0, "profile_open": 400.0, "finished": 1300.5}, _TIMED_OUT_STOP, None),
+    ],
+    ids=[
+        "stop_timed_out_under_the_client",
+        "stop_timed_out_connecting",
+        "stop_sent_after_the_client_ended",
+        "window_closed_as_the_client_ended",
+        "client_failed_long_after_the_stop_s_wait",
+        "client_failed_a_minute_after_the_stop_s_wait",
+        "client_failed_more_than_a_minute_after_the_stop_s_wait",
+        "stop_refused_by_a_dead_server",
+        "stop_dropped_by_a_dying_server",
+        "stop_answered_with_a_status",
+        "start_unanswered_is_not_read",
+        "stop_answered",
+        "no_finished_mark",
+        "no_close_mark",
+    ],
+)
+def test_a_client_that_failed_after_a_stop_that_timed_out_under_it_is_a_profile_stall_naming_that_request(
+    tmp_path: Path, marks: dict[str, float], error: str | None, stall: str | None
+) -> None:
+    directory = _marked_round(tmp_path, marks, {"error": error})
+    (directory / "server.log").write_text("INFO serving\nINFO shutting down\n", encoding="utf-8")
+
+    assert profile_stall(directory, FailedStep.CLIENT_FAILED) == stall
+
+
+def test_the_wait_a_stop_is_expected_to_have_had_is_the_one_the_suite_gives_a_control_request() -> None:
+    assert round_marks._STOP_WAIT_SECONDS == inject.PROFILE_STOP_TIMEOUT_SEC
+
+
+def test_the_timeout_read_is_what_the_suites_request_raises_on_a_server_that_does_not_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The words are literal here; Python writes them, and a refused connection reads otherwise."""
+    monkeypatch.setattr(inject, "_CONTROL_TIMEOUT_SEC", 0.2)
+    errors = []
+    with socket.socket() as silent, socket.socket() as deaf:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen()
+        deaf.bind(("127.0.0.1", 0))  # bound and not listening: it refuses, and nobody else can take the port
+        for port in (silent.getsockname()[1], deaf.getsockname()[1]):
+            with pytest.raises(inject.SERVER_REQUEST_ERRORS) as raised:
+                inject.server_request(f"http://127.0.0.1:{port}{STOP_PROFILE_PATH}", {})
+            errors.append(f"{STOP_PROFILE_PATH}: {raised.value}")
+    rounds = [tmp_path / "silent", tmp_path / "deaf"]
+    for directory, error in zip(rounds, errors, strict=True):
+        directory.mkdir()
+        _marked_round(directory, _CLOSED_UNDER_THE_CLIENT, {"error": error})
+
+    stalls = [profile_stall(directory, FailedStep.CLIENT_FAILED) for directory in rounds]
+
+    assert stalls == [errors[0], None], errors
 
 
 @pytest.mark.parametrize(

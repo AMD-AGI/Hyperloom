@@ -86,7 +86,11 @@ workload a local champion file is named, for example,
 CLOSE writes the recipe FINAL chose, and its patch and kernel files, back when it
 beats the scope's champion. `close.kb_write_back` in
 `MB-reports/session_breakdown.json` records the outcome: `written`, `skipped`
-with its reason, `failed`, or `disabled` under `--degraded-kb`. A recipe is
+with its reason, `failed`, or `disabled` under `--degraded-kb`. The gain it
+writes is over the root FINAL measured beside the commit or the baseline,
+whichever is higher, and an AgentX recipe meets the champion on that gain. When FINAL could not measure the root, or its
+gate refused the root, an InferenceX recipe is written without its gain and an AgentX one is skipped
+(`root_not_measured`). A recipe is also
 skipped when it does not beat the champion (`not_better_than_champion`), when it names anything as unexpressed (`incomplete_recipe`), when it is
 not the recipe the blackboard recorded for the chosen commit
 (`recipe_digest_mismatch`), when the record would not carry one of its launch

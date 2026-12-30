@@ -302,6 +302,8 @@ def test_every_entry_of_the_reference_pack_is_read_by_outside_facts() -> None:
         ),
         (_drop("component_layout_torch", "refuse"), "component_layout_torch", "holds exactly"),
         (_drop("component_layout_vllm", "native"), "component_layout_vllm", "holds exactly"),
+        (_set("component_layout_vllm", "colour", "red"), "component_layout_vllm", "may add ['repository', 'tuned']"),
+        (_set("component_layout_vllm", "repository", "ROCm/vllm"), "component_layout_vllm", "https:// URL"),
         (_set("aiter_meta_dir", "kind", "predicate"), "aiter_meta_dir", "is not one of"),
     ],
     ids=[
@@ -320,6 +322,8 @@ def test_every_entry_of_the_reference_pack_is_read_by_outside_facts() -> None:
         "layout-native-example-placed",
         "layout-lacks-a-field",
         "layout-lacks-native",
+        "layout-unknown-field",
+        "layout-repository-no-url",
         "unknown-kind",
     ],
 )
@@ -331,6 +335,17 @@ def test_a_pack_with_a_wrong_entry_is_refused_naming_the_entry(
     assert entry in str(refused.value)
     assert reason in str(refused.value)
     assert str(tmp_path / "pack.yaml") in str(refused.value)
+
+
+def test_a_layout_entry_may_leave_out_the_repository_and_the_tuned_files(tmp_path: Path) -> None:
+    def leave_out(facts: Facts) -> None:
+        del facts["component_layout_aiter"]["repository"], facts["component_layout_aiter"]["tuned"]
+
+    stated = load_pack(DEFAULT_PACK_PATH).component_layout("component_layout_aiter")
+    left_out = load_pack(_variant(tmp_path, leave_out)).component_layout("component_layout_aiter")
+
+    assert (stated.repository, stated.tuned) == ("https://github.com/ROCm/aiter", ("aiter/configs/*.csv",))
+    assert (left_out.repository, left_out.tuned) == ("", ())
 
 
 @pytest.mark.parametrize(

@@ -309,6 +309,24 @@ async def test_a_flat_merge_is_judged_without_a_retest(session):
     assert session.retests() == []
 
 
+async def test_a_reading_is_what_one_test_measured_with_no_retest_whatever_its_speed(session):
+    root = await session.toolbox.submit_test(_request(Purpose.FINAL))
+    merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FAST))
+
+    read, faster = await session.gate.reading(root), await session.gate.reading(merge)
+
+    metric = (await session.gate.compare(root)).recorded_value
+    assert read == metric and session.retests() == []
+    assert faster["output_throughput"] > read["output_throughput"]
+
+
+async def test_a_test_that_failed_its_accuracy_gives_no_reading(session):
+    wrong = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, WRONG))
+
+    with pytest.raises(NotMeasured, match="its accuracy failed"):
+        await session.gate.reading(wrong)
+
+
 async def test_asking_again_after_a_restart_reuses_the_retest_asked_for(session):
     merge = await session.toolbox.submit_test(_request(Purpose.INTEGRATION, FAST))
     judgement = await session.gate.compare(merge)

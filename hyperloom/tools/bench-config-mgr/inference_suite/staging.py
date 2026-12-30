@@ -9,18 +9,17 @@ commit other than its pin, including a manifest that does not stage a file a loa
 and a round with anything listed refuses with ``staging_missing``. The manifest's own sha256 is the round's
 ``tool_manifest_sha256``, so a launch names exactly the bytes it ran.
 
-The AgentX harness runs in its own environment beside the InferenceX subset (:mod:`inference_suite.client_env`): the
-pinned CPython build with exactly the wheels ``agentx-client.lock`` pins. Its manifest entries are the interpreter, the
-build record, the lock, each installed distribution's ``RECORD``, which lists every installed file with its sha256, and
-the two aiperf files staging patches so the harness exports ``error_osl``.
+The AgentX harness and lm-eval each run in an environment of their own beside the InferenceX subset
+(:mod:`inference_suite.client_env`): the pinned CPython build with exactly the distributions ``agentx-client.lock`` or
+``lm-eval.lock`` pins. Staging installs nothing into the interpreter that runs it, which is the one that serves. An
+environment's manifest entries are the interpreter, the build record, the lock and each installed distribution's
+``RECORD``, which lists every installed file with its sha256; the two aiperf files staging patches so the harness
+exports ``error_osl`` are entries too.
 The file manifest names bytes, some of which hold the directory the staging was built in; what two hosts compare is
-:func:`normalised_manifest`, the staging's identity with every path left out, and the lm-eval this interpreter runs.
+:func:`normalised_manifest`, the staging's identity with every path left out.
 
-``python -m inference_suite.staging stage --source <InferenceX repository> --tool-cache <dir>`` stages; without
-``--source`` it stages nothing and only completes a cache that already verifies. Either installs the pinned lm-eval
-into the interpreter running it, from the runner's hash lock (:func:`runner_lock`). ``check --tool-cache <dir>``
-reports whether a round could identify the staging: the cache holds the current pins intact and the interpreter running
-it has the pinned lm-eval.
+``python -m inference_suite.staging stage --source <InferenceX repository> --tool-cache <dir>`` stages, and
+``check --tool-cache <dir>`` reports whether the cache holds the current pins intact.
 :func:`ensure_staged`, behind ``python -m inference_suite stage`` and this package's ``install.sh``, stages only what
 a cache lacks.
 
@@ -36,7 +35,6 @@ from __future__ import annotations
 import argparse
 import errno
 import hashlib
-import importlib.metadata
 import io
 import json
 import os
@@ -55,17 +53,13 @@ from hyperloom_common.contract_fields import ContractFields, field_names
 from hyperloom_common.io import SHARED, atomic_write_bytes
 from hyperloom_common.shared_storage import make_shared_dirs
 from inference_suite import aiperf_patch, client_env
-from inference_suite.client_env import CLIENT_PYTHON, PATCHED_FILES, ClientEnvError
-from inference_suite.contracts.normalised import NormalisedManifest, PackageIdentity
+from inference_suite.client_env import CLIENT_PYTHON, LM_EVAL_PYTHON, LM_EVAL_RECORD, PATCHED_FILES, ClientEnvError
+from inference_suite.contracts.normalised import NormalisedManifest
 from inference_suite.contracts.report import FailedStep
 from inference_suite.pins import (
     AGENTX_PYTHON_BUILD,
     INFERENCEX_REPO_URL,
     INFERENCEX_TOOL,
-    LM_EVAL_DISTRIBUTION,
-    LM_EVAL_REQUIREMENT,
-    LM_EVAL_VERSION,
-    LM_EVAL_WHEEL_SHA256,
     PINNED_TOOLS,
 )
 
@@ -107,12 +101,15 @@ INFERENCEX_SUBSET = (
     MASTER_CONFIG,
 )
 #: The files a staged InferenceX must hold for a round to run, whatever else its subset holds at the pin. The patched
-#: client files and the golden lookup's are among them, so a staging made before either is staged again.
+#: client files, the golden lookup's and the pinned lm-eval's are among them, so a staging made before any of them is
+#: staged again.
 INFERENCEX_REQUIRED = (
     CLIENT_FILE,
     GSM8K_TASK,
     AGENTX_AGGREGATOR_FILE,
     AGENTX_PYTHON,
+    LM_EVAL_PYTHON,
+    LM_EVAL_RECORD,
     GOLDEN_PACKAGE_FILE,
     MASTER_CONFIG,
     *_GOLDEN_IMPORTS,
@@ -121,11 +118,6 @@ INFERENCEX_REQUIRED = (
 #: The prefix of a staging :func:`publish` has not renamed into place yet; no reader looks below one.
 PUBLISHING_PREFIX = ".staging-"
 
-#: Where this package ships the runner's locks, which pin the lm-eval a round's eval runs and that release's
-#: dependency tree, with hashes: ``runner.lock``, and ``runner-cpXY.lock`` for a Python that has its own.
-_LOCK_DIR = Path(__file__).resolve().parent
-_RUNNER_LOCK = "runner.lock"
-_VERSION_LOCK = "runner-cp{digits}.lock"
 _GIT = "git"
 _SCHEMA_KEY = "schema"
 _TOOLS_KEY = "tools"
@@ -343,11 +335,11 @@ def _run_staging_step(argv: Sequence[str], what: str) -> None:
 
 def stage(source: Path, tool_cache: Path) -> str:
     """Copy InferenceX's subset as committed at its pin in the repository ``source`` into ``tool_cache`` and build the
-    AgentX client environment beside it from the pinned build and lock, both downloaded; returns the manifest's sha256.
+    client environments beside it from the pinned build and locks, all downloaded; returns the manifest's sha256.
 
     Raises:
         StagingError: ``source`` is not a repository holding the pinned commit, the commit lacks part of the subset, or
-            the client environment cannot be fetched or installed.
+            a client environment cannot be fetched or installed.
     """
     pin = PINNED_TOOLS[INFERENCEX_TOOL]
     root = tool_root(tool_cache, INFERENCEX_TOOL, pin)
@@ -374,50 +366,6 @@ def stage(source: Path, tool_cache: Path) -> str:
     data = manifest.to_bytes()
     atomic_write_bytes(tool_cache / MANIFEST_FILE, data, options=SHARED)
     return _sha256(data)
-
-
-def _distribution_version(name: str) -> str | None:
-    try:
-        return importlib.metadata.version(name)
-    except importlib.metadata.PackageNotFoundError:
-        return None
-
-
-def _lm_eval_off_pin() -> str | None:
-    """What this interpreter, the one a round runs its eval under, has instead of the pinned lm-eval; ``None`` when it
-    has the pinned release."""
-    installed = _distribution_version(LM_EVAL_DISTRIBUTION)
-    if installed == LM_EVAL_VERSION:
-        return None
-    return f"{sys.executable} has {LM_EVAL_DISTRIBUTION} {installed}, not {LM_EVAL_REQUIREMENT}"
-
-
-def _runner_lock(python_version: str) -> Path:
-    own = _LOCK_DIR / _VERSION_LOCK.format(digits=python_version.replace(".", ""))
-    return own if own.is_file() else _LOCK_DIR / _RUNNER_LOCK
-
-
-def runner_lock() -> Path:
-    """The hash lock of this interpreter's Python, as this package ships it."""
-    return _runner_lock(f"{sys.version_info[0]}.{sys.version_info[1]}")
-
-
-def _install_lm_eval() -> None:
-    """Install the pinned lm-eval into this interpreter unless it is there, from the whole
-    :func:`runner_lock` (the ``runner`` extra: lm-eval's dependency tree and a few small packages), each pin with its
-    hashes.
-
-    Raises:
-        StagingError: The lock is absent, or pip fails.
-    """
-    if _lm_eval_off_pin() is None:
-        return
-    lock = runner_lock()
-    if not lock.is_file():
-        raise StagingError(f"{lock} is absent: lm-eval is installed only from the runner lock this package ships")
-    # pip before 26.1 ignores a constraints file's hashes, so every pin is a requirement.
-    install = [sys.executable, "-m", "pip", "install", "--no-input", "--disable-pip-version-check"]
-    _run_staging_step([*install, "--require-hashes", "--requirement", str(lock)], f"installing {LM_EVAL_REQUIREMENT}")
 
 
 def _intact_digest(tool_cache: Path) -> str | None:
@@ -451,7 +399,7 @@ def ensure_staged(tool_cache: Path, source: Path | None) -> str:
     A cache whose manifest verifies stages nothing. One staged at a pin no longer in force, or without a file a load
     now runs, is staged again. One whose staged files were removed or edited, or whose manifest does not parse, is
     refused as it stands, never overwritten. InferenceX is staged from the repository ``source``, or with none,
-    fetched at its pin. lm-eval is installed at its pin into the interpreter running this.
+    fetched at its pin.
 
     Raises:
         StagingError: the cache is damaged, or a tool cannot be fetched, staged or installed, including when git or
@@ -465,7 +413,6 @@ def ensure_staged(tool_cache: Path, source: Path | None) -> str:
 
 def _stage_unless_intact(tool_cache: Path, source: Path | None) -> str:
     digest = _intact_digest(tool_cache)
-    _install_lm_eval()
     if digest is not None:
         return digest
     tool_cache.mkdir(parents=True, exist_ok=True)
@@ -485,31 +432,22 @@ def _stage_from(source: Path | None, tool_cache: Path) -> str:
         shutil.rmtree(repository, ignore_errors=True)
 
 
-def _staged_identity(tool_cache: Path) -> NormalisedManifest:
+def normalised_manifest(tool_cache: Path) -> NormalisedManifest:
+    """The normalised identity of the staging in ``tool_cache``.
+
+    Raises:
+        StagingError: a staged client environment is not what its lock pins.
+    """
     try:
         return client_env.client_identity(inferencex_root(tool_cache), PINNED_TOOLS[INFERENCEX_TOOL])
     except ClientEnvError as exc:
         raise StagingError(str(exc)) from exc
 
 
-def normalised_manifest(tool_cache: Path) -> NormalisedManifest:
-    """The normalised identity of the staging in ``tool_cache`` and of the lm-eval this interpreter runs the eval with.
-
-    Raises:
-        StagingError: the staged client environment is not what its lock pins, or this interpreter's lm-eval is not
-            the pinned release.
-    """
-    off_pin = _lm_eval_off_pin()
-    if off_pin is not None:
-        raise StagingError(off_pin)
-    lm_eval = PackageIdentity(LM_EVAL_DISTRIBUTION, LM_EVAL_VERSION, LM_EVAL_WHEEL_SHA256)
-    return _staged_identity(tool_cache).with_packages((lm_eval,))
-
-
 def staging_key() -> str:
     """The directory name :func:`publish` publishes the staging of the inputs in force under: the sha256 of the
-    staging schema, the InferenceX pin and the files staged and required from it, the interpreter build, the client
-    lock and the client's patch, so any changed input gets a new one. A published staging is never rewritten, so one
+    staging schema, the InferenceX pin and the files staged and required from it, the interpreter build, the clients'
+    locks and the AgentX client's patch, so any changed input gets a new one. A published staging is never rewritten, so one
     published before a file was required stays under its own key."""
     inputs = {
         _SCHEMA_KEY: STAGING_SCHEMA,
@@ -517,7 +455,8 @@ def staging_key() -> str:
         "inferencex_subset": sorted(INFERENCEX_SUBSET),
         "inferencex_required": sorted(INFERENCEX_REQUIRED),
         "python_build": AGENTX_PYTHON_BUILD.sha256,
-        "client_lock": _sha256(client_env.AGENTX_LOCK.read_bytes()),
+        "client_lock": _sha256(client_env.AGENTX_CLIENT.lock.read_bytes()),
+        "lm_eval_lock": _sha256(client_env.LM_EVAL_CLIENT.lock.read_bytes()),
         "client_patch": aiperf_patch.PATCH_SHA256,
     }
     return _sha256(json.dumps(inputs, sort_keys=True).encode())
@@ -548,7 +487,7 @@ def _published_identity(published: Path) -> NormalisedManifest:
     if report is None or report.failed_step is not None:
         found = _absent_manifest(published / MANIFEST_FILE) if report is None else report.detail
         raise StagingError(f"the published staging {published} does not verify, and is never rewritten: {found}")
-    return _staged_identity(published)
+    return normalised_manifest(published)
 
 
 def publish(stagings: Path, source: Path | None) -> Path:
@@ -579,7 +518,7 @@ def _publish(stagings: Path, source: Path | None) -> Path:
     private = make_shared_dirs(stagings / f"{PUBLISHING_PREFIX}{key}-{uuid.uuid4().hex}")
     try:
         _stage_from(source, private)
-        staged = _staged_identity(private)
+        staged = normalised_manifest(private)
         _fsync_tree(private)
     except BaseException:
         shutil.rmtree(private, ignore_errors=True)
@@ -608,55 +547,30 @@ def _cache_report(tool_cache: Path) -> StagingReport:
     return verify(tool_cache, digest)
 
 
-def _stage_command(tool_cache: Path, source: Path | None) -> str:
-    """:func:`stage` from ``source``, or with none, the digest of ``tool_cache`` as it verifies; either way with the
-    pinned lm-eval installed into this interpreter.
-
-    Raises:
-        StagingError: with no ``source``, the cache does not verify; or a tool cannot be staged or installed.
-    """
-    if source is None:
-        report = _cache_report(tool_cache)
-        if report.failed_step is not None:
-            raise StagingError(report.detail)
-        _install_lm_eval()
-        return report.manifest_sha256
-    _install_lm_eval()
-    tool_cache.mkdir(parents=True, exist_ok=True)
-    return stage(source, tool_cache)
-
-
 def main(argv: Sequence[str] | None = None) -> int:
-    """``stage`` prints the manifest's sha256; ``check`` prints the cache's when a round could identify it. Either
+    """``stage`` prints the manifest's sha256; ``check`` prints the cache's when it verifies. Either
     prints what is missing as ``staging_missing`` and exits 1 otherwise."""
     parser = argparse.ArgumentParser(prog="python -m inference_suite.staging")
     commands = parser.add_subparsers(dest="command", required=True)
-    stage_parser = commands.add_parser(
-        "stage", help="stage the pinned tools and install the pinned lm-eval into this interpreter"
-    )
+    stage_parser = commands.add_parser("stage", help="stage the pinned tools")
     stage_parser.add_argument(
-        "--source",
-        type=Path,
-        help="an InferenceX repository holding the pinned commit; when omitted, the cache must already verify",
+        "--source", type=Path, required=True, help="an InferenceX repository holding the pinned commit"
     )
     stage_parser.add_argument("--tool-cache", type=Path, required=True)
-    check_parser = commands.add_parser(
-        "check", help="verify the tool cache against the pins in force and this interpreter's lm-eval against its pin"
-    )
+    check_parser = commands.add_parser("check", help="verify the tool cache against the pins in force")
     check_parser.add_argument("--tool-cache", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "stage":
         try:
-            print(_stage_command(args.tool_cache, args.source))
+            args.tool_cache.mkdir(parents=True, exist_ok=True)
+            print(stage(args.source, args.tool_cache))
         except StagingError as exc:
             print(f"{FailedStep.STAGING_MISSING.value}: {exc}", file=sys.stderr)
             return 1
         return 0
     report = _cache_report(args.tool_cache)
-    off_pin = _lm_eval_off_pin()
-    missing = report.missing if off_pin is None else (*report.missing, off_pin)
-    if missing:
-        print(f"{FailedStep.STAGING_MISSING.value}: {'; '.join(missing)}", file=sys.stderr)
+    if report.missing:
+        print(f"{FailedStep.STAGING_MISSING.value}: {report.detail}", file=sys.stderr)
         return 1
     print(report.manifest_sha256)
     return 0
@@ -677,6 +591,7 @@ __all__ = [
     "INFERENCEX_PROJECT_DIR",
     "INFERENCEX_REQUIRED",
     "INFERENCEX_SUBSET",
+    "LM_EVAL_PYTHON",
     "MANIFEST_FILE",
     "MASTER_CONFIG",
     "PUBLISHING_PREFIX",
@@ -691,7 +606,6 @@ __all__ = [
     "manifest_sha256",
     "normalised_manifest",
     "publish",
-    "runner_lock",
     "stage",
     "staging_key",
     "tool_root",

@@ -9,14 +9,15 @@ import pytest
 
 from hyperloom.measure.runner import tools
 from hyperloom.measure.runner.tools import StagedSuite, StagingMismatch, ToolError, ensure_inference_suite
-from hyperloom.measure.tests.bundle_factory import STAGING, STAGING_MANIFEST, lm_eval_at_its_pin, stage_into
-from inference_suite import StagingError, staging_key
+from hyperloom.measure.tests.bundle_factory import STAGING, STAGING_MANIFEST, stage_into
+from inference_suite import StagingError, inferencex_root, staging_key
+from inference_suite.client_env import LM_EVAL_CLIENT
 from inference_suite.contracts import PackageIdentity
 
 
 @pytest.fixture
 def identified(monkeypatch):
-    """This interpreter's normalised manifest of a staging is :data:`STAGING` (lm-eval is not installed in CI)."""
+    """The normalised manifest of any staging is :data:`STAGING`; yields the tool caches asked about."""
     seen = []
 
     def identify(tool_cache):
@@ -31,9 +32,8 @@ def _ensure(tmp_path, expected=STAGING):
     return ensure_inference_suite(tmp_path / "runner-cache", expected)
 
 
-def test_the_published_staging_of_the_runners_pins_is_used_when_it_is_the_sheets(tmp_path, monkeypatch):
+def test_the_published_staging_of_the_runners_pins_is_used_when_it_is_the_sheets(tmp_path):
     held = stage_into(tmp_path / "runner-cache")
-    monkeypatch.syspath_prepend(str(lm_eval_at_its_pin(tmp_path / "site")))
 
     assert _ensure(tmp_path) == StagedSuite(held, STAGING)
     assert held == tmp_path / "runner-cache" / "inference-suite" / staging_key()
@@ -64,24 +64,23 @@ def test_no_published_staging_that_verifies_is_a_tool_error_and_nothing_is_stage
     assert not (runner_cache / "inference-suite" / staging_key()).exists() or held == "damaged"
 
 
-def test_a_staging_this_interpreter_cannot_identify_is_a_tool_error(tmp_path, monkeypatch):
+def test_a_staging_that_cannot_be_identified_is_a_tool_error(tmp_path, monkeypatch):
     stage_into(tmp_path / "runner-cache")
 
     def unidentified(tool_cache):
-        raise StagingError("lm_eval None, not lm_eval[api]==0.4.13")
+        raise StagingError("the lm-eval client cannot be read")
 
     monkeypatch.setattr(tools, "normalised_manifest", unidentified)
 
-    with pytest.raises(ToolError, match="cannot be identified: lm_eval None"):
+    with pytest.raises(ToolError, match="cannot be identified: the lm-eval client cannot be read"):
         _ensure(tmp_path)
 
 
-def test_a_published_staging_is_refused_when_this_interpreters_lm_eval_is_not_at_its_pin(tmp_path, monkeypatch):
-    stage_into(tmp_path / "runner-cache")
-    info = tmp_path / "site" / "lm_eval-0.4.1.dist-info"
-    info.mkdir(parents=True)
-    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: lm_eval\nVersion: 0.4.1\n")
-    monkeypatch.syspath_prepend(str(tmp_path / "site"))
+def test_a_published_staging_is_refused_when_its_lm_eval_environment_holds_more_than_its_lock(tmp_path):
+    held = stage_into(tmp_path / "runner-cache")
+    (inferencex_root(held) / LM_EVAL_CLIENT.site_packages / "extra_pkg-1.0.dist-info").mkdir()
 
-    with pytest.raises(ToolError, match=r"cannot be identified: .* lm_eval 0\.4\.1, not lm_eval\[api\]==0\.4\.13"):
+    with pytest.raises(
+        ToolError, match=r"cannot be identified: the lm-eval client .* not what its lock pins: extra-pkg"
+    ):
         _ensure(tmp_path)

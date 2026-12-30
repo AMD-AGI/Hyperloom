@@ -85,6 +85,7 @@ from hyperloom.measure.compile import (
     locate_installed_package,
 )
 from hyperloom.measure.surface import POINT_ENV_KEYS, REQUEST_ENV_KEYS, SURFACE_ENV_KEYS
+from hyperloom.rounds.suite.rounds import staged_tool_cache
 from hyperloom.specialist.agent_manifest import AgentManifest
 from hyperloom.specialist.agent_spec import AgentSpec
 from hyperloom.specialist.arbor_dossier import (
@@ -116,6 +117,7 @@ from hyperloom.specialist.component_agent import (
 )
 from hyperloom.specialist.worktree import SKIPPED
 from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
+from inference_suite import LM_EVAL_PYTHON, inferencex_root
 from inference_suite.argv import remove_server_args, tokenize_server_args_preserving_json
 from inference_suite.contracts import RunStatus
 from inference_suite.contracts.layout import REPORT_FILE
@@ -144,9 +146,11 @@ ACCURACY_FLOOR_ENV = "GSM8K_MIN"
 #: Arbor's policy under MB: a numerics change may cost what MB's rule allows, ``ACCURACY_THRESHOLD`` under the root,
 #: measured on Arbor's own eval against the root it scores itself.
 ACCURACY_POLICY = {"accuracy_tolerance": ACCURACY_THRESHOLD}
+#: The interpreter a pack's GSM8K check runs lm_eval under: the staged one, since the image's Python need not have it.
+LM_EVAL_PYTHON_ENV = "LM_EVAL_PYTHON"
 #: The pack's evaluation settings, which Arbor reads from its campaign config and never from what an iteration
 #: changed: no keep carries them into a recipe.
-EVAL_ENVS = (ACCURACY_FLOOR_ENV, "GSM8K_LIMIT")
+EVAL_ENVS = (ACCURACY_FLOOR_ENV, "GSM8K_LIMIT", LM_EVAL_PYTHON_ENV)
 #: How each of MB's rules starts among Arbor's ``directives``, which every agent reads in its program and the dossier
 #: copies into its table of rules (Arbor's docs/hosts.md, the config's ``directives``).
 HOST_RULE = "Host rule (MB)"
@@ -580,6 +584,7 @@ def arbor_config(spec: AgentSpec, checkout: Path, run: ComponentRun) -> dict[str
         "server_flags": server_flags(spec, launch.server_flags),
         "server_env": {
             ACCURACY_FLOOR_ENV: str(DEFAULT_ENABLEMENT_ACCURACY_FLOOR),
+            LM_EVAL_PYTHON_ENV: str(inferencex_root(staged_tool_cache()) / LM_EVAL_PYTHON),
             **launch.server_env,
             **spec.envs,
             **lent,  # last: no recipe's value stands in a lent credential's place
