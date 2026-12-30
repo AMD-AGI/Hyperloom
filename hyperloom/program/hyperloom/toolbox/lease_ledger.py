@@ -6,7 +6,8 @@
 A lease's card time counts against the session's GPU budget, and the blackboard's lease records are the one place it is
 read from (``BranchProgress.held_card_seconds``). The toolbox's leases tell a :class:`LeaseLedger`:
 
-- :meth:`LeaseLedger.started` when the cards are granted, before the lease is handed out, at the toolbox's clock;
+- :meth:`LeaseLedger.started` when the cards are granted, before the lease is handed out, at the toolbox's clock
+  (:func:`lease_start` is the record of a grant);
 - :meth:`LeaseLedger.returned` as cards go back to the pool, one return at a time as the drain frees them;
 - :meth:`LeaseLedger.close` at the toolbox's close, which ends every lease still out with ``session_close``;
 - :meth:`LeaseLedger.recover` at the toolbox's start, before it writes anything else, which ends every lease an earlier
@@ -39,11 +40,29 @@ from hyperloom.sandbox.socket import SandboxUnavailable
 from hyperloom.contracts.blackboard.interfaces import BlackboardError, LeaseSink
 from hyperloom.contracts.blackboard.records import LeaseEnd, LeaseStart
 from hyperloom.contracts.blackboard.vocab import LeaseEndReason
-from hyperloom.contracts.toolbox import RequestRejected
+from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RequestRejected
 
-__all__ = ["LeaseLedger"]
+__all__ = ["LeaseLedger", "lease_start"]
 
 log = logging.getLogger(__name__)
+
+
+def lease_start(lease: BranchLease, charge: LeaseCharge, at: float, sandbox_id: str = "") -> LeaseStart:
+    """The blackboard's record of ``lease``, granted at ``at`` and charged as ``charge`` says: a lease of this
+    machine's cards by those cards, one of a sandbox elsewhere (``sandbox_id``) by how many it holds, since another
+    node's card numbers mean nothing among this host's."""
+
+    return LeaseStart(
+        lease_id=lease.lease_id,
+        holder=lease.branch_id,
+        branch_id=charge.branch,
+        kind=charge.kind,
+        cards=len(lease.gpu_ids),
+        started_at=at,
+        tool=charge.tool,
+        gpu_ids=() if sandbox_id else lease.gpu_ids,
+        sandbox_id=sandbox_id,
+    )
 
 
 class LeaseLedger:
