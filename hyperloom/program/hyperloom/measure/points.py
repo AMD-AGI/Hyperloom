@@ -14,7 +14,6 @@ the request instead of measuring something else.
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
@@ -197,11 +196,8 @@ def _materialize_args(options: Mapping[str, Any]) -> dict[str, Any]:
 def _reference(canonical: CanonicalMeasurement, pins: Mapping[str, str], seed: Mapping[str, Any]) -> dict[str, Any]:
     """The canonical configuration rendered with ``pins`` on ``seed``, which a generated point is compared with."""
 
-    scratch = Path(tempfile.mkdtemp(prefix="hl-ref-"))
-    try:
-        return _render(canonical, scratch, "reference.yaml", extra_envs=pins, **seed)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="hl-ref-", ignore_cleanup_errors=True) as scratch:
+        return _render(canonical, Path(scratch), "reference.yaml", extra_envs=pins, **seed)
 
 
 #: ``RUN_EVAL`` of a point that runs no evaluation round.
@@ -235,14 +231,22 @@ def default_canonical(
     return CanonicalMeasurement(base, surface, primary_concurrency, materialize, frozen_base)
 
 
-def _check_launch_envs(canonical: CanonicalMeasurement, names: Sequence[str]) -> None:
-    """Refuse a launch environment that sets a measurement variable or one the session pins for every point."""
+def _recipe_launch(environment: CompiledEnvironment, canonical: CanonicalMeasurement) -> LaunchConfig:
+    """The launch of the environment's recipe as its points state it: on a frozen base, whose levels are seeded with
+    the source's launch, without what the recipe restates of it. Refuses a launch environment that sets a measurement
+    variable or one the session pins for every point."""
 
+    launch = environment.recipe.launch
+    if canonical.frozen_base is not None:
+        change = launch_change(canonical.frozen_base, launch.server_args, launch.envs, launch.remove_args)
+        launch = replace(launch, server_args=change.args, envs=dict(change.env))
+    names = [*launch.envs, *environment.envs]
     check_launch_envs(names)
     if pinned := sorted(canonical.pinned_envs.intersection(names)):
         raise SurfaceViolation(
             f"the launch environment sets {', '.join(pinned)}, which the session pins for every point"
         )
+    return launch
 
 
 def _concurrencies(requested: Sequence[int], canonical: CanonicalMeasurement) -> tuple[int, ...]:
@@ -377,11 +381,8 @@ def served_launch(canonical: CanonicalMeasurement, launch: LaunchConfig) -> Serv
     owned = () if canonical.frozen_base is None else runner_owned(canonical.frozen_base).env
     session = canonical.seeded_by_session()
     pins = {ENV_CONC: str(session.primary_concurrency), ENV_RUN_EVAL: _NO_EVALUATION}
-    scratch = Path(tempfile.mkdtemp(prefix="hl-served-"))
-    try:
-        config, _ = _rendered_point(session, scratch, "served.yaml", launch, pins)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+    with tempfile.TemporaryDirectory(prefix="hl-served-", ignore_cleanup_errors=True) as scratch:
+        config, _ = _rendered_point(session, Path(scratch), "served.yaml", launch, pins)
     envs, args = launch_carriers(config)
     carrier = framework_registry.FRAMEWORKS.get(BenchmarkPoint.from_document(config).framework.lower())
     measured = {*measurement_envs(envs), *WorkloadShape.ENVS, *owned}
@@ -409,11 +410,7 @@ def generate_points(
 
     if accuracy and canonical.agentx:
         raise PointError("an AgentX workload has no accuracy test: its report's valid_measurement is its check")
-    launch = environment.recipe.launch
-    if canonical.frozen_base is not None:  # levels seeded with the source's launch take what the recipe restates there
-        change = launch_change(canonical.frozen_base, launch.server_args, launch.envs, launch.remove_args)
-        launch = replace(launch, server_args=change.args, envs=dict(change.env))
-    _check_launch_envs(canonical, [*launch.envs, *environment.envs])
+    launch = _recipe_launch(environment, canonical)
     out_dir.mkdir(parents=True, exist_ok=True)
     points = []
     for index, level in enumerate(_concurrencies(concurrency, canonical)):
@@ -508,11 +505,7 @@ def generate_profile_point(
         envs[key] = merge_server_args(envs.get(key), f"{timing} {flag}=true")
         atomic_write_text(point, yaml.safe_dump(config, sort_keys=False), options=shared_options(config))
         return (point,)
-    launch = environment.recipe.launch
-    if canonical.frozen_base is not None:  # levels seeded with the source's launch take what the recipe restates there
-        change = launch_change(canonical.frozen_base, launch.server_args, launch.envs, launch.remove_args)
-        launch = replace(launch, server_args=change.args, envs=dict(change.env))
-    _check_launch_envs(canonical, [*launch.envs, *environment.envs])
+    launch = _recipe_launch(environment, canonical)
     out_dir.mkdir(parents=True, exist_ok=True)
     level = canonical.primary_concurrency
     pins = {ENV_CONC: str(level), ENV_RUN_EVAL: _NO_EVALUATION}

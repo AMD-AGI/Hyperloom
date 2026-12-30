@@ -75,14 +75,6 @@ class PinnedImage:
     stack: StackIdentity | None
 
 
-def _image(ref: str, digest: str) -> ActiveImage:
-    if not ref:
-        raise ImagePinError("the active image has no reference")
-    if not PREFIXED_SHA256_RE.fullmatch(digest) or digest == _ZERO_DIGEST:
-        raise ImagePinError(f"the active image digest {digest!r} is not a real sha256:<64 hex> digest")
-    return ActiveImage(ref=ref, digest=digest)
-
-
 def active_image(env: Mapping[str, str] | None = None) -> ActiveImage:
     """The image from ``HYPERLOOM_ACTIVE_IMAGE_REF`` and ``HYPERLOOM_ACTIVE_IMAGE_DIGEST``.
 
@@ -94,7 +86,10 @@ def active_image(env: Mapping[str, str] | None = None) -> ActiveImage:
     missing = [var for var in (IMAGE_REF_VAR, IMAGE_DIGEST_VAR) if not env.get(var)]
     if missing:
         raise ImagePinError(f"cannot name the active image: {', '.join(missing)} not set")
-    return _image(env[IMAGE_REF_VAR], env[IMAGE_DIGEST_VAR])
+    digest = env[IMAGE_DIGEST_VAR]
+    if not PREFIXED_SHA256_RE.fullmatch(digest) or digest == _ZERO_DIGEST:
+        raise ImagePinError(f"the active image digest {digest!r} is not a real sha256:<64 hex> digest")
+    return ActiveImage(ref=env[IMAGE_REF_VAR], digest=digest)
 
 
 def pin_session_image(framework: str, environ: MutableMapping[str, str]) -> PinnedImage:
