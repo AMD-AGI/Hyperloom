@@ -224,7 +224,7 @@ def test_a_lead_without_values_renders_what_it_has(store: FakeRecipeStore) -> No
     older = warm_leads(RemoteRecipeClient(store), PROFILE)[1]
 
     assert (older.server_args, dict(older.envs)) == ("", {})
-    assert older.gain_pct == 0.0 and older.describe().endswith(": +0.00% [older]")
+    assert older.gain_pct is None and older.describe().endswith(": n/a [older]")
 
 
 def test_a_lead_lists_its_launch_arguments_without_the_context_length_and_watchdog_it_was_measured_with(

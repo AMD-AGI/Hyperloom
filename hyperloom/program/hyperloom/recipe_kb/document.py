@@ -82,7 +82,7 @@ def knowledge_to_warm_recipe(document: Mapping[str, Any]) -> dict[str, Any]:
     knowledge = to_mapping(document.get("knowledge")) or dict(document)
     _validate_current_recipe(knowledge)
     session_id = str(document.get("session_id") or "")
-    validated_gain = to_float(knowledge.get("interactivity_gain_pct", knowledge.get("validated_e2e_gain")), 0.0)
+    validated_gain = to_float(knowledge.get("interactivity_gain_pct", knowledge.get("validated_e2e_gain")))
     view = to_mapping(document.get("view"))
     replayable = view.get("replayable") is not False
     row = {
