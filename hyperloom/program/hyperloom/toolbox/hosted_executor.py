@@ -153,8 +153,7 @@ def session_facts(session: Path) -> SessionFacts:
 
     Raises:
         SessionNotMeasurable: The session froze no base, its server pins cannot be read, or the tool cache holds no
-            staging this interpreter can identify: none, one that is not what its lock pins, or this interpreter's
-            lm-eval is off the pin.
+            staging that can be identified: none, or one that is not what its locks pin.
         BaseLaunchMismatch: The session's ``base_launch.json`` is not the base it recorded, or its client is off the
             InferenceX pin.
     """

@@ -537,17 +537,19 @@ async def test_legs_of_final_alone_on_one_node_whose_head_test_always_fails_do_n
     grace = SessionBudget.from_hours(SETTINGS.max_hours, START).close_grace_seconds
     seconds = 4.2 * ONE_TEST_SECONDS + grace
 
-    first, outcome = await _leg_on(stage, OTHER, seconds, headless=True)
+    last, outcome = await _leg_on(stage, OTHER, seconds, headless=True)
     assert (outcome.error, outcome.exit_code) == ("", 75)
 
-    second, outcome = await _leg_on(first, OTHER, seconds, reads=_reading(CURVES, 1.001), headless=True)
+    for higher in (1.001, 1.002):
+        if outcome.exit_code == 75:  # the root's cold start, held to nothing, may be new to the second leg
+            last, outcome = await _leg_on(last, OTHER, seconds, reads=_reading(CURVES, higher), headless=True)
 
     assert outcome.exit_code == 1 and "another node" not in outcome.error
     said = re.search(r"the integration head gave no value.* so a leg needs (\d+) minutes", outcome.error)
     assert said is not None, outcome.error
 
     needed = int(said[1]) * 60.0
-    _, outcome = await _leg_on(second, OTHER, needed, reads=_reading(CURVES, 1.002), headless=True)
+    _, outcome = await _leg_on(last, OTHER, needed, reads=_reading(CURVES, 1.003), headless=True)
 
     assert (outcome.error, outcome.exit_code) == ("", 0) and outcome.final is not None
 

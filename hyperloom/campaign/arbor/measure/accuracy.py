@@ -54,10 +54,10 @@ from pathlib import Path
 from arbor.measure import knobs
 
 FULL_GSM8K = 1319
-# The pack's eval settings: its size, its floor, and how many prompts go in one request (for a
-# server that refuses a list). Passed to every correctness run from the campaign config
-# (arbor/execute/bench.py), and no part of the server's launch (arbor/base_launch.py).
-EVAL_KEYS = ("GSM8K_LIMIT", "GSM8K_MIN", "GSM8K_BATCH")
+# The pack's eval settings: its size, its floor, how many prompts go in one request (for a
+# server that refuses a list), and the interpreter that has lm_eval. Passed to every correctness run from the
+# campaign config (arbor/execute/bench.py), and no part of the server's launch (arbor/base_launch.py).
+EVAL_KEYS = ("GSM8K_LIMIT", "GSM8K_MIN", "GSM8K_BATCH", "LM_EVAL_PYTHON")
 # The root's full set, as this session measured it (measure_root), and the sources golden() names.
 ROOT_FILE = "baseline_accuracy.json"
 _MINUTE_S = 60

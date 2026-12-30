@@ -469,10 +469,11 @@ mark. Nothing is matched by port or command line. `stop` reaps the server a
 ## Staging and pins
 
 A round fetches nothing. The InferenceX client, at the commit
-`hyperloom/tools/bench-config-mgr/inference_suite/pins.py` pins, and the AgentX harness, installed with
-`--no-deps` from `hyperloom/tools/bench-config-mgr/inference_suite/agentx-client.lock` into the relocatable
-CPython 3.12 build `pins.py` pins, are staged ahead of time into a tool cache with
-one `staging_manifest.json`. InferenceX's files are read from the pinned commit's tree (`git archive`),
+`hyperloom/tools/bench-config-mgr/inference_suite/pins.py` pins, the AgentX harness and lm-eval are staged ahead of
+time into a tool cache with one `staging_manifest.json`. The harness and lm-eval each have an environment of their
+own there, a copy of the relocatable CPython 3.12 build `pins.py` pins, installed with `--no-deps` from
+`agentx-client.lock` and `lm-eval.lock` of `hyperloom/tools/bench-config-mgr/inference_suite/`, each file by its hash.
+Staging installs nothing into the Python that runs it, which is the one that serves. InferenceX's files are read from the pinned commit's tree (`git archive`),
 never from a checkout's working tree: a `--source` checkout's local edits, untracked files and later commits are
 not staged, and a checkout that lacks the pinned commit is refused. Staging patches the harness's aiperf so a reply it found no content in exports the
 server's output token count as `error_osl`, and so the warmup abort it logs carries the failed request's error; a
@@ -482,28 +483,19 @@ staged before the patch is staged again. The staged InferenceX also holds its re
 candidate that turns speculative decoding on asks them for the golden acceptance of its own draft, which InferenceX's
 `golden_length` and `curve_name` select, run in the staged client's interpreter, and a cache staged without them is
 staged again. Two hosts compare stagings by their normalised
-manifest: each installed package's name, version and wheel sha256, the
-interpreter's version and build sha256, the InferenceX pin and lm-eval, with no
+manifest: the name, version and sha256 of each package of the harness's environment and of lm-eval, the
+interpreter's version and build sha256, and the InferenceX pin, with no
 path. A session's frozen base launch pins its client at that same InferenceX
 commit; a measurement sheet names it, and the result manifest a runner signs
 repeats it. `python -m inference_suite publish --stagings <dir>` publishes a staging
 shared by several hosts as `<dir>/<staging key>` by rename. A round refuses with `staging_missing` when the manifest
-lists a file that is absent, changed or staged at another commit, or when an eval
-round finds no `lm_eval` installed in the Python that runs it.
+lists a file that is absent, changed or staged at another commit.
 
-`install.sh <tool-cache-dir>` stages the cache at `<tool-cache-dir>` and installs the pinned
-lm-eval into the Python rounds run under (`PYTHON`, default `python3`). lm-eval and its dependency tree come from the hash lock
-of the `runner` extra, `hyperloom/tools/bench-config-mgr/inference_suite/runner.lock` (`runner-cpXY.lock` for a
-Python that has its own), which `inference_suite` ships as package data: pip installs only
-distributions that lock pins, each matching a hash it lists, and an install missing the lock
-refuses with `staging_missing`. `check` fails with `staging_missing`
-when the cache does not verify or that Python lacks the pinned lm-eval; `stage`
-without `--source` fetches nothing and installs lm-eval beside a cache that
-verifies. To stage or check by hand:
+`install.sh <tool-cache-dir>` stages the cache at `<tool-cache-dir>`. `check` fails with `staging_missing`
+when the cache does not verify. To stage or check by hand:
 
 ```bash
 python -m inference_suite.staging stage --source <InferenceX repository> --tool-cache <dir>
-python -m inference_suite.staging stage --tool-cache <dir>
 python -m inference_suite.staging check --tool-cache <dir>
 ```
 

@@ -16,7 +16,7 @@ import pytest
 
 from hyperloom.scheduling.explore import EXPLORE_TICK_SECONDS, ExploreWindow, clock_end, confirm_seconds, in_leg
 from hyperloom.scheduling.stops import ABORTED_REASONS, COMPLETED_REASONS, SessionStopReason
-from hyperloom.scheduling.tests.loop_doubles import NotedIntegrator, doubled_loop
+from hyperloom.scheduling.tests.loop_doubles import NotedIntegrator, QuietEvents, doubled_loop
 from hyperloom.scheduling.tests.peer_fakes import VirtualClock
 from hyperloom.scheduling.tests.test_branches import NOW
 
@@ -163,6 +163,32 @@ async def test_a_round_still_in_its_regression_set_is_left_a_tick_before_the_han
         "integrator abandoned",
     ], "the merge test got its time, was taken back, and the round went on in its regression set"
     assert loop.time.now() == hand_off - EXPLORE_TICK_SECONDS, "and not the session's deadline, ten minutes on"
+
+
+class _ProfileSlowToTakeBack(QuietEvents):
+    """The session's events with a profile of the head running, whose take-back takes ``seconds`` of the clock."""
+
+    def __init__(self, time: VirtualClock, seconds: float) -> None:
+        self._time = time
+        self._seconds = seconds
+
+    async def stop_profiling(self) -> None:
+        seconds, self._seconds = self._seconds, 0.0
+        await self._time.sleep(seconds)
+
+
+async def test_the_wait_for_a_confirm_ends_by_the_hand_off_however_long_the_head_s_profile_took_to_take_back(
+    tmp_path: Path,
+) -> None:
+    loop = doubled_loop(tmp_path)
+    loop.explorer._integrator = _RoundThatDoesNotEnd(loop.noted, loop.time)  # type: ignore[assignment]
+    loop.explorer._events = _ProfileSlowToTakeBack(loop.time, 3.0)  # type: ignore[assignment]
+    hand_off = END + TEST_SECONDS
+
+    reason = await loop.explorer.run(_window(hand_off))
+
+    assert reason is OWN and "merge tests withdrawn" in loop.noted
+    assert loop.time.now() == hand_off, "the three seconds the take-back took come off the confirm's time"
 
 
 @pytest.mark.parametrize("hand_off", [NOW, NOW - 30.0], ids=["now", "already past"])

@@ -7,6 +7,8 @@ The queue is plain in-memory state with no I/O, so the fake executor and the rea
 reproduction checks and session measurements do not count against their branch's K (otherwise K exploration tests
 would starve the retest that decides them), but they do count against the global limit. Inside a priority the branches
 take turns at starting a test, K turns each, so a branch that holds a backlog does not keep the cards from the others.
+A profile runs alone (:func:`runs_alone`): when its turn comes the queue starts nothing until the running tests have
+ended, and nothing beside it until it has.
 """
 
 from __future__ import annotations
@@ -60,7 +62,9 @@ class QueuePolicy:
     ``BranchTask.deadline`` and brings forward when EXPLORE's end is pulled earlier; a test whose native builds, if any,
     and one run of its kind would end past it is refused as ``build_after_deadline``, or ``test_after_deadline`` when
     it needs no build; a queued test that one run would take past it when its turn comes is withdrawn unstarted as
-    ``test_after_deadline``. No entry, or 0, means no check.
+    ``test_after_deadline``, the run of a test that waits at its turn for the running tests to end
+    (:meth:`WorkQueue.waits_alone`) counted from their expected end. No entry, or 0, means no check, but for a test
+    that runs alone at its turn (:meth:`turn_deadline`).
 
     ``listed_branches_only`` makes ``branch_k`` the list of branches that may submit at all: a request of a branch
     not in it is refused as ``branch_stopped`` (the scheduler gives every running branch a K and takes it away when it
@@ -99,6 +103,17 @@ class QueuePolicy:
 
         return self.branch_k.get(branch, self.per_branch_k)
 
+    def turn_deadline(self, request: TestRequest) -> float:
+        """When a test of ``request`` whose turn has come must have ended, 0 for no check: its branch's deadline, and
+        for a test that runs alone (:func:`runs_alone`) of a branch that has none, the latest deadline of any branch.
+        Such a test keeps the tests of every branch from starting while it waits and while it runs, and exploration is
+        over for all of them by then; a test that starts beside the others is held to its own branch's alone."""
+
+        own = self.branch_deadline.get(request.branch_id, 0.0)
+        if own or not runs_alone(request):
+            return own
+        return max(self.branch_deadline.values(), default=0.0)
+
     def queue_limit_for(self, branch: str) -> int:
         if self.max_queued_per_branch is not None:
             return self.max_queued_per_branch
@@ -121,6 +136,14 @@ def exempt_from_k(request: TestRequest) -> bool:
     """Whether the request takes no slot of its branch's K (it still counts against the global limit)."""
 
     return request.purpose in EXEMPT_PURPOSES or request.kind is TestKind.REPRO
+
+
+def runs_alone(request: TestRequest) -> bool:
+    """Whether no other test may run while the request's does. A profile's server keeps what it records in the host's
+    memory, beside what serving takes, until it has written its trace, and it serves nothing while it writes: the cards
+    a test holds say nothing of that memory, and a test beside it shares the host's."""
+
+    return request.kind is TestKind.PROFILE
 
 
 class State(str, Enum):
@@ -175,14 +198,19 @@ class _Turns:
     taken: dict[tuple[int, str], Fraction] = field(default_factory=dict)
     level: dict[int, Fraction] = field(default_factory=dict)
 
-    def start_next(self, waiting: Sequence[QueuedTest], k_for: Callable[[str], int]) -> QueuedTest:
-        """Count the turn of the test of ``waiting``, not empty, that starts first, and return it."""
+    def first(self, waiting: Sequence[QueuedTest]) -> QueuedTest:
+        """The test of ``waiting``, not empty, whose turn it is."""
 
         counted = [item for item in waiting if not exempt_from_k(item.request)]
         heads = [item for item in waiting if exempt_from_k(item.request)]
         if counted:
             heads.append(min(counted, key=lambda item: (item.priority, self._stands(item), item.seq)))
-        first = min(heads, key=lambda item: (item.priority, item.seq))
+        return min(heads, key=lambda item: (item.priority, item.seq))
+
+    def start_next(self, waiting: Sequence[QueuedTest], k_for: Callable[[str], int]) -> QueuedTest:
+        """Count the turn of the test of ``waiting``, not empty, that starts first, and return it."""
+
+        first = self.first(waiting)
         if not exempt_from_k(first.request):
             self.level[first.priority] = stood = self._stands(first)
             self.taken[first.priority, first.branch] = stood + Fraction(1, k_for(first.branch))
@@ -273,10 +301,38 @@ class WorkQueue:
 
         return max(0, self.policy.k_for(branch) - self._running_counted(branch))
 
+    def _running(self) -> list[QueuedTest]:
+        return [item for item in self._items.values() if item.state is State.RUNNING]
+
+    def _ready(self) -> list[QueuedTest]:
+        """The queued tests their branch's K lets start."""
+
+        return [
+            item
+            for item in self._items.values()
+            if item.state is State.QUEUED and (exempt_from_k(item.request) or self._free_slots(item.branch) > 0)
+        ]
+
+    def waits_alone(self) -> QueuedTest | None:
+        """The test whose turn it is, when it runs alone (:func:`runs_alone`) and waits for the running tests to end:
+        the queue starts nothing until it has started. ``None`` when no test runs, when one that runs alone does, and
+        when the turn is that of a test that starts beside the others."""
+
+        running, ready = self._running(), self._ready()
+        if not running or not ready or any(runs_alone(item.request) for item in running):
+            return None
+        first = self._turns.first(ready)
+        return first if runs_alone(first.request) else None
+
     def _idle_slots(self, parallel_limit: int | None) -> int:
+        """How many more tests the queue would start beside those running: none beside one that runs alone, and none
+        while the test whose turn it is runs alone and waits for them to end."""
+
+        running = self._running()
+        if any(runs_alone(item.request) for item in running) or self.waits_alone() is not None:
+            return 0
         cap = self.policy.global_concurrency
-        running = sum(1 for item in self._items.values() if item.state is State.RUNNING)
-        return (cap if parallel_limit is None else min(cap, parallel_limit)) - running
+        return (cap if parallel_limit is None else min(cap, parallel_limit)) - len(running)
 
     def _startable(self) -> int:
         """How many queued tests would start given the slots: the exempt ones, and of each branch as many as its K
@@ -294,16 +350,15 @@ class WorkQueue:
     def take(self, parallel_limit: int | None = None) -> QueuedTest | None:
         """Mark and return the next test to run, or ``None`` when none may start now.
 
-        ``parallel_limit`` is what the toolbox's cards run at once; it lowers the policy's global concurrency.
+        ``parallel_limit`` is what the toolbox's cards run at once; it lowers the policy's global concurrency. A test
+        that runs alone (:func:`runs_alone`) starts once no test runs: from when its turn comes, no test starts before
+        it, so the tests that arrive meanwhile cannot keep it waiting, except one of a higher priority, whose turn comes
+        first as it does before any other test.
         """
 
         if self._idle_slots(parallel_limit) <= 0:
             return None
-        ready = [
-            item
-            for item in self._items.values()
-            if item.state is State.QUEUED and (exempt_from_k(item.request) or self._free_slots(item.branch) > 0)
-        ]
+        ready = self._ready()
         if not ready:
             return None
         best = self._turns.start_next(ready, self.policy.k_for)
@@ -346,6 +401,7 @@ class WorkQueue:
         branches = sorted(
             {*self.policy.branch_k, *(self.policy.open_branches or ()), *(item.branch for item in self.items())}
         )
+        idle = self._idle_slots(parallel_limit)
         return QueueState(
             by_priority,
             counts[State.RUNNING],
@@ -354,6 +410,6 @@ class WorkQueue:
             pending_build_by_branch=counts[State.PENDING_BUILD],
             k_by_branch={branch: self.policy.k_for(branch) for branch in branches},
             free_slots_by_branch={branch: self._free_slots(branch) for branch in branches},
-            free_test_slots=max(0, self._idle_slots(parallel_limit) - self._startable()),
-            idle_test_slots=max(0, self._idle_slots(parallel_limit)),
+            free_test_slots=max(0, idle - self._startable()),
+            idle_test_slots=max(0, idle),
         )

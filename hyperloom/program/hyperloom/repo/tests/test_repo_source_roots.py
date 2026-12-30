@@ -86,6 +86,19 @@ async def test_a_stored_patch_spanning_the_package_and_csrc_applies_as_one_stack
     assert await repo.apply_error(stack, on_top) is None
 
 
+async def test_a_csrc_patch_to_a_wheel_install_applies_where_the_wheel_keeps_its_csrc(tmp_path):
+    site = tmp_path / "site-packages"
+    for path in (site / OPS, site / "aiter_meta" / KERNEL):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(_lines()))
+    (site / "aiter" / "install_mode").write_text("install\n")
+    installed = PackageBase("aiter", site / "aiter", None, None)
+    repo = GitExperimentRepo(tmp_path / "experiments.git", LocalBlobStore(tmp_path / "blobs"), lambda _: installed)
+    stack = ComponentPatches("aiter", AITER, PIN)
+
+    assert await repo.apply_error(stack, _edit(ops={"c": "30"}, kernel={"c": "30"})) is None
+
+
 async def test_a_csrc_hunk_that_does_not_apply_is_an_apply_error(tmp_path):
     repo = _repository(tmp_path)
     stored = await repo.store_patch("aiter", _edit(ops={"c": "30"}, kernel={"c": "30"}))
