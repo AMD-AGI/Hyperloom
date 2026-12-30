@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import asyncio
+import shutil
 import subprocess
 import time
 from types import SimpleNamespace
@@ -174,9 +175,9 @@ async def test_a_patch_to_a_component_new_on_the_head_names_the_installed_upstre
 
 
 async def test_a_new_component_whose_install_names_no_commit_is_said_so_with_the_patch(tmp_path, monkeypatch):
-    server, _bare = await _new_component_rig(
-        tmp_path, _installed_checkout(tmp_path, version_suffix="0.11.0"), monkeypatch
-    )
+    installed = _installed_checkout(tmp_path, version_suffix="0.11.0")
+    shutil.rmtree(installed.path.parent / ".git")
+    server, _bare = await _new_component_rig(tmp_path, installed, monkeypatch)
 
     taken = await server.call("worktree_patch", component="vllm")
 

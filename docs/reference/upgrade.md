@@ -550,6 +550,11 @@ to 33. It drops four entries no code reads any more, `sglang_cuda_graph_capture_
 `component_layout_loom`. A pack of your own named by `HYPERLOOM_RULE_PACK` that still holds the dropped entries loads,
 and they are not read; it must add the new one
 ([Required: a rule pack of your own adds `component_layout_loom`](#required-a-rule-pack-of-your-own-adds-component_layout_loom)).
+A `component_layout` entry may now add two fields, both optional, which the shipped `component_layout_aiter` states:
+`repository`, the `https://` URL of the component's upstream repository, for a component whose wheel declares none,
+and `tuned`, the patterns of the files an image rewrites in place (aiter's tuned tables, `aiter/configs/*.csv`), which
+the comparison of an install with its upstream commit leaves out. A pack of your own loads without them; aiter from a
+release wheel then names no upstream commit and stays out of the specialists' source base, as in 1.3.0.
 A pack's `version` is recorded with what a session measures, so a new session records 33.
 
 ### Recommended: drop the variables this release no longer reads

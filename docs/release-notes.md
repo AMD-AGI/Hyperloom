@@ -442,6 +442,21 @@ it.
   runs a third test and clears the speed refusals if two of the three runs keep every applicable guard. A request
   completion, power or accuracy failure still prevents acceptance. A FINAL cut before the third test ended, or in a
   leg too short for it, runs that test alone when it goes on, on the same node and against the same record.
+- **A source change is kept on an image that installs a release.** A release's version names no commit
+  (`0.35.0+rocm101`, `0.1.30.post2`), so a session could not label a change to a framework's or aiter's source and
+  left aiter out of the specialists' source base. It now takes the `HEAD` of the checkout the package is installed in
+  place from, else the commit of the tag `v<version>` in its upstream repository, each only when the source files
+  that commit holds of the package, and of aiter's `csrc` and `hsa`, are installed unchanged (aiter's tuned tables,
+  the `.csv` files below `aiter/configs`, aside). The tag is read once per component by `git ls-remote` and
+  `git fetch` over https, with 30 s allowed for each command. A read that fails at once (a name that does not
+  resolve, a refused connection) is made again, up to three reads 2 s apart; one whose command runs into the 30 s is
+  not, so a host that does not answer delays the session's start by 30 s, or by up to a minute when only the fetch
+  hangs. The read takes a proxy from the environment (`https_proxy` and the like) and checks the server against the
+  system's certificate store; git's own configuration (`http.proxy`, `http.sslCAInfo`) and the `GIT_*` variables
+  (`GIT_SSL_CAINFO`) are not read. On a host that cannot reach the repository the session goes on as before, and a
+  `WARNING`, `<package path> names no upstream commit: ...`, says why. A
+  `component_layout` entry of the rule pack may add `repository` and `tuned`, both optional; see
+  [Upgrade](reference/upgrade.md#recommended-the-shipped-rule-pack-is-version-33).
 
 ## Hyperloom 1.3.0 release
 
