@@ -77,11 +77,11 @@ def _selector(bench: Bench, node: str | None) -> FinalSelector:
 
 
 async def _cold_start_at(tmp_path: Path, value: float) -> Bench:
-    """A bench whose integration head, recorded at 1040, cold-starts at ``value``."""
+    """A bench whose integration head, recorded at 1040, cold-starts at ``value`` where the root reads 900."""
 
     curves = {frozenset({"i1"}): {MAIN_POINT: 1040.0}}
     bench = await Bench(tmp_path).build(curves)
-    curves[frozenset({"i1"})] = {MAIN_POINT: value}
+    curves.update({frozenset({"i1"}): {MAIN_POINT: value}, frozenset(): {MAIN_POINT: BASELINE_ON_OTHER}})
     return bench
 
 
