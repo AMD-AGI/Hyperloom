@@ -3,3 +3,9 @@
 #
 # The in-tree PEP 517 backend (pyproject backend-path), so a wheel builds from the sdist.
 include build_backend/hyperloom_build.py
+# The build_py that copies the engine into a wheel (pyproject cmdclass), and the engine it copies: what a wheel
+# built from the sdist carries of it.
+include build_backend/engine_in_wheel.py
+graft hyperloom/campaign
+prune hyperloom/campaign/arbor/tests
+global-exclude *.py[cod]

@@ -694,7 +694,8 @@ A session that uses none of these runs as before. Two of them every session on t
 
 * **A command:** `hyperloom workflow run|status FLOW` (several Hyperloom commands as one flow).
 * **Options of `run`:** `--max-rounds N`, and the word `engine` after `--autonomous-agent`.
-* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine, which that word stands for),
+* **Variables:** `HYPERLOOM_ENGINE_ROOT` (a checkout of the engine for that word to stand for, in place of the
+  clone's or the installed wheel's own),
   `HYPERLOOM_LEG_UNTIL` (when the leg a session runs in is over), `HYPERLOOM_LEG` and `HYPERLOOM_LEG_BEFORE` (the
   names of that leg and of the leg before it), and `HYPERLOOM_NODES` (a file of a session's other nodes).
   * **A node's own program signs in with what its entry names:** the program a node's line starts with is
