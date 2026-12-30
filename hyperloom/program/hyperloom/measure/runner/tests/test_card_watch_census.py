@@ -114,6 +114,42 @@ def test_memory_no_process_of_the_pod_accounts_for_is_caught_while_the_server_is
     assert "3.0 GiB on card 5 that no process this container sees accounts for" in str(refused.value)
 
 
+@pytest.mark.parametrize("own_mib", [0, 2])
+def test_a_foreign_server_first_seen_while_it_is_small_is_not_remembered_as_the_tests_own(
+    pod: KernelTree, own_mib: int
+) -> None:
+    """Another container's vLLM 0.36.0 server takes the card while the test's own is still starting, with no memory on
+    the card yet or the few MiB of a process that only opened it: the first look finds the foreign one within what its
+    queues are allowed, and the next one, with its weights loaded, reports it."""
+    pod.process(6_000)
+    pod.renders(6_000, CARD, kib=own_mib << 10)
+    pod.holds(1_900_000, CARD, vram=905 << 20, queues=3)
+    watch = _watch(pod, CardGuard.ENFORCE)
+    watch.check(DURING_TEST)
+    pod.holds(1_900_000, CARD, vram=170 << 30, queues=3)
+    watch.check(DURING_TEST)
+
+    with pytest.raises(RunnerFailure, match="that no process this container sees accounts for") as refused:
+        watch.enforce_guard()
+    assert refused.value.error_class == "foreign_process_on_card"
+
+
+def test_the_tests_own_server_first_seen_with_three_queues_is_remembered_once_it_has_stopped(pod: KernelTree) -> None:
+    """Its descriptors are closed and the kernel still lists its memory past the settle time."""
+    pod.process(6_000)
+    pod.renders(6_000, CARD, kib=373 << 10)
+    pod.holds(1_700_000, CARD, vram=905 << 20, queues=3)
+    watch = _watch(pod, CardGuard.ENFORCE)
+    watch.check(DURING_TEST)
+    shutil.rmtree(pod.procfs / "6000")
+    pod.holds(1_700_000, CARD, vram=SERVER_VRAM, queues=0)
+    watch.check(DURING_TEST)
+    watch.enforce_guard()
+
+    statement = watch.statement()
+    assert statement is not None and statement.state == CARD_CLEAN
+
+
 def test_a_look_that_could_not_set_the_memory_against_the_pods_processes_says_the_weaker_method(
     pod: KernelTree,
 ) -> None:

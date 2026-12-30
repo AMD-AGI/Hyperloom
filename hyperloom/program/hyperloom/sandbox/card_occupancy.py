@@ -61,7 +61,8 @@ holds: a re-pairing through such a holder can carry the foreign holder up to twi
 holds then is that each holder is within the tolerance of the figure it pairs with. A foreign holder that no process of
 the test left free comes near is counted at any size on a card with several holders. None of this bounds the lone holder
 of a card while the test runs: it is the one resident allowed there and passes at any size up to what the processes of
-this container report on that card plus the tolerance, beyond which its memory is unaccounted for (below).
+this container report on that card plus the tolerance and the context save areas of its queues, beyond which its memory
+is unaccounted for (below).
 Beyond that pairing, what the test's processes report on a card's render node does not count as holders of that card: a
 rank of a server with several reports its whole memory on every render node of the server, while the kernel lists it on
 its own card only. A holder with almost no memory (:data:`NEGLIGIBLE_VRAM`) and no queue, such as a launcher that only
@@ -69,9 +70,10 @@ initialised the GPU, is not counted; nor is one with almost no memory and a queu
 more on another of the cards read, such as a rank of a server copying to a peer card: it is that card's holder, counted
 there. Memory on a card that no process the container sees accounts for is foreign as well
 (:mod:`hyperloom.sandbox.drm_fdinfo`) when it is more than the tolerance for each holder of more than almost no memory
-on the card (once on a card with none): the kernel lists each holder's memory a few hundred MiB off what its files say,
-so a card whose holders are all the test's own is not reported for their summed drift, a server and a probe served
-beside it each 300 MiB above their files among them. The allowance passes no holder the crowded rule refuses: every
+on the card (once on a card with none) and :data:`QUEUE_CONTEXT_VRAM` for each queue on it: the kernel lists each
+holder's memory a few hundred MiB off what its files say, and the context save area of each of its queues on top, so a
+card whose holders are all the test's own is not reported for their summed drift, a server and a probe served beside it
+each 300 MiB above their files among them. The allowance passes no holder the crowded rule refuses: every
 holder beyond the test's own still counts as crowded unless it pairs with a process of the test as above, takes a
 launcher's place, or is such a small context of a process that holds another card read. Processes that only opened the interface hold nothing and are not counted.
 """
@@ -113,6 +115,7 @@ __all__ = [
     "METHOD_PID_MATCH",
     "NEGLIGIBLE_VRAM",
     "PROC_PATH",
+    "QUEUE_CONTEXT_VRAM",
     "UNACCOUNTED_VRAM_TOLERANCE",
     "CardGuard",
     "CardReading",
@@ -140,15 +143,20 @@ CARD_GUARD_ENV = "HYPERLOOM_CARD_GUARD"
 METHOD_PID_MATCH = "pid-match"
 METHOD_CENSUS = "census"
 METHOD_CENSUS_FDINFO = "census+fdinfo"
+_MIB = 1 << 20
 #: Memory on a card the kernel lists and no process this reader sees holds, up to which, for each holder of the card, it
 #: is not a foreign holder's: what a process allocates between the two reads, what the driver keeps for itself, and how far
 #: the kernel's figure for a holder drifts from what its files say. It also bounds how far a holder may be from the figure
 #: of the process of the test it pairs with.
-UNACCOUNTED_VRAM_TOLERANCE = 512 << 20
+UNACCOUNTED_VRAM_TOLERANCE = 512 * _MIB
+#: Memory on a card for each queue of a holder that the kernel lists for the holder and its files do not say: the area
+#: the runtime allocates with a queue for the driver to save the queue's running waves in. It is 177 MiB on an MI300X
+#: (the ``cwsr_size`` times ``num_xcc`` of the GPU's topology node, where the driver states them).
+QUEUE_CONTEXT_VRAM = 192 * _MIB
 #: Memory on a card up to which a holder has almost none: what a process keeps that opened the GPU and initialised the
 #: runtime (a server's launcher beside its schedulers lists a few MiB and no queue). While a test runs such a holder does
 #: not make a card crowded unless it has queues: a process that runs work on the card is counted however little it holds.
-NEGLIGIBLE_VRAM = 32 << 20
+NEGLIGIBLE_VRAM = 32 * _MIB
 #: Memory on a card up to which a holder beside a test's process may be that test's launcher, while the test runs and only
 #: on the card where its launcher holds memory: a server's launcher that initialised its first card, which the kernel lists
 #: with about 0.7 GiB there once that card's rank has its memory. A holder with more is a second resident.
@@ -285,23 +293,27 @@ class CardReading:
 
     def accounted_holders(self) -> frozenset[tuple[int, int]]:
         """``(card, kernel id)`` of the holders of memory on each card whose memory the processes this reader sees
-        account for, to within the tolerance for each holder (:meth:`_excess_on`): processes of this container. When one
-        of them ends, the kernel lists its memory for a while after its descriptors closed; that memory is then
-        unaccounted for, and it is still not a foreign holder's. Empty when the memory could not be set against the
-        processes'."""
+        account for, to within what the holders' figures may drift (:meth:`_excess_on`): processes of this container.
+        One of those processes must report more than almost no memory (:data:`NEGLIGIBLE_VRAM`) on the card: a foreign
+        holder that is still small is within the drift on a card where none does. When one of them ends, the kernel lists
+        its memory for a while after its descriptors closed; that memory is then unaccounted for, and it is still not a
+        foreign holder's. Empty when the memory could not be set against the processes'."""
+        reported = {client.card for client in self.render_clients if client.vram > NEGLIGIBLE_VRAM}
         return frozenset(
             (holder.card, holder.pid)
             for holder in self.holders
-            if holder.vram > 0 and holder.card in self.unaccounted and not self._excess_on(holder.card)
+            if holder.vram > 0 and holder.card in reported and not self._excess_on(holder.card)
         )
 
     def _excess_on(self, card: int) -> bool:
         """Whether more memory on ``card`` is unaccounted for than its holders' figures may drift: the tolerance
         (:data:`UNACCOUNTED_VRAM_TOLERANCE`) for each holder of more than almost no memory (:data:`NEGLIGIBLE_VRAM`) on
         the card, and once on a card with none, as the kernel lists each holder's memory a few hundred MiB off what its
-        files say. A holder beyond the test's own still counts as crowded on its own (:meth:`_crowded`)."""
-        holders = sum(1 for holder in self.holders if holder.card == card and holder.vram > NEGLIGIBLE_VRAM)
-        return self.unaccounted.get(card, 0) > UNACCOUNTED_VRAM_TOLERANCE * max(1, holders)
+        files say; and the context save area (:data:`QUEUE_CONTEXT_VRAM`) of each of their queues, which no file says. A
+        holder beyond the test's own still counts as crowded on its own (:meth:`_crowded`)."""
+        holders = [holder for holder in self.holders if holder.card == card and holder.vram > NEGLIGIBLE_VRAM]
+        contexts = QUEUE_CONTEXT_VRAM * sum(holder.queues for holder in holders)
+        return self.unaccounted.get(card, 0) > UNACCOUNTED_VRAM_TOLERANCE * max(1, len(holders)) + contexts
 
     def _crowded(self, own: OwnProcesses) -> tuple[Intrusion, ...]:
         """Cards with a holder of memory that is not the test's own. The kernel's ids cannot be matched, so the holders of
@@ -339,7 +351,7 @@ class CardReading:
         pair in full, its own holders sit nearer another process's figure than their own and pairing them back adds more
         than the tolerance, unless the card passes by a launcher's place. A card with one holder is not looked at here:
         its lone holder passes at any size up to what the processes of this container report on the card plus the
-        tolerance (:meth:`_excess_on`).
+        tolerance and the context save areas of its queues (:meth:`_excess_on`).
         A holder with almost no memory on a card whose process, by the kernel's id, holds more on another card read
         (:func:`_holding_elsewhere`) is that card's holder, counted there, and is not a holder of this one.
 
