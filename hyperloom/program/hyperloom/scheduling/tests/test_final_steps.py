@@ -17,12 +17,14 @@ from pathlib import Path
 
 import pytest
 
-from hyperloom.contracts.gate import RegressionOutcome
+from hyperloom.contracts.gate import RegressionOutcome, ResultUnverified
 from hyperloom.contracts.measurement import FailureClass, Purpose, TestKind, TestRequest, TestResult, Validity
-from hyperloom.scheduling.final import FinalCandidates, FinalSelector
+from hyperloom.scheduling.final import FinalSelector
+from hyperloom.scheduling.final_candidates import FinalCandidates
 from hyperloom.scheduling.final_root import COLD_START
 from hyperloom.scheduling.final_steps import (
     CHECKS_DIR,
+    ACCURACY,
     CHOSEN_FILE,
     REGRESSION,
     REPRODUCTION,
@@ -33,7 +35,7 @@ from hyperloom.scheduling.final_steps import (
     session_state,
 )
 from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionCheck
-from hyperloom.scheduling.tests.test_final import CONC, STATE, Bench, CrashedSweepTests, _row
+from hyperloom.scheduling.tests.test_final import AGENTX, CONC, STATE, Bench, CrashedSweepTests, _row
 from hyperloom.session.layout import FINAL_DIR
 from hyperloom.session.requests import SessionTests
 from hyperloom.toolbox.tests.fake_model import Fate
@@ -251,6 +253,56 @@ async def test_a_step_that_ended_without_an_answer_runs_again(tmp_path: Path) ->
     assert set(_records(bench)) == {REPRODUCTION, REGRESSION, SWEEP}
 
 
+async def test_an_accuracy_test_left_or_kept_by_a_leg_is_run_once(tmp_path: Path) -> None:
+    """The first leg has time for the reproduction alone and leaves the accuracy test; the second runs it and is cut
+    before FINAL chooses; the third, on another node, reads the score back."""
+
+    bench = await Bench(tmp_path).build_agentx()
+    bench.keep_root(FIRST)
+    candidates = _candidates(bench)
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await bench.selector(AGENTX, FIRST).select(candidates, _window(bench, 1.5 * TEST_SECONDS))
+    assert unfinished.value.left == {"integration": (ACCURACY,)}
+    before = set(bench.final_tests())
+
+    cut = bench.selector(AGENTX, FIRST)
+    cut._records.end = _cut  # type: ignore[method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await cut.select(candidates, _window(bench, 1.5 * TEST_SECONDS))
+    assert _asked_since(bench, before) == [TestKind.ACCURACY.value]
+    score, before = _records(bench)[ACCURACY]["result"]["score"], set(bench.final_tests())
+
+    choice = await bench.selector(AGENTX, OTHER).select(candidates)
+
+    assert _asked_since(bench, before) == [TestKind.TEST.value]
+    assert choice.checks[0].accuracy_score == score and choice.chosen is not None
+
+
+@pytest.mark.parametrize("ends", ["lost", "unverified"])
+async def test_an_accuracy_test_that_says_nothing_of_the_candidate_runs_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """The node failed it, or its result does not follow from its archived bundle: neither is the candidate's."""
+
+    bench = await Bench(tmp_path).build_agentx()
+    if ends == "lost":
+        bench.fail("i1", Fate.MEASUREMENT, TestKind.ACCURACY)
+    else:
+        reverify = bench.toolbox.reverify
+
+        async def unverified(request_id: str) -> None:
+            if bench.toolbox.requests[request_id].kind is TestKind.ACCURACY:
+                raise ResultUnverified(request_id, "the archive cannot be read")
+            await reverify(request_id)
+
+        monkeypatch.setattr(bench.toolbox, "reverify", unverified)
+    cut = bench.selector(AGENTX, FIRST)
+    cut._records.end = _cut  # type: ignore[method-assign]
+    with pytest.raises(asyncio.CancelledError):
+        await cut.select(_candidates(bench))
+    assert set(_records(bench)) == {REPRODUCTION, REGRESSION, SWEEP}
+
+
 async def test_a_sweep_the_candidate_crashed_is_an_answer_and_is_kept(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build(CURVES)
     bench.tests = CrashedSweepTests(bench.toolbox, bench.time.clock)
@@ -291,7 +343,8 @@ async def test_records_that_cannot_be_written_do_not_end_final(
 
 
 def _window(bench: Bench, seconds: float, tests_at_once: int = 1) -> FinalWindow:
-    return FinalWindow(bench.time.now() + seconds, bench.time.now, TEST_SECONDS, tests_at_once)
+    until = bench.time.now() + seconds
+    return FinalWindow(until, bench.time.now, TEST_SECONDS, tests_at_once, accuracy_seconds=TEST_SECONDS)
 
 
 async def test_a_step_that_would_end_past_the_window_is_not_started_and_final_says_what_it_left(tmp_path: Path) -> None:
@@ -314,6 +367,18 @@ async def test_a_step_that_would_end_past_the_window_is_not_started_and_final_sa
 
     assert _asked_since(bench, before) == [TestKind.SWEEP.value], "the next leg runs what was left"
     assert choice.chosen is not None and choice.checks[0].reproduced
+
+
+async def test_a_window_prices_an_accuracy_test_by_the_root_s_own(tmp_path: Path) -> None:
+    """The replays are the long tests: with the root's accuracy known to take a tenth of one, both steps fit."""
+
+    bench = await Bench(tmp_path).build_agentx()
+    bench.keep_root(FIRST)
+    window = replace(_window(bench, 1.5 * TEST_SECONDS), accuracy_seconds=0.1 * TEST_SECONDS)
+
+    choice = await bench.selector(AGENTX, FIRST).select(_candidates(bench), window)
+
+    assert choice.chosen is not None and not window.left
 
 
 async def test_a_window_that_holds_every_step_changes_nothing(tmp_path: Path) -> None:

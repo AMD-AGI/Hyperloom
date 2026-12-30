@@ -164,7 +164,7 @@ class WorkloadKind(str, Enum):
     """The kind of workload a campaign measures; the judging rule differs."""
 
     INFERENCEX = "inferencex"  # fixed workload: the rule gate refuses a result without an accuracy score
-    AGENTX = "agentx"  # accuracy is a separate ``accuracy`` test after a positive result
+    AGENTX = "agentx"  # accuracy is a separate ``accuracy`` test, in PRELUDE and FINAL
     SCRIPTABLE = "scriptable"  # a server-less script (xDiT): its accuracy is its image-quality gate, read as a pass
 
 

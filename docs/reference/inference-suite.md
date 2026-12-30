@@ -344,7 +344,11 @@ above are known options, never read as prefixes. A config
 with none writes no `pinned_unset` key.
 
 The golden layer carries a base's golden acceptance length (speculative decoding
-draft and simulation settings) as its own record.
+draft and simulation settings) as its own record. A round whose config sets
+`server.real_acceptance`, as an AgentX accuracy test's does, runs the same launch
+with the draft kept and any simulation taken out, the host environment's
+included; `launch.json` then has `real_acceptance: true` and
+`forced_acceptance: false`.
 
 An AgentX round replays the trace corpus for a fixed profiling duration, as
 InferenceX does: the point's `DURATION` in seconds, 3600 when it sets none, passed
@@ -481,7 +485,8 @@ harness the patch does not apply to fails the staging, and a cache
 staged before the patch is staged again. The staged InferenceX also holds its recorded acceptance lengths
 (`infx/golden_al_distribution/`, with the `infx` modules that package imports) and `configs/amd-master.yaml`: a
 candidate that turns speculative decoding on asks them for the golden acceptance of its own draft, which InferenceX's
-`golden_length` and `curve_name` select, run in the staged client's interpreter, and a cache staged without them is
+`golden_length` and `curve_name` select, run in the staged client's interpreter. It holds `infx/evals/thresholds.yaml` too, the
+scores InferenceX asks, for the floor of an AgentX accuracy test. A cache staged without any of them is
 staged again. Two hosts compare stagings by their normalised
 manifest: the name, version and sha256 of each package of the harness's environment and of lm-eval, the
 interpreter's version and build sha256, and the InferenceX pin, with no

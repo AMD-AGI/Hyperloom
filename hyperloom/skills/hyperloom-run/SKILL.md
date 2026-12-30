@@ -496,7 +496,7 @@ sed -n '1,/^## Close/p' "$SESSION_DIR/MB-reports/MB-report.md"
 | `leg_time_exhausted` with `final=ran` | `final-only` ran FINAL over a handed-over session. | Report the result. With `Chosen: none` the session stays handed over. |
 | `review_awaited` | In a leg told its time, the session reached the review of its agent map before EXPLORE. It asked for the review and handed itself over (exit 75); no branch opened, and it has not ended. | Show the review to the user and pass on their decision ([Agent map review](#agent-map-review)). Only then start the next leg: a leg that finds the review still pending hands over again at once. |
 | `killed` | Reported by `final-only` for a session that died without a report. | Already finished. |
-| `prelude_baseline_failed` | The baseline never came up, so there is no root to build on. | Fix the environment, then start a new session. A resume and `final-only` are refused. |
+| `prelude_baseline_failed` | There is no root to build on: the baseline never came up, or an AgentX root's GSM8K score was below the session's floor or missing; `error` says which. | Baseline: fix the environment. Accuracy: check the serving image, the model files and the launch flags against `error`; `hyperloom enablement` does not help, it runs no GSM8K on AgentX. Then start a new session. A resume and `final-only` are refused. |
 | `no_measurement_cards` | Fewer usable cards than one test needs. | Free the cards (step 2 above), then resume. |
 | `mapped` | `--stop-after-map` stopped it once the agent map was made, for a review offline. | A resume is refused. See [Agent map review](#agent-map-review) for the second run. |
 | `review_rejected` | A person rejected the agent map. | Report. |
@@ -611,7 +611,7 @@ hand-off time behaves as the sections above say.
   own `HYPERLOOM_LEG_UNTIL` and names, and without `--extend-hours`: the deadline moves by the time
   the session was down, so the wait between two legs costs it nothing. It goes on where
   the session stood: EXPLORE again, or FINAL alone when EXPLORE had ended, carried on
-  from the steps that ended (on another node its tests are run again). A keep whose merge the hand-over
+  from the steps that ended (on another node its tests are run again, except an AgentX accuracy test). A keep whose merge the hand-over
   cut is merged by the next leg. Give `--apply-gpu-power-settings` again when the session ran with it. In a chain
   the user asked for, the next leg's resume needs no further question.
 - **What the exit code tells the chain:** 75 run the next leg; 0 the session ended in

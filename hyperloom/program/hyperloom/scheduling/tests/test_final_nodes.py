@@ -19,13 +19,8 @@ from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Role
 from hyperloom.contracts.blackboard.interfaces import NotRecorded
 from hyperloom.contracts.blackboard.records import BaselineRecord, RecordedValue
 from hyperloom.rulegate.inferencex import GAIN_BELOW_THRESHOLD
-from hyperloom.scheduling.final import (
-    BELOW_REPRODUCTION_TOLERANCE,
-    FinalCandidate,
-    FinalCandidates,
-    FinalSelector,
-    choose_candidates,
-)
+from hyperloom.scheduling.final import BELOW_REPRODUCTION_TOLERANCE, FinalSelector
+from hyperloom.scheduling.final_candidates import FinalCandidate, FinalCandidates, choose_candidates
 from hyperloom.scheduling.final_nodes import Anchor, session_anchor
 from hyperloom.scheduling.final_steps import FinalRecords
 from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT
