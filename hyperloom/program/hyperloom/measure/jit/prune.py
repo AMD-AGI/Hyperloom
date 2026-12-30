@@ -46,7 +46,6 @@ import uuid
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import NamedTuple
 
 from hyperloom.measure.docs import SHA256_RE
 from hyperloom.measure.jit.store import (
@@ -57,7 +56,7 @@ from hyperloom.measure.jit.store import (
     Snapshot,
     SnapshotInvalid,
 )
-from hyperloom.measure.jit_kinds import KINDS, CacheKind
+from hyperloom.measure.jit_kinds import KINDS, KINDS_BY_NAME, CacheKind
 
 __all__ = [
     "MAX_IDLE_SEC",
@@ -92,7 +91,6 @@ PRUNE_BUDGET_SEC = 60.0
 PRUNE_CURSOR = "prune-cursor.json"
 #: Where retired keys wait, below the store's root, as ``<retired at>-<kind>-<key>-<nonce>``.
 RETIRED_DIR = "retired"
-_KINDS_BY_NAME = {kind.name: kind for kind in KINDS}
 
 
 @dataclass(frozen=True)
@@ -128,7 +126,7 @@ class _Key:
 def note_used(store: DirJitStore, kind: str, key: str | None, now: float | None = None) -> None:
     """Stamp the key ``key`` of ``kind`` as used now, when the store holds it; a name that is not a stored key is left
     alone, and a stamp that cannot be written is only a key retired sooner."""
-    if key is None or kind not in _KINDS_BY_NAME or not SHA256_RE.fullmatch(key):
+    if key is None or kind not in KINDS_BY_NAME or not SHA256_RE.fullmatch(key):
         return
     stamp = time.time() if now is None else now
     try:
@@ -238,9 +236,8 @@ class _Run:
     def _remove_expired(self) -> bool:
         """Remove each retired key whose grace has passed and each publisher's leftover of that age; whether that was
         done within the budget. What is removed stays removed, so a start that stops here still shortens the next."""
-        for path in _children(self.root / RETIRED_DIR):
-            named = _retired_name(path.name)
-            if named is None or self.at - named.retired_at <= self.limits.grace_sec:
+        for path, retired_at, _, _ in _retired_keys(self.root):
+            if self.at - retired_at <= self.limits.grace_sec:
                 continue
             if self._out_of_time("removing retired keys"):
                 return False
@@ -310,10 +307,9 @@ class _Run:
 
     def _waiting_blobs(self) -> Iterator[Mapping[str, int]]:
         """The blobs each retired key still in its grace lists."""
-        for path in _children(self.root / RETIRED_DIR):
-            named = _retired_name(path.name)
-            if named is not None and self.at - named.retired_at <= self.limits.grace_sec:
-                yield _listed(path, named.kind, named.key)
+        for path, retired_at, kind, key in _retired_keys(self.root):
+            if self.at - retired_at <= self.limits.grace_sec:
+                yield _listed(path, kind, key)
 
     def _sweep(self, listed: set[str], after: str | None) -> tuple[bool, str | None]:
         """Remove the stored blobs nothing in ``listed`` names that were stored longer ago than the grace, from the one
@@ -402,8 +398,7 @@ def _live_key(root: Path, name: str) -> _Key | None:
         return None  # another host retired it
     if not stat.S_ISDIR(info.st_mode):
         return None
-    used = info.st_mtime
-    return _Key(path, used, _listed(path, _KINDS_BY_NAME[kind_name], key))
+    return _Key(path, info.st_mtime, _listed(path, KINDS_BY_NAME[kind_name], key))
 
 
 def _listed(directory: Path, kind: CacheKind, key: str) -> Mapping[str, int]:
@@ -435,22 +430,13 @@ def _blobs_from(root: Path, after: str | None) -> Iterator[Path]:
         yield from (path for path in _children(shards[0]) if path.name <= after)
 
 
-class _RetiredName(NamedTuple):
-    """What a retired key's directory name says: when it was retired, and the kind and key it was."""
-
-    retired_at: float
-    kind: CacheKind
-    key: str
-
-
-def _retired_name(name: str) -> _RetiredName | None:
-    """The parts of a retired key's directory name, ``None`` for any other name."""
-    parts = name.split("-")
-    if len(parts) != 4 or not parts[0].isdecimal() or parts[1] not in _KINDS_BY_NAME:
-        return None
-    if not SHA256_RE.fullmatch(parts[2]):
-        return None
-    return _RetiredName(float(parts[0]), _KINDS_BY_NAME[parts[1]], parts[2])
+def _retired_keys(root: Path) -> Iterator[tuple[Path, float, CacheKind, str]]:
+    """The retired keys below ``root``, each as its directory and what the directory's name says: when the key was
+    retired, its kind and the key itself. A directory of any other name is left alone."""
+    for path in _children(root / RETIRED_DIR):
+        parts = path.name.split("-")
+        if len(parts) == 4 and parts[0].isdecimal() and parts[1] in KINDS_BY_NAME and SHA256_RE.fullmatch(parts[2]):
+            yield path, float(parts[0]), KINDS_BY_NAME[parts[1]], parts[2]
 
 
 def _children(directory: Path) -> list[Path]:

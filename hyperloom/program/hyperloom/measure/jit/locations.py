@@ -48,12 +48,10 @@ class NotPortable(ValueError):
 
 def read_located(fd: int) -> bytes:
     """The bytes of a file that names its directory, from an open descriptor; a larger file is not one."""
-    data = bytearray()
-    for chunk in fsafe.stream(fd):
-        data += chunk
-        if len(data) > MAX_LOCATED_BYTES:
-            raise NotPortable(_TOO_LARGE)
-    return bytes(data)
+    data = b"".join(fsafe.stream(fd, MAX_LOCATED_BYTES))
+    if len(data) > MAX_LOCATED_BYTES:
+        raise NotPortable(_TOO_LARGE)
+    return data
 
 
 def portable(raw: bytes, root: Path, kind: CacheKind, relative: str) -> bytes:
