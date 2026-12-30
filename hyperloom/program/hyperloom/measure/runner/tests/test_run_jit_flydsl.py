@@ -224,7 +224,7 @@ def _key_of_points(rig: Rig, run: Path, second: dict) -> str:
         points[-1].write_text(yaml.safe_dump(point), encoding="utf-8")
     environ = {**rig.base_environ, JIT_CACHE_ENV: str(rig.store.root)}
     around = Surroundings(environ, run / "jit", run / "staging", lambda blob: b"", [])
-    session = runner_jit.build_session(spec, points, None, None, around)
+    session = runner_jit.jit_setup(spec, points, None, None, around).session
     assert session is not None
     return next(kind.key for kind in session.report(scan_builds([])).kinds if kind.kind == "flydsl")
 

@@ -37,7 +37,6 @@ from hyperloom.measure.farm import NativeModule
 from hyperloom.measure.manifest import JitCacheFacts, ResultManifest
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner import jit as runner_jit
-from hyperloom.measure.runner import own_jit
 from hyperloom.measure.runner import run as run_module
 from hyperloom.measure.runner.hardware import GpuFacts
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
@@ -165,7 +164,6 @@ class Rig:
         self.host_tmp.mkdir()
         monkeypatch.setattr(tempfile, "tempdir", str(self.host_tmp))
         monkeypatch.setattr(runner_jit, "locate_package", self._locate)
-        monkeypatch.setattr(own_jit, "locate_package", self._locate)
         monkeypatch.setattr(farm_module, "locate_package", self._locate)
         monkeypatch.setattr(farm_module, "installed_version", lambda dist_name, python, cwd: IMAGE_VERSION)
         _Server(monkeypatch)

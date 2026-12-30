@@ -67,7 +67,7 @@ def _planned(
         lambda blob: (run / "in" / "blobs" / blob.removeprefix("sha256:")).read_bytes(),
         notes,
     )
-    return runner_jit.build_session(spec, points, farm, None, around), notes
+    return runner_jit.jit_setup(spec, points, farm, None, around).session, notes
 
 
 def _keys(rig: Rig, name: str, **sheet) -> dict[str, tuple[str | None, str | None]]:
