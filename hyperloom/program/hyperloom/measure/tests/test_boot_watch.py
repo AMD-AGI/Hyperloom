@@ -24,12 +24,12 @@ from typing import Any
 import pytest
 import yaml
 
-from hyperloom.measure import boot_watch, local, local_outcome
+from hyperloom.measure import boot_watch, local
 from hyperloom.common.benchmark_config import BenchmarkPoint
 from hyperloom.measure.boot_watch import BOOT_SHARE, boot_limit_sec, boot_seconds
 from hyperloom.measure.local import LocalMeasurementBackend
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
-from hyperloom.measure.socket import TestCall
+from hyperloom.measure.socket import RoundPlan, TestCall
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
 from hyperloom.rounds.tests.cancellable_child import run_until_cancelled
 from hyperloom.rounds.grid.grid_base import VariantResult
@@ -157,16 +157,17 @@ def _record_watches(monkeypatch) -> list[float]:
 
 
 def test_only_a_round_that_boots_a_server_is_watched(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(local, "run_grid", _ServerGrid(READY_SERVER))
+    """A held test's warmup boots the server and its measured round finds it ready."""
+    grid = _ServerGrid(READY_SERVER)
+    monkeypatch.setattr(local, "run_grid", grid)
+    monkeypatch.setattr(local, "resolve_lifecycle_params", lambda path: {"eligible": True, "port": 8123})
+    monkeypatch.setattr(local, "teardown_variant_server", lambda slot: [])
     watched = _record_watches(monkeypatch)
+    call = replace(_call(tmp_path, _point(tmp_path)), rounds=RoundPlan(warmup_rounds=1))
 
-    async def boot_then_reuse(run: local_outcome.Run) -> None:
-        run.add(0, await local._grid(run, 0, "boot"))
-        run.add(0, await local._grid(run, 0, "reuse", server_already_ready=True))
+    LocalMeasurementBackend().run_test(call)
 
-    monkeypatch.setattr(local, "_runner_of", lambda call: boot_then_reuse)
-    LocalMeasurementBackend().run_test(_call(tmp_path, _point(tmp_path)))
-
+    assert [r["launch"].server_already_ready for r in grid.rounds] == [False, True]
     assert watched == [2.0]
 
 
