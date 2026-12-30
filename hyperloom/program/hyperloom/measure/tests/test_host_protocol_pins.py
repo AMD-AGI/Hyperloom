@@ -34,6 +34,7 @@ from hyperloom.measure.tests.bundle_factory import DEFAULT_FILES, manifest_docum
 from hyperloom.measure.tests.hosted_fixtures import HOSTNAME, Rig, killed_in, make_call, point_yaml, rigs
 from hyperloom.measure.tests.test_hosted_logs import ROOT, _Tree, _write
 from hyperloom.rounds.round_stops import RUN_CANCELLED_CLASS, RUN_CANCELLED_RETURNCODE
+from hyperloom.sandbox.templates import LocalTemplate
 
 # -- bytes ---------------------------------------------------------------------------------------------------------
 
@@ -102,6 +103,10 @@ def test_a_manifest_is_encoded_hashed_and_signed_in_the_same_bytes_every_time() 
     assert read.notes == ("a note", "caf\u00e9 \u20ac") and read.jit_cache.kinds[0].contribution.bytes == 36
     assert [kind.to_document() for kind in read.jit_cache.kinds] == _full_manifest()["jit_cache"]["kinds"]
     assert [entry.to_document() for entry in read.files] == _full_manifest()["files"]
+    kind = read.jit_cache.kinds[0]
+    fields = ["kind", "key", "state", "seed_files", "seed_bytes", "seed_snapshot", "contribution"]
+    assert list(kind.to_document()) == fields and list(kind.contribution.to_document()) == ["sha256", "files", "bytes"]
+    assert list(read.files[0].to_document()) == ["path", "size", "sha256"]
     assert read.runner.card_occupancy.method == "drm_fdinfo" and read.timing.phases[1].point == 0
 
 
@@ -324,6 +329,16 @@ def test_a_test_past_its_timeout_raises_with_its_phases_and_leaves_a_timeout_lin
         runner_status={"status_json": "missing"},
     )
     assert (call.output_dir / "hosted-progress.json").is_file(), "the last progress read is kept"
+
+
+def test_a_test_whose_runner_never_wrote_its_progress_says_that_none_was_read(tmp_path, rig) -> None:
+    silent = LocalTemplate("runner-1", "measurement", command=("/bin/sh", "-c", "sleep 30"), sealed=True, signing=True)
+    r = rig(templates=[silent])
+    call = make_call(tmp_path, timeout_sec=1)
+    with pytest.raises(subprocess.TimeoutExpired):
+        r.backend.run_test(call)
+    kept = json.loads((call.output_dir / "hosted-progress.json").read_text())
+    assert kept == {"note": "the application read no progress from the runner", "progress": None}
 
 
 def _backend_that(rig_: Rig, between_polls) -> HostedMeasurementBackend:
