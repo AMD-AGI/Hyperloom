@@ -21,7 +21,8 @@ from hyperloom.measure.tests.hosted_fixtures import Rig, point_yaml
 from hyperloom.contracts.blackboard.records import TestRecord
 from hyperloom.rulegate.power import GPU_POWER_MAX_W, GPU_POWER_TOTAL_W
 from hyperloom.toolbox.attempts import MeasurementRefused, TestJob
-from hyperloom.toolbox.hosted_executor import HostedExecutor, _round_values
+from hyperloom.toolbox.hosted_executor import HostedExecutor
+from hyperloom.toolbox.landed_values import concurrencies_of, round_values
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import build, req, settled_result
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
@@ -145,7 +146,7 @@ def test_a_sweep_yields_one_measured_value_per_level_with_its_concurrency(tmp_pa
     rounds = tuple(
         RoundOutcome(index, "measure", _round(tmp_path, f"r{index}", 1000.0 * (index + 1)), 0) for index in (2, 1, 0)
     )
-    values = _round_values(rounds, points)
+    values = round_values(rounds, concurrencies_of(points))
     assert [(v.phase, v.concurrency, v.metrics["output_throughput"]) for v in values] == [
         ("measure", 64, 3000.0),
         ("measure", 16, 2000.0),
@@ -167,7 +168,7 @@ def _sampled_round(tmp_path: Path, name: str, energy: Mapping[str, object]) -> P
 
 def test_a_round_whose_power_was_measured_reports_its_cards_sum_and_its_highest_card(tmp_path: Path) -> None:
     sampled = RoundOutcome(0, "measure", _sampled_round(tmp_path, "sampled", {}), 0)
-    (value,) = _round_values((sampled,), _points(tmp_path, 64))
+    (value,) = round_values((sampled,), concurrencies_of(_points(tmp_path, 64)))
     assert (value.metrics[GPU_POWER_TOTAL_W], value.metrics[GPU_POWER_MAX_W]) == (1300.0, 700.0)
     assert (value.metrics["gpu_power_avg_w"], value.metrics["power_valid"]) == (650.0, 1.0)
 
@@ -176,6 +177,6 @@ def test_a_round_whose_power_recording_is_invalid_reports_neither_figure(tmp_pat
     figures = dict.fromkeys(key for key in _POWER_JSON["energy"] if key.endswith(("_w", "_j", "_token")))
     energy = {**figures, "power_valid": 0, "reasons": ["sampling_gap_exceeded"]}
     invalid = RoundOutcome(0, "measure", _sampled_round(tmp_path, "invalid", energy), 0)
-    (value,) = _round_values((invalid,), _points(tmp_path, 64))
+    (value,) = round_values((invalid,), concurrencies_of(_points(tmp_path, 64)))
     assert value.metrics["power_valid"] == 0.0 and value.metrics["output_throughput"] == 1000.0
     assert not {GPU_POWER_TOTAL_W, GPU_POWER_MAX_W} & set(value.metrics)

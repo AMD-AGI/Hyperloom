@@ -538,7 +538,7 @@ def test_a_configured_store_gives_the_driver_the_plan_and_the_runners_the_store(
     assert site.machine.image_digest == IMAGE and site.machine.builder_image_digest == IMAGE
     assert set(site.recipes) == {"sgl_kernel", "vllm", "llamacpp"}, "every recipe"
     planner = HostedPlanner(EnvironmentCompiler(LocalBlobStore(tmp_path / "blobs"), IMAGE), None, tmp_path)  # type: ignore[arg-type]
-    compiler = planner.with_native(native.session.planner, native.session.modules)._compiler.compiler
+    compiler = planner.with_native(native.session.planner, native.session.modules).compiler
     assert compiler.native is native.session.planner, "acceptance plans with the session's planner"
     assert isinstance(compiler.modules, AiterModules), "aiter's modules build on CPU"
 

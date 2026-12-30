@@ -241,7 +241,7 @@ async def test_a_store_that_cannot_be_made_is_refused_and_the_session_refuses_ca
     assert toolbox.backend._config.jit_store is None, "nothing is published"
     (warning,) = warnings
     assert f"{blocker / 'store'} cannot be made or checked (NotADirectoryError" in warning and REFUSED_LOCAL in warning
-    assert toolbox._acceptance._aiter_builds_missing == aiter_builds_missing({})
+    assert toolbox._acceptance._setup.aiter_builds_missing == aiter_builds_missing({})
 
 
 async def test_a_store_another_account_owns_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

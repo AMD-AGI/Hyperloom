@@ -139,7 +139,7 @@ _PROBE = textwrap.dedent(
     from hyperloom.measure.framework import base as framework_base
     from hyperloom.measure.runner import run
     from hyperloom.sandbox import card_occupancy, templates
-    from hyperloom.toolbox import acceptance, hosted_executor, mcp_tools
+    from hyperloom.toolbox import acceptance, landed_values, mcp_tools
     from hyperloom.toolbox.tools import trace
 
     out = {
@@ -158,7 +158,7 @@ _PROBE = textwrap.dedent(
         "blocked": sorted(env_safety.BLOCKED_EXTERNAL_ENV_NAMES),
         "reserved": sorted(templates.RESERVED_ENV_NAMES),
         "gpus": hosted_spec.gpu_count_of(BenchmarkPoint.from_document({"benchmark": {"envs": {"ENV_TP": "4"}}})),
-        "concurrency": hosted_executor._concurrency_in("benchmark: {envs: {ENV_CONC: 7}}"),
+        "concurrency": landed_values.concurrency_in("benchmark: {envs: {ENV_CONC: 7}}"),
         "visible": run._visible({"ROCR_VISIBLE_DEVICES_ENV": "0,2"}),
         "export": list(agentx_requests._EXPORT_PATTERNS),
         "kfd": [

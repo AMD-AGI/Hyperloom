@@ -23,7 +23,8 @@ from hyperloom.measure.tests.hosted_fixtures import point_yaml
 from hyperloom.measure.tests.run_dirs import write_run_dir
 from hyperloom.rounds.workload.agentx_checkpoint import CHECKPOINT_ARTIFACT_NAME
 from hyperloom.toolbox.attempts import MeasurementRefused, TestJob
-from hyperloom.toolbox.hosted_executor import HostedExecutor, _round_values
+from hyperloom.toolbox.hosted_executor import HostedExecutor
+from hyperloom.toolbox.landed_values import concurrencies_of, round_values
 from hyperloom.toolbox.tests.helpers import req
 from hyperloom.toolbox.tests.test_hosted_executor import _outcome, _Stub
 from hyperloom.toolbox.tests.test_reverify import _accepted, _reason
@@ -143,7 +144,7 @@ def test_a_round_s_concurrency_is_its_point_s_when_that_can_be_read_and_is_a_cou
     (tmp_path / "list.yaml").write_text("- not\n- a mapping\n", encoding="utf-8")
     rounds = tuple(RoundOutcome(index, "measure", _measured(tmp_path, f"r{index}"), 0) for index in range(6))
 
-    values = _round_values(rounds, (*points, tmp_path / "list.yaml"))
+    values = round_values(rounds, concurrencies_of((*points, tmp_path / "list.yaml")))
 
     assert [value.concurrency for value in values] == [8, None, None, None, None, None]
     assert [(value.completed_requests, value.failed_requests) for value in values] == [(60, 4)] * 6
@@ -163,7 +164,7 @@ def test_a_round_without_a_readable_valid_report_and_an_accuracy_round_yield_no_
         RoundOutcome(0, "accuracy", _measured(tmp_path, "graded"), 0),
     )
 
-    values = _round_values(rounds, (point,))
+    values = round_values(rounds, concurrencies_of((point,)))
 
     assert [(value.phase, value.concurrency) for value in values] == [("warmup", 8)]
 

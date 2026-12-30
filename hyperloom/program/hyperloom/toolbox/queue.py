@@ -231,14 +231,18 @@ class WorkQueue:
     def items(self) -> list[QueuedTest]:
         return list(self._items.values())
 
+    def _in(self, *states: State) -> list[QueuedTest]:
+        return [item for item in self._items.values() if item.state in states]
+
+    def _counted(self, branch: str, *states: State) -> int:
+        """How many tests of ``branch`` in ``states`` count against its K."""
+
+        return sum(item.branch == branch and not exempt_from_k(item.request) for item in self._in(*states))
+
     def queued_counted(self, branch: str) -> int:
         """Tests of ``branch`` waiting, for their builds or for a card, that count against K; the backpressure number."""
 
-        return sum(
-            1
-            for item in self._items.values()
-            if item.state in WAITING_STATES and item.branch == branch and not exempt_from_k(item.request)
-        )
+        return self._counted(branch, *WAITING_STATES)
 
     def check_branch_listed(self, request: TestRequest) -> None:
         """Refuse a request of a branch that may not submit (:class:`QueuePolicy` ``open_branches``, else the listing)."""
@@ -279,37 +283,28 @@ class WorkQueue:
         item.state, item.queued_at = State.QUEUED, now
         return True
 
-    def _running_counted(self, branch: str) -> int:
-        return sum(
-            1
-            for item in self._items.values()
-            if item.state is State.RUNNING and item.branch == branch and not exempt_from_k(item.request)
-        )
-
     def _free_slots(self, branch: str) -> int:
         """The slots of ``branch``'s K its running tests leave, those its queued tests start in."""
 
-        return max(0, self.policy.k_for(branch) - self._running_counted(branch))
-
-    def _running(self) -> list[QueuedTest]:
-        return [item for item in self._items.values() if item.state is State.RUNNING]
+        return max(0, self.policy.k_for(branch) - self._counted(branch, State.RUNNING))
 
     def _ready(self) -> list[QueuedTest]:
         """The queued tests their branch's K lets start."""
 
         return [
-            item
-            for item in self._items.values()
-            if item.state is State.QUEUED and (exempt_from_k(item.request) or self._free_slots(item.branch) > 0)
+            item for item in self._in(State.QUEUED) if exempt_from_k(item.request) or self._free_slots(item.branch) > 0
         ]
+
+    def _runs_alone(self) -> bool:
+        return any(runs_alone(item.request) for item in self._in(State.RUNNING))
 
     def waits_alone(self) -> QueuedTest | None:
         """The test whose turn it is, when it runs alone (:func:`runs_alone`) and waits for the running tests to end:
         the queue starts nothing until it has started. ``None`` when no test runs, when one that runs alone does, and
         when the turn is that of a test that starts beside the others."""
 
-        running, ready = self._running(), self._ready()
-        if not running or not ready or any(runs_alone(item.request) for item in running):
+        ready = self._ready()
+        if not self._in(State.RUNNING) or not ready or self._runs_alone():
             return None
         first = self._turns.first(ready)
         return first if runs_alone(first.request) else None
@@ -318,24 +313,19 @@ class WorkQueue:
         """How many more tests the queue would start beside those running: none beside one that runs alone, and none
         while the test whose turn it is runs alone and waits for them to end."""
 
-        running = self._running()
-        if any(runs_alone(item.request) for item in running) or self.waits_alone() is not None:
+        if self._runs_alone() or self.waits_alone() is not None:
             return 0
         cap = self.policy.global_concurrency
-        return (cap if parallel_limit is None else min(cap, parallel_limit)) - len(running)
+        return (cap if parallel_limit is None else min(cap, parallel_limit)) - len(self._in(State.RUNNING))
 
     def _startable(self) -> int:
         """How many queued tests would start given the slots: the exempt ones, and of each branch as many as its K
         leaves room for beside its running tests."""
 
-        exempt, waiting = 0, dict[str, int]()
-        for item in self._items.values():
-            if item.state is State.QUEUED:
-                if exempt_from_k(item.request):
-                    exempt += 1
-                else:
-                    waiting[item.branch] = waiting.get(item.branch, 0) + 1
-        return exempt + sum(min(count, self._free_slots(branch)) for branch, count in waiting.items())
+        queued = self._in(State.QUEUED)
+        branches = {item.branch for item in queued}
+        exempt = sum(exempt_from_k(item.request) for item in queued)
+        return exempt + sum(min(self._counted(branch, State.QUEUED), self._free_slots(branch)) for branch in branches)
 
     def take(self, parallel_limit: int | None = None) -> QueuedTest | None:
         """Mark and return the next test to run, or ``None`` when none may start now.
@@ -361,7 +351,7 @@ class WorkQueue:
 
         item = self._items[request_id]
         turns = _Turns(dict(self._turns.taken), dict(self._turns.level))
-        waiting = [other for other in self._items.values() if other.state is State.QUEUED]
+        waiting = self._in(State.QUEUED)
         ahead = 0
         while (first := turns.start_next(waiting, self.policy.k_for)) is not item:
             waiting.remove(first)

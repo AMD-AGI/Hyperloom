@@ -5,28 +5,24 @@
 
 A resume skips PRELUDE and judges every new test against the baseline the earlier leg measured, so that baseline must
 still measure what a new test measures. The toolbox records, when it accepts the session's first baseline test, what
-that test is measured on (:class:`MeasurementEnvironment`): the node, the image digest, the card pool and the digest of
-the frozen base launch, in :data:`BASELINE_ENVIRONMENT_FILE` in its own session directory. The record is written once,
-and replaced only when the baseline itself is measured again: it names no node while that goes on
+that test is measured on (:class:`MeasuredOn`): the node, the image digest, the card pool and the digest of the frozen
+base launch, in :data:`BASELINE_ENVIRONMENT_FILE` in its own session directory. The record is written once, and
+replaced only when the baseline itself is measured again: it names no node while that goes on
 (:meth:`MeasuredOn.withdraw`) and the node it was measured on once it has ended (:meth:`MeasuredOn.replace`).
-
-A check of the record compares it with what a toolbox started now in the same directory would measure on
-(:func:`_environment_now`), field by field (:func:`_compare`; :data:`HOSTED_COMPARED` names every field but the node),
-and raises :class:`BaselineNotReusable` with a one-line reason when anything differs or the session recorded nothing.
 
 For a session whose tests run on the cards of the machine that submits them, the node is what its tests are measured
 on. A scheduler's next job may land on another node of the same kind, with the same image, as many cards and the same
 base launch, and one launch need not read the same on two such nodes. :func:`check_local_baseline` is the guard of
-that resume: it refuses a record that differs in any of those fields, and says whether the baseline was measured on
-this node. Where it was not, the caller measures the commits its next tests are judged against again on this node
-before it judges any, and then records where the baseline now is.
+that resume: it compares the record with what a toolbox started now in the same directory would measure on, refuses
+one that differs in any field but the node, and says whether the baseline was measured on this node. Where it was not,
+the caller measures the commits its next tests are judged against again on this node before it judges any, and then
+records where the baseline now is.
 """
 
 from __future__ import annotations
 
-import dataclasses
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,6 +31,9 @@ from hyperloom_common.shared_storage import SHARED_FILE_MODE, publish_shared_byt
 
 #: The record of what the session's baseline was measured on, in the toolbox's session directory.
 BASELINE_ENVIRONMENT_FILE = "baseline-environment.json"
+#: The fields of the record a resume is refused for when they are not this run's, in the order a refusal names them:
+#: all but the node, which may differ by design.
+_REFUSING = ("image_digest", "cards", "base_launch_digest")
 
 
 class BaselineNotReusable(Exception):
@@ -46,32 +45,14 @@ class BaselineNotReusable(Exception):
 
 
 @dataclass(frozen=True)
-class MeasurementEnvironment:
-    """What the session's tests are measured on: a baseline anchors only tests measured on the same.
-
-    ``node`` is the node the tests ran on (:func:`hyperloom.sandbox.node.node_name`), ``image_digest`` the image they
-    ran in, ``cards`` how many cards the toolbox's pool held and ``base_launch_digest`` the digest of the frozen base
-    launch every test is launched from (``""`` for none).
-    """
-
-    node: str
-    image_digest: str
-    cards: int
-    base_launch_digest: str
-
-    def to_document(self) -> dict[str, object]:
-        return dataclasses.asdict(self)
-
-
-#: The fields compared where the node may differ by design, in the order a refusal names them: all but ``node``.
-HOSTED_COMPARED = tuple(field.name for field in dataclasses.fields(MeasurementEnvironment) if field.name != "node")
-
-
-@dataclass(frozen=True)
 class MeasuredOn:
-    """What a toolbox knows of where its tests run; :meth:`record` adds the rest and writes the record.
+    """What the session's tests are measured on, as its toolbox knows it: a baseline anchors only tests measured on
+    the same.
 
-    ``toolbox_dir`` is the toolbox's session directory, where the base launch is frozen and the record is written.
+    ``toolbox_dir`` is the toolbox's session directory, where the base launch is frozen and the record is written,
+    ``node`` the node the tests run on (:func:`hyperloom.sandbox.node.node_name`), ``image_digest`` the image they run
+    in and ``cards`` how many cards the toolbox's pool holds. The record adds the digest of the frozen base launch every
+    test is launched from (``""`` for none), read when the record is written.
     """
 
     toolbox_dir: Path
@@ -79,29 +60,13 @@ class MeasuredOn:
     image_digest: str
     cards: int
 
-    def environment(self) -> MeasurementEnvironment:
-        """The environment of a test measured now, with the base launch frozen now.
-
-        Raises:
-            BaseLaunchMismatch: The frozen base launch is not the one the session recorded.
-            BaseLaunchError: The frozen base launch cannot be read.
-        """
-
-        return MeasurementEnvironment(
-            node=self.node,
-            image_digest=self.image_digest,
-            cards=self.cards,
-            base_launch_digest=_base_launch_digest(self.toolbox_dir),
-        )
-
     def record(self) -> bool:
         """Write the record unless the session has one, which is kept; whether this call wrote it. Blocks."""
 
         path = self.toolbox_dir / BASELINE_ENVIRONMENT_FILE
         if path.exists():
             return False
-        text = json.dumps(self.environment().to_document(), indent=2, sort_keys=True) + "\n"
-        return publish_shared_bytes(path, text.encode("utf-8"), mode=SHARED_FILE_MODE)
+        return publish_shared_bytes(path, _encoded(self._now()), mode=SHARED_FILE_MODE)
 
     def withdraw(self) -> None:
         """Write the record with no node over the one the session has: its baseline is about to be measured again, and
@@ -114,7 +79,7 @@ class MeasuredOn:
             OSError: The record cannot be written.
         """
 
-        self._write({**self.environment().to_document(), "node": None})
+        self._write({**self._now(), "node": None})
 
     def replace(self) -> None:
         """Write the record over the one the session has: its baseline was measured again, on this environment, and
@@ -126,11 +91,31 @@ class MeasuredOn:
             OSError: The record cannot be written.
         """
 
-        self._write(self.environment().to_document())
+        self._write(self._now())
+
+    def _now(self) -> dict[str, object]:
+        """The record of a test measured now, with the base launch frozen now.
+
+        Raises:
+            BaseLaunchMismatch: The frozen base launch is not the one the session recorded.
+            BaseLaunchError: The frozen base launch cannot be read.
+        """
+        from hyperloom.launch.frozen_base import frozen_base
+
+        frozen = frozen_base(self.toolbox_dir)
+        return {
+            "node": self.node,
+            "image_digest": self.image_digest,
+            "cards": self.cards,
+            "base_launch_digest": "" if frozen is None else frozen.launch.digest(),
+        }
 
     def _write(self, document: Mapping[str, object]) -> None:
-        text = json.dumps(document, indent=2, sort_keys=True) + "\n"
-        write_shared_bytes(self.toolbox_dir / BASELINE_ENVIRONMENT_FILE, text.encode("utf-8"), mode=SHARED_FILE_MODE)
+        write_shared_bytes(self.toolbox_dir / BASELINE_ENVIRONMENT_FILE, _encoded(document), mode=SHARED_FILE_MODE)
+
+
+def _encoded(document: Mapping[str, object]) -> bytes:
+    return (json.dumps(document, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
 def check_local_baseline(toolbox_dir: Path, node: str, cards: int) -> bool:
@@ -140,7 +125,7 @@ def check_local_baseline(toolbox_dir: Path, node: str, cards: int) -> bool:
 
     ``toolbox_dir`` is the session's ``SessionLayout.toolbox``, ``node`` the node this process runs on
     (:func:`hyperloom.sandbox.node.node_name`) and ``cards`` how many cards the resumed session's pool holds. What
-    refuses is a difference in any field but the node (:data:`HOSTED_COMPARED`). ``False`` is no
+    refuses is a difference in any field but the node. ``False`` is no
     refusal: the session may go on once the caller has measured its root and its integration head again on this
     node and recorded it (:meth:`MeasuredOn.replace`). A session that has no record is told the same, and so is one
     whose record names no node (:meth:`MeasuredOn.withdraw`): nothing says where its baseline was measured, and
@@ -150,68 +135,34 @@ def check_local_baseline(toolbox_dir: Path, node: str, cards: int) -> bool:
         BaselineNotReusable: With a one-line reason: the record is unreadable, differs from now on a field that
             refuses, or a file the comparison reads is refused to this account.
     """
-
-    try:
-        now = _environment_now(toolbox_dir, node, cards)
-    except OSError as exc:
-        raise BaselineNotReusable(f"the session's frozen base launch cannot be read: {exc}") from exc
-    if not (toolbox_dir / BASELINE_ENVIRONMENT_FILE).is_file():
-        return False
-    recorded = _recorded(toolbox_dir)
-    _compare(recorded, now, HOSTED_COMPARED)
-    return recorded.get("node") == now.node
-
-
-def _compare(recorded: Mapping[str, object], now: MeasurementEnvironment, fields: Sequence[str]) -> None:
-    for name in fields:
-        was, is_now = recorded[name], getattr(now, name)
-        if was != is_now:
-            raise BaselineNotReusable(f"the baseline was measured with {name} {was!r} and this run has {is_now!r}")
-
-
-def _recorded(toolbox_dir: Path) -> Mapping[str, object]:
-    path = toolbox_dir / BASELINE_ENVIRONMENT_FILE
-    if not path.is_file():
-        raise BaselineNotReusable(
-            f"{path} does not exist: the session recorded nothing of what its baseline was measured on"
-            " (its tests did not run on this machine's cards, or the record could not be written)"
-        )
-    try:
-        return read_json_strict(path, require_dict=True)
-    except (OSError, ValueError) as exc:
-        raise BaselineNotReusable(f"{path} cannot be read: {exc}") from exc
-
-
-def _environment_now(toolbox_dir: Path, node: str, cards: int) -> MeasurementEnvironment:
-    """What a toolbox started now in ``toolbox_dir`` on ``node`` would measure on; refuses when part of it cannot be
-    named."""
-
-    from hyperloom.measure.pins import ImagePinError, active_image
     from hyperloom.launch.frozen_base import BaseLaunchMismatch
+    from hyperloom.measure.pins import ImagePinError, active_image
     from inference_suite.contracts import BaseLaunchError
 
     try:
-        image = active_image().digest
+        now = MeasuredOn(toolbox_dir, node, active_image().digest, cards)._now()
     except ImagePinError as exc:
         raise BaselineNotReusable(f"the image this run measures in cannot be named: {exc}") from exc
-    try:
-        return MeasuredOn(toolbox_dir, node, image, cards).environment()
-    except (BaseLaunchMismatch, BaseLaunchError) as exc:
+    except (BaseLaunchMismatch, BaseLaunchError, OSError) as exc:
         raise BaselineNotReusable(f"the session's frozen base launch cannot be read: {exc}") from exc
-
-
-def _base_launch_digest(toolbox_dir: Path) -> str:
-    from hyperloom.launch.frozen_base import frozen_base
-
-    frozen = frozen_base(toolbox_dir)
-    return "" if frozen is None else frozen.launch.digest()
+    path = toolbox_dir / BASELINE_ENVIRONMENT_FILE
+    if not path.is_file():
+        return False
+    try:
+        recorded = read_json_strict(path, require_dict=True)
+    except (OSError, ValueError) as exc:
+        raise BaselineNotReusable(f"{path} cannot be read: {exc}") from exc
+    for name in _REFUSING:
+        if recorded[name] != now[name]:
+            raise BaselineNotReusable(
+                f"the baseline was measured with {name} {recorded[name]!r} and this run has {now[name]!r}"
+            )
+    return recorded.get("node") == now["node"]
 
 
 __all__ = [
     "BASELINE_ENVIRONMENT_FILE",
-    "HOSTED_COMPARED",
     "BaselineNotReusable",
     "MeasuredOn",
-    "MeasurementEnvironment",
     "check_local_baseline",
 ]
