@@ -21,9 +21,9 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.benchmark_config import BenchmarkPoint, BenchmarkPointError
@@ -58,21 +58,9 @@ SPEC_SCHEMA = "hyperloom.measurement-spec/v2"
 #: The most bytes the carried base launch may take as canonical JSON; a resolved base is a few KiB, and the sheet is
 #: written whole into a sandbox and journalled with every attempt.
 MAX_BASE_LAUNCH_BYTES = 64 * 1024
-_BASE_LAUNCH = "base_launch"
-_SERVER_PINS = "server_pins"
-_INFERENCEX = "inferencex"
-_INFERENCE_SUITE = "inference_suite"
-_NORMALISED = "normalised"
 _KIND = "kind"
 _UPSERT = "upsert"
-_RUNTIME = "runtime"
-_BUILDS = "builds"
-_MANIFEST_SHA256 = "manifest_sha256"
 _ACCURACY = "accuracy"
-_CHECKPOINT = "checkpoint"
-_BOOT_BUDGET = "boot_budget_sec"
-_CARD = "card"
-_RESULT_DIR = "result_dir"
 KINDS = ("test", "profile", _ACCURACY, "repro")
 PURPOSES = tuple(purpose.value for purpose in Purpose)
 DEFAULT_MAX_TOTAL_BYTES = 4 * 1024**3
@@ -101,16 +89,14 @@ PLATFORM_ENV_NAMES = (
 #: ``benchmark.envs`` keys that differ from point to point of one arm: the request values and the counts that follow
 #: from the concurrency level.
 POINT_VALUE_KEYS = frozenset((*REQUEST_ENV_KEYS, *POINT_ENV_KEYS))
-PATH_KEYS = ("pid_dir", "inferencex_path", _RESULT_DIR, "output_dir", "output_path", "log_dir")
+PATH_KEYS = ("pid_dir", "inferencex_path", "result_dir", "output_dir", "output_path", "log_dir")
 
-_ATTACHMENT_ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
-_COMMIT = r"[0-9a-f]{40}(?:[0-9a-f]{24})?"
 _FINGERPRINT_LEN = 16
+_T = TypeVar("_T")
 
-
-_ID_RE = re.compile(_ATTACHMENT_ID)
+_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 ATTACHMENT_ID_RE = _ID_RE  # public name for callers that vet an attachment id before a sheet is built
-_COMMIT_RE = re.compile(_COMMIT)
+_COMMIT_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 _MODE_RE = re.compile(r"0[0-7]{3}")
 
 
@@ -149,10 +135,14 @@ class Meta:
         }
 
 
-def _card(value: Any, path: str) -> GpuCard | None:
-    """The card the session read; ``None`` when it read none."""
-    if value is None:
-        return None
+def _optional(r: Reader, key: str, parse: Callable[[Any, str], _T]) -> _T | None:
+    """What ``parse`` reads of the key ``key``; ``None`` for a key that is absent or null."""
+    value = r.optional(key)
+    return None if value is None else parse(value, r.at(key))
+
+
+def _card(value: Any, path: str) -> GpuCard:
+    """The card the session read."""
     r = Reader(value, path)
     card = GpuCard(
         name=r.string("name"),
@@ -183,7 +173,7 @@ class Hardware:
         hardware = cls(
             gpu_type=r.text("gpu_type") or "",
             gpu_count=r.integer("gpu_count", minimum=1) or 1,
-            card=_card(r.optional(_CARD), r.at(_CARD)),
+            card=_optional(r, "card", _card),
             declared=DeclaredHardware.read(r),
         )
         r.done()
@@ -194,7 +184,7 @@ class Hardware:
             "gpu_type": self.gpu_type,
             "gpu_count": self.gpu_count,
             **self.declared.to_document(),
-            _CARD: None if self.card is None else asdict(self.card),
+            "card": None if self.card is None else asdict(self.card),
         }
 
 
@@ -254,13 +244,13 @@ class Attachment:
             id=r.text("id", pattern=_ID_RE) or "",
             kind=r.choice(_KIND, ("file", "dir")) or "",
             blob=r.text("blob", pattern=PREFIXED_SHA256_RE) or "",
-            manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or "",
+            manifest_sha256=r.text("manifest_sha256", pattern=SHA256_RE) or "",
         )
         r.done()
         return attachment
 
     def to_document(self) -> dict[str, Any]:
-        return {"id": self.id, _KIND: self.kind, "blob": self.blob, _MANIFEST_SHA256: self.manifest_sha256}
+        return {"id": self.id, _KIND: self.kind, "blob": self.blob, "manifest_sha256": self.manifest_sha256}
 
 
 @dataclass(frozen=True)
@@ -274,7 +264,7 @@ class ToolCommits:
     @classmethod
     def parse(cls, value: Any, path: str) -> "ToolCommits":
         r = Reader(value, path)
-        tools = cls(inferencex=r.section(_INFERENCEX, _commit_of), staging=r.section(_INFERENCE_SUITE, _staging_of))
+        tools = cls(inferencex=r.section("inferencex", _commit_of), staging=r.section("inference_suite", _staging_of))
         r.done()
         return tools
 
@@ -282,9 +272,9 @@ class ToolCommits:
         staging = (
             None
             if self.staging is None
-            else {"staging": self.staging.sha256(), _NORMALISED: self.staging.to_document()}
+            else {"staging": self.staging.sha256(), "normalised": self.staging.to_document()}
         )
-        return {_INFERENCE_SUITE: staging, _INFERENCEX: {"commit": self.inferencex}}
+        return {"inference_suite": staging, "inferencex": {"commit": self.inferencex}}
 
 
 def _staging_of(value: Any, path: str) -> NormalisedManifest:
@@ -292,9 +282,9 @@ def _staging_of(value: Any, path: str) -> NormalisedManifest:
     r = Reader(value, path)
     sha256 = r.text("staging", pattern=SHA256_RE) or ""
     try:
-        staging = NormalisedManifest.from_document(r.raw(_NORMALISED))
+        staging = NormalisedManifest.from_document(r.raw("normalised"))
     except NormalisedError as exc:
-        raise DocumentError(f"{r.at(_NORMALISED)}: {exc}") from None
+        raise DocumentError(f"{r.at('normalised')}: {exc}") from None
     r.done()
     if staging.sha256() != sha256:
         raise DocumentError(f"{r.at('staging')}: {sha256} is not the sha256 of the normalised manifest it carries")
@@ -320,7 +310,7 @@ class EnvEntry:
         r = Reader(value, path)
         op = r.choice("op", (_UPSERT, "delete")) or ""
         entry = cls(
-            path=relative_path(r.raw("path"), r.at("path")),
+            path=r.section("path", relative_path),
             op=op,
             blob=r.text("blob", pattern=PREFIXED_SHA256_RE, optional=True),
             mode=r.text("mode", pattern=_MODE_RE, optional=True),
@@ -386,7 +376,7 @@ def _build_ref(value: Any, path: str) -> BuildRef:
     ref = BuildRef(
         root_id=r.text("root_id", pattern=_ID_RE) or "",
         key=r.text("key", pattern=SHA256_RE) or "",
-        manifest_sha256=r.text(_MANIFEST_SHA256, pattern=SHA256_RE) or "",
+        manifest_sha256=r.text("manifest_sha256", pattern=SHA256_RE) or "",
     )
     r.done()
     return ref
@@ -405,13 +395,13 @@ class Environment:
     @classmethod
     def parse(cls, value: Any, path: str) -> "Environment":
         r = Reader(value, path)
-        if r.optional(_RUNTIME) is not None:
+        if r.optional("runtime") is not None:
             raise DocumentError(f"{path}.runtime: must be null; no runtime snapshot is read")
-        builds_raw = r.optional(_BUILDS)
+        builds_raw = r.optional("builds")
         environment = cls(
             roots=r.sequence("roots", EnvRoot.parse),
             blob_root=r.text("blob_root") or "",
-            builds=() if builds_raw is None else r.sequence(_BUILDS, _build_ref),
+            builds=() if builds_raw is None else r.sequence("builds", _build_ref),
         )
         r.done()
         if builds_raw is not None and not environment.builds:
@@ -432,17 +422,12 @@ class Environment:
     def to_document(self) -> dict[str, Any]:
         document: dict[str, Any] = {
             "roots": [root.to_document() for root in self.roots],
-            _RUNTIME: None,
+            "runtime": None,
             "blob_root": self.blob_root,
         }
         if self.builds:
-            document[_BUILDS] = [ref.to_document() for ref in self.builds]
+            document["builds"] = [ref.to_document() for ref in self.builds]
         return document
-
-
-def _checkpoint(value: Any, path: str) -> CheckpointPlan | None:
-    """The sheet's AgentX checkpoint, absent from a sheet whose measured round is not judged."""
-    return None if value is None else CheckpointPlan.parse(value, path)
 
 
 def _base_launch(value: Any, path: str) -> BaseLaunch:
@@ -465,9 +450,7 @@ def _base_launch(value: Any, path: str) -> BaseLaunch:
 
 
 def _server_pins(value: Any, path: str) -> ServerPins:
-    """The server flags the session holds, none for a sheet that carries none."""
-    if value is None:
-        return ServerPins()
+    """The server flags the session holds."""
     try:
         return ServerPins.from_document(value)
     except ValueError as exc:
@@ -507,10 +490,10 @@ class Procedure:
             timeout_sec=r.number("timeout_sec", minimum=1) or 1.0,
             silence_timeout_sec=r.number("silence_timeout_sec", minimum=1) or 1.0,
             deadline_unix=r.number("deadline_unix", minimum=0) or 0.0,
-            base_launch=_base_launch(r.optional(_BASE_LAUNCH), r.at(_BASE_LAUNCH)),
-            server_pins=_server_pins(r.optional(_SERVER_PINS), r.at(_SERVER_PINS)),
-            checkpoint=_checkpoint(r.optional(_CHECKPOINT), r.at(_CHECKPOINT)),
-            boot_budget_sec=r.number(_BOOT_BUDGET, minimum=1, optional=True),
+            base_launch=_base_launch(r.optional("base_launch"), r.at("base_launch")),
+            server_pins=_optional(r, "server_pins", _server_pins) or ServerPins(),
+            checkpoint=_optional(r, "checkpoint", CheckpointPlan.parse),
+            boot_budget_sec=r.number("boot_budget_sec", minimum=1, optional=True),
         )
         r.done()
         return procedure
@@ -525,13 +508,13 @@ class Procedure:
             "deadline_unix": self.deadline_unix,
         }
         if self.base_launch is not None:
-            document[_BASE_LAUNCH] = self.base_launch.to_document()
+            document["base_launch"] = self.base_launch.to_document()
         if self.server_pins:
-            document[_SERVER_PINS] = self.server_pins.to_document()
+            document["server_pins"] = self.server_pins.to_document()
         if self.checkpoint is not None:
-            document[_CHECKPOINT] = self.checkpoint.to_document()
+            document["checkpoint"] = self.checkpoint.to_document()
         if self.boot_budget_sec is not None:
-            document[_BOOT_BUDGET] = self.boot_budget_sec
+            document["boot_budget_sec"] = self.boot_budget_sec
         return document
 
 
@@ -544,14 +527,14 @@ class Outputs:
     def parse(cls, value: Any, path: str) -> "Outputs":
         r = Reader(value, path)
         outputs = cls(
-            result_dir=relative_path(r.raw(_RESULT_DIR), r.at(_RESULT_DIR)),
+            result_dir=r.section("result_dir", relative_path),
             max_total_bytes=r.integer("max_total_bytes", minimum=1) or DEFAULT_MAX_TOTAL_BYTES,
         )
         r.done()
         return outputs
 
     def to_document(self) -> dict[str, Any]:
-        return {_RESULT_DIR: self.result_dir, "max_total_bytes": self.max_total_bytes}
+        return {"result_dir": self.result_dir, "max_total_bytes": self.max_total_bytes}
 
 
 def _check_points(points: tuple[Config, ...], prep: str) -> None:
@@ -629,9 +612,9 @@ class MeasurementSpec:
             image=r.section("image", ImageRef.parse),
             config=r.sequence("config", Config.parse),
             attachments=r.sequence("attachments", Attachment.parse),
-            process_env=string_map(r.raw("process_env"), r.at("process_env")),
-            platform_env=_platform_env(r.raw("platform_env"), r.at("platform_env")),
-            unset_envs=_unset_envs(r.raw("unset_envs"), r.at("unset_envs")),
+            process_env=r.section("process_env", string_map),
+            platform_env=r.section("platform_env", _platform_env),
+            unset_envs=r.section("unset_envs", _unset_envs),
             tools=r.section("tools", ToolCommits.parse),
             environment=r.section("environment", Environment.parse),
             procedure=r.section("procedure", Procedure.parse),
@@ -718,7 +701,7 @@ def _load_yaml(text: str) -> Any:
         raise DocumentError(f"spec.config.yaml: not valid YAML ({type(exc).__name__})") from None
     except (ValueError, RecursionError) as exc:  # more digits than int() converts, a day no month has, deep nesting
         raise DocumentError(f"spec.config.yaml: cannot be loaded ({type(exc).__name__})") from None
-    _refuse_deep(value)
+    _levels(value, 0, {})
     try:
         canonical_json(value).encode()
     except (TypeError, ValueError) as exc:  # a date, a set, binary, a non-finite float or a lone surrogate
@@ -726,44 +709,28 @@ def _load_yaml(text: str) -> Any:
     return value
 
 
-def _refuse_deep(value: Any) -> None:
-    """Refuse a loaded YAML value that nests more than :data:`_MAX_YAML_DEPTH` levels deep.
+def _levels(value: Any, around: int, measured: dict[int, int]) -> int:
+    """The levels a loaded YAML value nests, itself included; refused when, with the ``around`` levels that hold it,
+    they come to more than :data:`_MAX_YAML_DEPTH`.
 
     The loader reads an alias as the very value its anchor names, so a chain of anchors (``a1: &a1 [*a0]``) nests one
     level deeper per line of text, and an anchor used inside its own value nests without end. What reads the value next
-    (its canonical JSON, the comparison of a sweep's points) recurses once per level. This walk keeps its own stack and
-    measures a value an alias repeats once, so it costs no more than the value has distinct levels.
+    (its canonical JSON, the comparison of a sweep's points) recurses once per level, and so does this, no deeper than
+    the bound. ``measured`` holds each level already measured by its id, so a value an alias repeats is measured once
+    and the walk costs no more than the value has distinct levels.
     """
-    heights: dict[int, int] = {}  # id of a level already measured -> the levels it holds, itself included
-    frames: list[tuple[Any, Iterator[Any]]] = []
-    tallest: list[int] = []  # per frame, the most levels any of its members measured so far holds
-
-    def enter(container: Any) -> None:
-        if len(frames) == _MAX_YAML_DEPTH:
+    if not isinstance(value, _NESTED):
+        return 0
+    levels = measured.get(id(value))
+    if levels is None:
+        if around == _MAX_YAML_DEPTH:
             raise DocumentError(_TOO_DEEP)
-        members = container.values() if isinstance(container, Mapping) else container
-        frames.append((container, iter(members)))
-        tallest.append(0)
-
-    if isinstance(value, _NESTED):
-        enter(value)
-    while frames:
-        container, members = frames[-1]
-        for member in members:
-            if not isinstance(member, _NESTED):
-                continue
-            height = heights.get(id(member))
-            if height is None:
-                enter(member)
-                break
-            if len(frames) + height > _MAX_YAML_DEPTH:
-                raise DocumentError(_TOO_DEEP)
-            tallest[-1] = max(tallest[-1], height)
-        else:
-            frames.pop()
-            heights[id(container)] = tallest.pop() + 1
-            if tallest:
-                tallest[-1] = max(tallest[-1], heights[id(container)])
+        members = value.values() if isinstance(value, Mapping) else value
+        levels = 1 + max((_levels(member, around + 1, measured) for member in members), default=0)
+        measured[id(value)] = levels
+    elif around + levels > _MAX_YAML_DEPTH:
+        raise DocumentError(_TOO_DEEP)
+    return levels
 
 
 def canonical_for_fingerprint(spec: MeasurementSpec) -> dict[str, Any]:
@@ -779,9 +746,9 @@ def canonical_for_fingerprint(spec: MeasurementSpec) -> dict[str, Any]:
         del document[key]
     del document["procedure"]["deadline_unix"]
     if spec.procedure.base_launch is not None:
-        document["procedure"][_BASE_LAUNCH] = spec.procedure.base_launch.digest()
+        document["procedure"]["base_launch"] = spec.procedure.base_launch.digest()
     if spec.tools.staging is not None:
-        del document["tools"][_INFERENCE_SUITE][_NORMALISED]
+        del document["tools"]["inference_suite"]["normalised"]
     del document["environment"]["blob_root"]
     document["config"] = [{"yaml": _replace_paths(_load_yaml(p.yaml))} for p in spec.config]
     document["process_env"] = _replace_paths(document["process_env"])
