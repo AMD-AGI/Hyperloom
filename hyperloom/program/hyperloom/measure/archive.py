@@ -52,7 +52,10 @@ class DirResultArchive:
 
     def bundle_dir(self, request_id: str, manifest_sha256: str) -> Path:
         """Where a bundle is (or would be) stored."""
-        _check_key(request_id, manifest_sha256)
+        if not _SEGMENT_RE.fullmatch(request_id) or request_id in (".", ".."):
+            raise ArchiveError("the request id is not usable as an archive key")
+        if not SHA256_RE.fullmatch(manifest_sha256):
+            raise ArchiveError("the manifest hash is not a sha256")
         return self._root / request_id / manifest_sha256
 
     def bundle_path(self, request_id: str, manifest_sha256: str) -> Path:
@@ -68,7 +71,9 @@ class DirResultArchive:
     def put_bundle(self, request_id: str, manifest_sha256: str, staging_dir: Path) -> str:
         """Store the bundle in ``staging_dir`` and return where it is stored; storing it again is a success."""
         final = self.bundle_dir(request_id, manifest_sha256)
-        listing = _read_staging(Path(staging_dir), manifest_sha256)
+        listing = _hash_tree(Path(staging_dir), "the staging directory cannot be archived")
+        if listing.get(MANIFEST_NAME) != manifest_sha256:
+            raise ArchiveError("manifest.json is not the manifest the archive key names")
         try:
             return self._put(final, Path(staging_dir), listing)
         except ArchiveError:
@@ -78,87 +83,55 @@ class DirResultArchive:
 
     def _put(self, final: Path, staging_dir: Path, listing: dict[str, str]) -> str:
         if final.exists():
-            return self._same_or_conflict(final, listing)
+            return _same_or_conflict(final, listing)
         make_shared_dirs(final.parent)
         dir_mode = BUNDLE_DIR_MODE if parent_is_shared(final) else None
         incoming = f"{_INCOMING}{uuid.uuid4().hex}"
-        root_fd = open_directory(self._root)
-        try:
+        with fsafe.closing(open_directory(self._root)) as root_fd:
             os.mkdir(incoming, 0o700, dir_fd=root_fd)
-            top = _open_incoming(root_fd, incoming)
-            try:
-                _fill(top, staging_dir, listing, dir_mode)
-                parent_fd = open_directory(final.parent)
+            with fsafe.closing(_open_incoming(root_fd, incoming)) as top:
                 try:
-                    os.rename(incoming, final.name, src_dir_fd=root_fd, dst_dir_fd=parent_fd)
-                except OSError:
-                    # Another writer stored the same key first, or the name is taken by something else.
-                    if final.exists():
-                        return self._same_or_conflict(final, listing)
-                    raise
-                else:
-                    _fsync_at(parent_fd)
+                    _fill(top, staging_dir, listing, dir_mode)
+                    return _name(root_fd, incoming, final, listing)
                 finally:
-                    os.close(parent_fd)
-            finally:
-                try:
                     _remove_incoming(root_fd, incoming, top)
-                finally:
-                    os.close(top)
-        finally:
-            os.close(root_fd)
-        return os.fspath(final)
-
-    def _same_or_conflict(self, final: Path, listing: dict[str, str]) -> str:
-        """A bundle is already stored under this key: identical content is a success, anything else a refusal."""
-        if _hash_tree(final) != listing:
-            raise ArchiveError("a different bundle is already archived under this request and manifest hash")
-        return os.fspath(final)
 
 
-def _check_key(request_id: str, manifest_sha256: str) -> None:
-    if not _SEGMENT_RE.fullmatch(request_id) or request_id in (".", ".."):
-        raise ArchiveError("the request id is not usable as an archive key")
-    if not SHA256_RE.fullmatch(manifest_sha256):
-        raise ArchiveError("the manifest hash is not a sha256")
+def _name(root_fd: int, incoming: str, final: Path, listing: dict[str, str]) -> str:
+    """Give the filled directory ``incoming`` below ``root_fd`` its final name in one step and flush the directory it
+    then lies in; a name that another writer took first is judged by what is stored under it."""
+    with fsafe.closing(open_directory(final.parent)) as parent_fd:
+        try:
+            os.rename(incoming, final.name, src_dir_fd=root_fd, dst_dir_fd=parent_fd)
+        except OSError:
+            # Another writer stored the same key first, or the name is taken by something else.
+            if final.exists():
+                return _same_or_conflict(final, listing)
+            raise
+        with fsafe.closing(read_directory(parent_fd)) as renamed_into:
+            os.fsync(renamed_into)
+    return os.fspath(final)
 
 
-def _read_staging(staging_dir: Path, manifest_sha256: str) -> dict[str, str]:
-    """Relative path to sha256 of every file staged, after proving ``manifest.json`` is the one the key names."""
+def _same_or_conflict(final: Path, listing: dict[str, str]) -> str:
+    """A bundle is already stored under this key: identical content is a success, anything else a refusal."""
+    if _hash_tree(final, "the stored bundle cannot be read") != listing:
+        raise ArchiveError("a different bundle is already archived under this request and manifest hash")
+    return os.fspath(final)
+
+
+def _hash_tree(directory: Path, refusal: str) -> dict[str, str]:
+    """Relative path to sha256 of every file below ``directory``; a tree that is missing or holds anything but regular
+    files and directories is refused, with ``refusal`` saying what cannot be done with it."""
+    listing = {}
     try:
-        root_fd = fsafe.open_root(staging_dir)
+        with fsafe.closing(fsafe.open_root(directory)) as root_fd:
+            for rel in fsafe.walk_regular_files(root_fd):
+                with fsafe.closing(fsafe.open_beneath(root_fd, rel)) as fd:
+                    listing[rel] = fsafe.sha256_and_size(fd)[0]
     except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
-        raise ArchiveError(f"the staging directory cannot be archived: {exc}") from None
-    try:
-        listing = {rel: _hash_one(root_fd, rel) for rel in fsafe.walk_regular_files(root_fd)}
-    except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
-        raise ArchiveError(f"the staging directory cannot be archived: {exc}") from None
-    finally:
-        os.close(root_fd)
-    if listing.get(MANIFEST_NAME) != manifest_sha256:
-        raise ArchiveError("manifest.json is not the manifest the archive key names")
+        raise ArchiveError(f"{refusal}: {exc}") from None
     return listing
-
-
-def _hash_one(root_fd: int, rel: str) -> str:
-    fd = fsafe.open_beneath(root_fd, rel)
-    try:
-        return fsafe.sha256_and_size(fd)[0]
-    finally:
-        os.close(fd)
-
-
-def _hash_tree(directory: Path) -> dict[str, str]:
-    try:
-        root_fd = fsafe.open_root(directory)
-    except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
-        raise ArchiveError(f"the stored bundle cannot be read: {exc}") from None
-    try:
-        return {rel: _hash_one(root_fd, rel) for rel in fsafe.walk_regular_files(root_fd)}
-    except (fsafe.MissingEntry, fsafe.UnsafeEntry) as exc:
-        raise ArchiveError(f"the stored bundle cannot be read: {exc}") from None
-    finally:
-        os.close(root_fd)
 
 
 def _open_incoming(root_fd: int, incoming: str) -> int:
@@ -181,13 +154,10 @@ def _fill(top: int, staging_dir: Path, listing: dict[str, str], dir_mode: int | 
     ``None``."""
     created = _copy_listing(staging_dir, top, listing)
     for rel in ("", *created):
-        directory = fsafe.open_dir_beneath(top, rel.split("/") if rel else [])
-        try:
+        with fsafe.closing(fsafe.open_dir_beneath(top, rel.split("/") if rel else [])) as directory:
             if dir_mode is not None:
                 os.fchmod(directory, dir_mode)
             os.fsync(directory)
-        finally:
-            os.close(directory)
 
 
 def _remove_incoming(root_fd: int, incoming: str, top: int) -> None:
@@ -205,44 +175,20 @@ def _copy_listing(staging_dir: Path, incoming: int, listing: dict[str, str]) -> 
     """Copy each file below the directory ``incoming`` while hashing it again, so a byte that changed after the listing
     never reaches the archive; returns the directories made for them."""
     created: list[str] = []
-    root_fd = fsafe.open_root(staging_dir)
-    try:
+    with fsafe.closing(fsafe.open_root(staging_dir)) as root_fd:
         for rel, expected in listing.items():
             *parents, name = rel.split("/")
-            parent = fsafe.open_dir_beneath(incoming, parents, created=created)
-            try:
-                _copy_verified(root_fd, rel, expected, parent, name)
-            finally:
-                os.close(parent)
-    finally:
-        os.close(root_fd)
+            digest = hashlib.sha256()
+            with (
+                fsafe.closing(fsafe.open_dir_beneath(incoming, parents, created=created)) as parent,
+                fsafe.closing(fsafe.open_beneath(root_fd, rel)) as source,
+                fsafe.closing(fsafe.create_exclusive(parent, name)) as target,
+            ):
+                for chunk in fsafe.stream(source):
+                    digest.update(chunk)
+                    fsafe.write_all(target, chunk)
+                os.fsync(target)
+                os.fchmod(target, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            if digest.hexdigest() != expected:
+                raise ArchiveError(f"{rel} changed while it was being archived")
     return created
-
-
-def _copy_verified(root_fd: int, rel: str, expected: str, parent: int, name: str) -> None:
-    """Copy ``rel`` below ``root_fd`` to a new file ``name`` in ``parent``, refusing a copy whose bytes are not
-    ``expected``."""
-    source = fsafe.open_beneath(root_fd, rel)
-    digest = hashlib.sha256()
-    try:
-        target = fsafe.create_exclusive(parent, name)
-        try:
-            for chunk in fsafe.stream(source):
-                digest.update(chunk)
-                fsafe.write_all(target, chunk)
-            os.fsync(target)
-            os.fchmod(target, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
-        finally:
-            os.close(target)
-    finally:
-        os.close(source)
-    if digest.hexdigest() != expected:
-        raise ArchiveError(f"{rel} changed while it was being archived")
-
-
-def _fsync_at(descriptor: int) -> None:
-    directory = read_directory(descriptor)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
