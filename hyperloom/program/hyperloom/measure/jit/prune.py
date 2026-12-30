@@ -273,10 +273,9 @@ class _Run:
         """Retire the keys unused for longer than the idle bound; the keys left live."""
         return [key for key in live if self.at - key.used <= self.limits.max_idle_sec or not self._retired(key)]
 
-    def _retire_for_size(self, kept: list[_Key]) -> list[_Key]:
-        """Retire the least recently used keys past the grace while the blobs the live keys list (each once, at its
-        listed size) come to more than the size bound; the keys left live."""
-        kept = list(kept)
+    def _retire_for_size(self, kept: list[_Key]) -> None:
+        """Retire the least recently used of the live keys ``kept`` past the grace while the blobs the live keys list
+        (each once, at its listed size) come to more than the size bound."""
         sizes: dict[str, int] = {}
         for key in kept:
             sizes.update(key.blobs)
@@ -288,7 +287,6 @@ class _Run:
             if self._retired(key):
                 kept.remove(key)
                 total -= sum(size for sha, size in key.blobs.items() if sha not in others)
-        return kept
 
     def _retired(self, key: _Key) -> bool:
         """Move ``key`` below ``retired/`` in one rename; whether it is gone from where readers look."""
