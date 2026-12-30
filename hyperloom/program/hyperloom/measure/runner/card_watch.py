@@ -236,9 +236,7 @@ class CardWatch:
         elif sighting.confirmed and not known.confirmed:
             self._sightings[key] = dataclasses.replace(known, confirmed=True)
 
-    def _look(
-        self, when: str, accounted: frozenset[tuple[int, int]] = frozenset()
-    ) -> tuple[CardReading, tuple[Intrusion, ...]]:
+    def _look(self, when: str, accounted: frozenset[tuple[int, int]]) -> tuple[CardReading, tuple[Intrusion, ...]]:
         """One reading of the cards and what on them is not the test's; ``accounted`` are the holders earlier looks found
         to be the test's own."""
         reading = card_occupancy.read_holders(self._cards)
@@ -354,11 +352,9 @@ class CardWatch:
         if found:
             return CardStatement(CARD_FOREIGN, _describe(found), checks, method)
         if unobservable:
-            return CardStatement(CARD_UNOBSERVABLE, unobservable, checks, method if checks else None)
-        if not checks:
-            return CardStatement(CARD_UNKNOWN, unavailable or _NEVER_LOOKED, 0)
-        if unavailable:
-            return CardStatement(CARD_UNKNOWN, unavailable, checks, method)
+            return CardStatement(CARD_UNOBSERVABLE, unobservable, checks, method)
+        if unavailable or not checks:
+            return CardStatement(CARD_UNKNOWN, unavailable or _NEVER_LOOKED, checks, method)
         return CardStatement(CARD_CLEAN, None, checks, method)
 
 
