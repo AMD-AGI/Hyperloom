@@ -71,7 +71,7 @@ names**.
 
 | # | Framework symbol | ruppell | Pin | main / 0.33rc3 / 0.32 | On mismatch |
 | --- | --- | --- | --- | --- | --- |
-| 3 | module `vllm.v1.worker.gpu.model_runner` (`TARGET`) | `__init__.py:75`, `:627` | exists | main ok | **Silent.** If the module is never imported (the V1 runner `vllm.v1.worker.gpu_model_runner` is chosen, or the mm-encoder runner), nothing is patched and nothing is logged; `ruppell.init` never runs, so the process is untraced |
+| 3 | module `vllm.v1.worker.gpu.model_runner` (`TARGET`) | `__init__.py:75`, `:627` | exists | main ok | **Silent.** If the module is never imported (the mm-encoder runner), nothing is patched and nothing is logged; `ruppell.init` never runs, so the process is untraced. The V1 runner `vllm.v1.worker.gpu_model_runner` (`V1_RUNNER`), where it is made, logs "NOT active" |
 | 4 | `GPUModelRunner.load_model(self, ...)` | `:343`, `:420-458` | `model_runner.py:387` | main `:390` adds kw `model=`; ok | refuse (logs "NOT active") |
 | 5 | `GPUModelRunner.profile_run(self)` | `:344`, `:527` | `:912` | main `:1074` adds `randomize_inputs` (passed through); ok | refuse |
 | 6 | `GPUModelRunner.capture_model(self, *, profile_only=False)` | `:347`, `:460-479`; reads kwarg `profile_only` `:469` | `:962` | main `:1145` ok | refuse; if `profile_only` is renamed, the profiling capture is silently named `capture_model` |

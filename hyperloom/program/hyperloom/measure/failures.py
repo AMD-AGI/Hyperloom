@@ -191,6 +191,7 @@ PROFILER_SNAPSHOT_FAILED = "profiler_snapshot_failed"
 #: (``hyperloom.toolbox.attempts`` ends the test with it at once). The reason is ``<this>: <the server log's
 #: last line>`` when the log has one. A stall before the window opened, or after it closed, stays ``server_stalled``, and
 #: so does one whose only sign is an unanswered ``/start_profile``: the window sends it whatever the server is doing.
+#: Under ruppell, which records the start-up as well, a server not ready in time is the profiler's too.
 PROFILER_HUNG = "profiler_hung"
 
 #: The replay client of a profile round failed (``FailedStep.CLIENT_FAILED``) while the window's closing
@@ -417,6 +418,7 @@ class FailureEvidence:
     unrun: str = ""
     framework_changed: bool = False
     patched_sources: frozenset[str] = frozenset()
+    traced_boot: bool = False  # whether the profiler recorded the server's start-up
 
 
 def classify_test_failure(
@@ -463,6 +465,8 @@ def classify_test_failure(
         return named
     if returncode == SERVER_BOOT_TIMEOUT_RC or step is FailedStep.SERVER_BOOT_TIMEOUT:
         detail = evidence.detail
+        if evidence.traced_boot:
+            return _infra(f"{PROFILER_HUNG}: {detail}")
         return _candidate(f"{SERVER_BOOT_TIMEOUT_REASON}: {detail}" if detail else SERVER_BOOT_TIMEOUT_REASON)
     return _from_unnamed_logs(text, evidence.unrun, reported)
 

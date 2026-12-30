@@ -16,6 +16,7 @@ import pytest
 import yaml
 
 from hyperloom.measure import local, ruppell_profile
+from hyperloom.measure.tests.test_boot_watch import TUNING_SERVER, _ServerGrid
 from hyperloom.measure.tests.test_local_backend import _call, _Grid, _run, grid  # noqa: F401 (fixture)
 from inference_suite.contracts import RunLayout
 
@@ -217,6 +218,15 @@ def test_an_attempt_that_timed_out_is_not_run_again_and_says_what_it_ran_under(
     with pytest.raises(local.MeasurementTimeout) as raised:
         _run(_call(tmp_path, point(), kind="profile"))
     assert len(grid.configs) == len(before) + 1 and raised.value.notes == (note,)
+
+
+def test_a_server_not_ready_in_time_under_ruppell_is_the_profilers_failure(point, tmp_path, monkeypatch):
+    monkeypatch.setattr(local, "run_grid", servers := _ServerGrid(TUNING_SERVER))
+
+    outcome = _run(_call(tmp_path, point(), kind="profile", timeout_sec=4))
+
+    assert (outcome.failure_class, outcome.notes, len(servers.rounds)) == ("infra", (BY_RUPPELL,), 1)
+    assert outcome.failure_reason.startswith("profiler_hung: the server was not ready within 2s of the 4s")
 
 
 @pytest.mark.parametrize(("framework", "setting"), [("sglang", "pytorch"), ("atom", None)])

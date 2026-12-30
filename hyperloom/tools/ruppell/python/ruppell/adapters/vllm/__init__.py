@@ -86,6 +86,7 @@ DRAFTER = "drafter"
 SPECULATOR = "speculator"
 
 TARGET = "vllm.v1.worker.gpu.model_runner"
+V1_RUNNER = "vllm.v1.worker.gpu_model_runner"
 WARMUP = "vllm.v1.worker.gpu.warmup"
 WORKER = "vllm.v1.worker.gpu_worker"
 NAMED_BASE = 1 << 40
@@ -673,6 +674,19 @@ def patch_runner(mod: Any) -> None:
     _log(f"patched {TARGET}.GPUModelRunner")
 
 
+def refuse_v1_runner(mod: Any) -> None:
+    """The v1 runner (vLLM up to 0.27) has no hooks here. Said when one is made: the v2 runner borrows its functions."""
+    init = mod.GPUModelRunner.__init__
+
+    def __init__(self, *args, **kwargs):
+        from ruppell.adapters import not_active
+
+        _log("vllm adapter NOT active in this process: " + not_active("vllm", ["the v1 model runner has no hooks"]))
+        init(self, *args, **kwargs)
+
+    mod.GPUModelRunner.__init__ = __init__
+
+
 def patch_warmup(mod: Any) -> None:
     """Flag vLLM's startup warmup (`_warmup_kernels`, which drives
     execute_model and sample_tokens with made-up batches), so its steps are
@@ -725,7 +739,7 @@ def patch_worker(mod: Any) -> None:
 
 # ---- installation ---------------------------------------------------------------------------------
 
-PATCHES = {TARGET: patch_runner, WARMUP: patch_warmup, WORKER: patch_worker}
+PATCHES = {TARGET: patch_runner, V1_RUNNER: refuse_v1_runner, WARMUP: patch_warmup, WORKER: patch_worker}
 
 
 def register() -> None:

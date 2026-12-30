@@ -12,7 +12,8 @@ launch, or between two steps. The records are a synthetic run's. Checks that:
 - with RUPPELL_DETAIL and RUPPELL_DETAIL_KINDS it holds the sample of the window's steps, and says how long after each
   the GPU was not recorded;
 - a window some of whose kernels left no record gives no trace;
-- a framework whose methods changed ends the process and says which;
+- a framework whose methods changed ends the process and says which, and so does vLLM's v1 model runner once it is made:
+  nothing here hooks it, and the v2 runner only borrows functions of its module;
 - a window opened where no adapter runs is an error to the framework.
 """
 
@@ -38,6 +39,7 @@ import torch.profiler
 import ruppell
 from ruppell.adapters import sglang, torch_profiler, vllm
 from ruppell.view import synth
+from test_adapter_offline import RUNNER, fake_vllm
 from test_sglang_adapter_offline import batch
 
 STEPS, CPU = 40, [torch.profiler.ProfilerActivity.CPU]
@@ -185,6 +187,17 @@ def main():
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 1 and "does not match this vllm: load_model: missing" in done.stderr, done
     assert glob.glob(f"{OUT}/adapter_not_active-*.json")
+
+    root = tempfile.mkdtemp(dir=OUT)
+    fake_vllm(root, RUNNER)
+    with open(f"{root}/vllm/v1/worker/gpu_model_runner.py", "w") as f:
+        f.write("class GPUModelRunner:\n    def update_config(self): print('v2 borrows')\n")
+    code = "import ruppell.adapters.vllm as a; a.register(); import vllm.v1.worker.gpu_model_runner as v1; "
+    code += "v1.GPUModelRunner.update_config(None); v1.GPUModelRunner(); print('v1 serves')"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([*sys.path[:2], os.environ.get("PYTHONPATH", ""), root])}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert done.returncode == 1 and done.stdout == "v2 borrows\n", done
+    assert "the v1 model runner has no hooks" in done.stderr, done
 
     vllm._state["mode"] = None
     torch_profiler.install(vllm._state)

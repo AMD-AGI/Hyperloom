@@ -676,7 +676,7 @@ def _profiled(call: TestCall, phases: PhaseRecorder) -> Run:
             why = str(exc)
         else:
             run = _measure(dataclasses.replace(call, points=(point,)), phases)
-            run.outcome_notes = ("ran under ruppell",)
+            run.outcome_notes, run.traced_boot = ("ran under ruppell",), True
             failed = _attempt_failed(run)
             if not failed:
                 return run

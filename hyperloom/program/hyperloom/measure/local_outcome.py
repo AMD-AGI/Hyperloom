@@ -48,6 +48,7 @@ class Run:
     notes: list[str] = field(default_factory=list)
     #: The notes of the result, however the test ended: which profiler its server ran under, and why.
     outcome_notes: tuple[str, ...] = ()
+    traced_boot: bool = False  # whether the profiler recorded the server's start-up
     #: Ends a round whose server is not ready in time; ``None`` when the caller owns the cancellation.
     boot: BootGuard | None = None
     #: Where the test's phases are stamped: the caller's recorder when the call carries one, else the backend's own.
@@ -186,6 +187,7 @@ def ended(run: Run) -> _Ended:
         unrun=_unrun(failing),
         framework_changed=run.call.framework_changed,
         patched_sources=run.call.patched_sources,
+        traced_boot=run.traced_boot,
     )
     verdict = classify_test_failure(returncode=returncode, error_class=run.error_class, evidence=evidence)
     return _Ended(rounds, returncode, stderr, verdict)
