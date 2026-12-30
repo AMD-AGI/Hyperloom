@@ -290,6 +290,46 @@ def test_an_environment_without_patches_is_not_checked(tmp_path: Path) -> None:
     assert smoke.check(None, ()) is None
 
 
+def test_a_stack_that_patches_no_python_file_is_imported_without_a_compile(tmp_path: Path) -> None:
+    framework = _framework(tmp_path / "framework", {**IMAGE_FILES, "srt/notes.txt": "old\n"})
+    assert _check(tmp_path, framework, {"srt/notes.txt": ("old\n", "new\n")}) is None
+
+
+def test_a_point_that_cannot_be_read_is_not_run(tmp_path: Path, framework: Framework) -> None:
+    environment = _environment(tmp_path, framework, MERGE_OWN)
+    with pytest.raises(SmokeNotRun, match="the test's point cannot be read: "):
+        MergeSmoke(default_python=framework.python).check(environment, (tmp_path / "no-such-point.yaml",))
+
+
+def test_a_patched_file_the_blob_store_does_not_hold_is_not_run(tmp_path: Path, framework: Framework) -> None:
+    environment = replace(_environment(tmp_path, framework, MERGE_OWN), blob_root=tmp_path / "other-blobs")
+    with pytest.raises(SmokeNotRun, match="a patched file cannot be read: "):
+        MergeSmoke(default_python=framework.python).check(environment, (point_yaml(tmp_path, "smoke-point.yaml"),))
+
+
+def _interpreter(path: Path, text: str) -> str:
+    path.write_text(text)
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_an_interpreter_that_ends_without_an_answer_or_cannot_be_started_is_not_run(
+    tmp_path: Path, framework: Framework
+) -> None:
+    environment = _environment(tmp_path, framework, MERGE_OWN)
+    point = point_yaml(tmp_path, "smoke-point.yaml")
+    silent = _interpreter(tmp_path / "silent-python", "#!/bin/sh\necho 'no   such\n option' >&2\nexit 3\n")
+    unstartable = _interpreter(tmp_path / "unstartable-python", "#!/no/such/interpreter\n")
+
+    with pytest.raises(SmokeNotRun) as ended:
+        MergeSmoke(default_python=silent).check(environment, (point,))
+    with pytest.raises(SmokeNotRun) as unstarted:
+        MergeSmoke(default_python=unstartable).check(environment, (point,))
+
+    assert str(ended.value) == "the compile check ended without an answer (exit 3): no such option"
+    assert str(unstarted.value).startswith(f"the compile check could not start {unstartable}: ")
+
+
 def test_the_operator_switch() -> None:
     assert merge_smoke_from({}) == MergeSmoke() and merge_smoke_from({MERGE_SMOKE_ENV: " On "}) == MergeSmoke()
     assert merge_smoke_from({MERGE_SMOKE_ENV: "off"}) is None
