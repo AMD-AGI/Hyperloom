@@ -27,7 +27,7 @@ from hyperloom.contracts.toolbox import WorkloadKind
 from hyperloom.toolbox import local_hosted
 from hyperloom.toolbox.local_hosted import LocalOptions, LocalSession
 from hyperloom.toolbox.hosted_executor import HostedExecutor
-from hyperloom.toolbox.landed_values import card_warnings
+from hyperloom.toolbox.evidence import card_warnings
 from hyperloom.toolbox.tests.card_list import INTRUDER, CardList
 from hyperloom.toolbox.tests.helpers import Rig as ToolboxRig
 from hyperloom.toolbox.tests.helpers import build, req

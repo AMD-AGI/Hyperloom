@@ -22,7 +22,7 @@ from hyperloom.contracts.blackboard.records import TestRecord
 from hyperloom.rulegate.power import GPU_POWER_MAX_W, GPU_POWER_TOTAL_W
 from hyperloom.toolbox.attempts import MeasurementRefused, TestJob
 from hyperloom.toolbox.hosted_executor import HostedExecutor
-from hyperloom.toolbox.landed_values import concurrencies_of, round_values
+from hyperloom.toolbox.evidence import concurrencies_of, round_values
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import build, req, settled_result
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner

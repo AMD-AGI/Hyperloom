@@ -11,8 +11,8 @@ sandbox, and :class:`~.attempts.AttemptRunner` decides when to ask for it.
 A result is reported as succeeded only when the backend's journal says its bundle was verified, archived and was made by
 the sandbox the outcome names. An end that is not a measurement (a rejected sheet or result) is a
 :class:`~.attempts.MeasurementRefused`; a stop is a cancellation, so the test stays in the submit log and runs on the
-next start. What the landed rounds and the signed manifest say is read in :mod:`~hyperloom.toolbox.landed_values`, and
-a recorded result is checked against its archived bundle in :mod:`~hyperloom.toolbox.reverify`.
+next start. What the landed rounds and the signed manifest say of a test, and whether a recorded result still says
+the same, is :mod:`~hyperloom.toolbox.evidence`.
 """
 
 from __future__ import annotations
@@ -80,15 +80,15 @@ from hyperloom.toolbox.attempts import (
     TestJob,
     carries_request_classes,
 )
-from hyperloom.toolbox.landed_values import (
+from hyperloom.toolbox.evidence import (
     concurrencies_of,
+    first_difference,
     jit_cache_states,
     nonfatal_warnings,
     round_values,
     scores,
 )
 from hyperloom.toolbox.merge_smoke import MERGE_SMOKE, SMOKE_NOT_RUN, MergeSmoke, SmokeNotRun
-from hyperloom.toolbox.reverify import first_difference
 from hyperloom.toolbox.table_hits import read_table_hits, runtime_findings
 from hyperloom.toolbox.timing_lines import read_test_timing_lines
 from inference_suite import StagingError, normalised_manifest
@@ -278,9 +278,8 @@ class HostedExecutor:
 
     def difference(self, result: TestResult) -> str | None:
         """Why ``result`` does not follow from its archived bundle, or ``None`` when it does (blocking): the first
-        recorded field the bundle, verified again, does not support
-        (:func:`~hyperloom.toolbox.reverify.first_difference`). Raises what the backend raises for a bundle that does
-        not verify."""
+        recorded field the bundle, verified again, does not support. Raises what the backend raises for a bundle that
+        does not verify."""
         return first_difference(self._backend, result)
 
     async def reverify(self, result: TestResult) -> None:
