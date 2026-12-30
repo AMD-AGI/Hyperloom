@@ -113,7 +113,7 @@ Qwen3-8B, BF16, TP1, MI350X, 640 requests per arm. These are cost measurements, 
   on by default).
 - **ROCm turns HIP graph packet capture off.** `ruppell run` sets
   `DEBUG_CLR_GRAPH_PACKET_CAPTURE=0` under the adapter on ROCm 7.2.4 (workaround
-  `sglang_graph_packet_capture`), and for any framework on 7.2.0–7.2.3. Kernel dispatch tracing
+  `sglang_graph_packet_capture`), and for any framework on 7.2.0–7.2.2. Kernel dispatch tracing
   crashed graph replays there ([`docs/workarounds.md`](../../../../docs/workarounds.md)).
   - **Untraced baselines:** give them the same variable. Untraced, it cost nothing measurable.
 - **On ROCm the tool loads before HIP,** from a Python start-up hook (`python/ruppell/_rocm_early`,

@@ -4,7 +4,7 @@
 
     PYTHONPATH=python python3 tests/test_rocm_graph_capture_offline.py
 
-On ROCm 7.2.0-7.2.3, kernel dispatch tracing crashes or slows graph replays while HIP's graph packet capture is
+On ROCm 7.2.0-7.2.2, kernel dispatch tracing crashes graph replays while HIP's graph packet capture is
 on, so `ruppell run` turns it off, unless the variable is set already or dispatch tracing is off. Other
 versions are left alone, and the ROCm version is read from ROCM_PATH's .info/version.
 """
@@ -20,7 +20,8 @@ from ruppell.cli import _graph_packet_capture, _rocm_version
 def main():
     for version, off in (
         ((7, 2, 0), True),
-        ((7, 2, 3), True),
+        ((7, 2, 2), True),
+        ((7, 2, 3), False),
         ((7, 2, 4), False),
         ((7, 1, 1), False),
         ((10, 1, 0), False),
