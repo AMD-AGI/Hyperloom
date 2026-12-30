@@ -168,6 +168,39 @@ def test_prewarm_builds_what_is_missing_installs_it_with_a_manifest_and_a_rerun_
     assert jit_listing(package) == before
 
 
+@pytest.mark.parametrize(("directory", "installed"), [(0o755, 0o644), (0o750, 0o640), (0o700, 0o600)])
+def test_the_installed_modules_and_their_manifest_are_read_by_whoever_reads_the_jit_directory(
+    tmp_path: Path, directory: int, installed: int
+) -> None:
+    package = image(tmp_path / "image")
+    jit = package / "jit"
+    jit.chmod(directory)
+
+    report = prewarm.prewarm(package, StandIn(), gfx=GFX, cu_num=CU_NUM, tables=TABLES)
+
+    names = [f"{standin.MODULE}.so", f"{BLOCKSCALE}.so", AITER_PREWARM_MANIFEST]
+    assert not report.failure and [stat.S_IMODE((jit / name).stat().st_mode) for name in names] == [installed] * 3
+    text = (jit / AITER_PREWARM_MANIFEST).read_text(encoding="utf-8")
+    document = json.loads(text)
+    assert text == json.dumps(document, indent=2, sort_keys=True)
+    assert [entry["name"] for entry in document["modules"]] == sorted([standin.MODULE, BLOCKSCALE])
+    assert all(
+        set(entry)
+        == {"name", "sha256", "tables_sha256", "gfx", "cu_num", "build_variables", "build_environment", "built_at"}
+        for entry in document["modules"]
+    )
+    assert set(document) == {"schema", "modules"}
+
+
+def test_the_cpu_build_runner_builds_nothing_for_modules_aiter_cannot_build_by_name(tmp_path, monkeypatch) -> None:
+    rig = CpuRig(tmp_path, monkeypatch)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    assert rig.builder(rig.package, frozenset({"module_with_no_entry"}), scratch) == {}
+    assert not (scratch / "build").exists(), "nothing was laid or compiled"
+
+
 def test_a_rerun_after_one_more_module_went_missing_keeps_the_earlier_manifest_entries(tmp_path: Path) -> None:
     package = image(tmp_path / "image", missing=(standin.MODULE,))
     builder = StandIn()
@@ -448,6 +481,8 @@ def test_the_launch_preflights_build_runs_in_this_process_with_its_report_as_a_m
     report = prewarm.preflight_build(package, ["AITER_CONFIG_GEMM_A8W8"], GFX, 256)
 
     assert seen == {"gfx": GFX, "python": "python3", "cu": "256"}
+    assert set(report) == {"built", "present", "left", "failure", "manifest", "seconds"}
+    assert report["manifest"] == str(package / "jit" / AITER_PREWARM_MANIFEST) and report["seconds"] >= 0
     assert report["built"] == ("module_gemm_a8w8",) and report["failure"] == ""
     assert read_prewarm_manifest(package / "jit")["module_gemm_a8w8"]["cu_num"] == 256
 

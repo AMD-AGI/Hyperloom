@@ -48,6 +48,16 @@ def test_a_tool_that_does_not_run_is_the_machines_problem(tools: dict, tmp_path:
     assert checked.toolchain == {}
 
 
+def test_a_tool_that_is_there_and_cannot_be_executed_is_the_machines_problem(tools: dict, tmp_path: Path) -> None:
+    broken = tmp_path / "ninja"
+    broken.write_bytes(b"\x00not a program")
+    broken.chmod(0o755)
+
+    checked = native_preflight({**tools, "ninja": (str(broken), "--version")}, 0.0, tmp_path)
+
+    assert checked.problem == f"preflight_toolchain: ninja ({broken}) does not run on this machine"
+
+
 def test_too_little_disk_is_the_machines_problem(tools: dict, tmp_path: Path) -> None:
     checked = native_preflight(tools, 1e9, tmp_path)
 

@@ -162,6 +162,39 @@ def test_the_key_lock_stays_private_in_a_store_not_set_up_to_be_shared(
     assert stat.S_IMODE(store.lock_path(INPUTS).stat().st_mode) == 0o644
 
 
+def test_a_key_lock_whose_mode_cannot_be_set_is_the_machines_failure_and_builds_nothing(
+    store: BuildStore, key, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(descriptor: int, mode: int) -> None:
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(os, "fchmod", refused)
+    build = FakeBuild(tmp_path / "count")
+
+    with pytest.raises(BuildInfraError) as failed:
+        ensure_build(store, INPUTS, build, Signer(key))
+
+    lock = store.lock_path(INPUTS)
+    assert str(failed.value).startswith(f"cannot open the build lock {lock} for writing: Operation not permitted")
+    assert str(failed.value).endswith("; every account that builds into this cache must be able to")
+    assert build.calls == 0
+
+
+def test_the_unfinished_entries_of_a_writer_that_died_are_removed_when_its_key_is_asked_for_again(
+    store: BuildStore, key, tmp_path: Path
+) -> None:
+    builds = store.entry_dir(INPUTS).parent
+    leftover, another = builds / f".{INPUTS.key}.tmp-4242-deadbeef", builds / f".{'0' * 64}.tmp-4242-deadbeef"
+    for directory in (leftover, another):
+        directory.mkdir(parents=True)
+        (directory / "log.txt").write_text("half an entry")
+
+    record = _publish(store, key, tmp_path)
+
+    assert sorted(path.name for path in builds.iterdir()) == sorted([record.key, another.name])
+    assert store.read(INPUTS) == record
+
+
 def test_an_infra_failure_stores_nothing_and_the_next_request_builds(store: BuildStore, key, tmp_path: Path) -> None:
     def broken(scratch: Path) -> Staged:
         raise BuildInfraError("the node ran out of disk")

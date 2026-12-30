@@ -61,6 +61,39 @@ def test_a_patch_that_does_not_compile_is_its_compile_error_and_lays_nothing(tun
     assert "the compile exited 1" in failed.detail
 
 
+def test_a_patch_no_build_of_the_component_takes_is_its_compile_error_and_has_no_key(
+    tunes: SessionNativeBuilds,
+) -> None:
+    path = "tools/llama-bench/x.cpp"
+    added = f"diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1 @@\n+int x;\n"
+
+    refused = tunes.build_patch(added.encode())
+
+    assert (refused.status, refused.key, refused.bin) == (BuildStatus.COMPILE_ERROR, "", None)
+    assert f"{path!r} is outside the checkout's sections" in refused.detail
+
+
+def test_a_build_whose_executables_cannot_be_laid_is_the_machines_failure(
+    tunes: SessionNativeBuilds, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    farms = tunes.root / "farms"
+    key = tunes.build_patch(b"").key
+    shutil.rmtree(farms / key)
+    (farms / key).write_text("not a farm")
+
+    in_the_way = tunes.build_patch(b"")
+
+    assert (in_the_way.status, in_the_way.key, in_the_way.bin) == (BuildStatus.INFRA, key, None)
+    assert in_the_way.detail.startswith("the build cannot be laid: [Errno 20] Not a directory")
+
+    (farms / key).unlink()
+    monkeypatch.setattr(session_builds, "build_farm", lambda roots, staged, **how: None)
+    nothing = tunes.build_patch(b"")
+
+    assert (nothing.status, nothing.bin) == (BuildStatus.INFRA, None)
+    assert nothing.detail == f"the build cannot be laid: the llamacpp build {key} laid no executables of its own"
+
+
 def test_a_build_another_caller_laid_while_this_one_staged_it_is_that_copy_and_the_staged_one_is_gone(
     tunes: SessionNativeBuilds, monkeypatch: pytest.MonkeyPatch
 ) -> None:

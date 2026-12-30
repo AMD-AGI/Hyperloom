@@ -184,6 +184,112 @@ def test_a_sweep_none_of_whose_values_is_timed_fails_with_each_value_s_error(tmp
         run_sweep(_plan(), _source, tmp_path / "work", hooks)
 
 
+def test_the_sweep_fails_when_the_pinned_commit_cannot_be_timed(tmp_path: Path) -> None:
+    fakes = _Fakes(tmp_path, {})
+
+    def time(executable: Path, cases: Path, names: Sequence[str], env: Mapping[str, str]) -> dict[str, float]:
+        raise BackendOpsError("test-backend-ops exited 134")
+
+    hooks = SweepHooks(build=fakes.build, hold=fakes.hold, time=time, check=fakes.check)
+    with pytest.raises(SweepError) as failed:
+        run_sweep(_plan(), _source, tmp_path / "work", hooks)
+
+    assert str(failed.value) == "the build of the pinned commit could not be timed: test-backend-ops exited 134"
+    assert fakes.holds == 1, "the sweep ends in the round that warms the builds up"
+
+
+def test_a_winner_whose_check_against_the_cpu_does_not_run_is_refused_as_not_checked(tmp_path: Path) -> None:
+    fakes = _Fakes(tmp_path, {("2", "4"): 0.8})
+
+    def check(executable: Path, cases: Path, names: Sequence[str], env: Mapping[str, str]) -> dict[str, str]:
+        raise BackendOpsError("test-backend-ops test did not run to its end: timed out")
+
+    hooks = SweepHooks(build=fakes.build, hold=fakes.hold, time=fakes.time, check=check)
+    result = run_sweep(_plan(), _source, tmp_path / "work", hooks)
+
+    assert (result.document["winners"], result.patch) == ({}, b"")
+    assert result.document["refused"] == {
+        "type=Q8_0,ncols=2": "Q8_0_2_64x128: not checked: test-backend-ops test did not run to its end: timed out"
+    }
+
+
+def test_the_sweeps_answer_for_a_seeded_benchmark_is_this_document_and_this_patch(tmp_path: Path) -> None:
+    """The whole answer a specialist reads, for the builds and the times of :class:`_Fakes` (its jitter is seeded, and
+    the arms are timed in the rotated order of the rounds)."""
+    fakes = _Fakes(tmp_path, {("2", "4"): 0.8, ("3", "4"): 0.998, ("1", "2"): 1.3})
+
+    result = _sweep(tmp_path, fakes)
+
+    patch = (
+        "diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu\n"
+        "--- a/ggml/src/ggml-cuda/mmvq.cu\n"
+        "+++ b/ggml/src/ggml-cuda/mmvq.cu\n"
+        "@@ -1,5 +1,6 @@\n"
+        " int calc_nwarps(int type, int ncols_dst, int table_id) {\n"
+        "     if (table_id == MMVQ_PARAMETERS_RDNA3_0) {\n"
+        "+        if (type == GGML_TYPE_Q8_0 && ncols_dst == 2) { return 4; }\n"
+        "         return 1;\n"
+        "     }\n"
+        " }\n"
+    )
+    rows = [
+        ("type=Q8_0,ncols=1", "4", 99.94, 100.36, -0.42, 2.6, "within_noise"),
+        ("type=Q8_0,ncols=1", "2", 99.94, 130.65, -23.51, 1.31, "slower"),
+        ("type=Q8_0,ncols=2", "4", 99.39, 79.63, 24.82, 2.65, "faster"),
+        ("type=Q8_0,ncols=2", "2", 99.39, 99.03, 0.36, 3.43, "within_noise"),
+        ("type=Q8_0,ncols=3", "4", 100.25, 99.28, 0.97, 2.17, "within_noise"),
+        ("type=Q8_0,ncols=3", "2", 100.25, 99.47, 0.78, 0.83, "within_noise"),
+    ]
+    columns = ("key", "value", "default_us", "median_us", "gain_pct", "noise_pct", "verdict")
+    arms = [("default", None, "key-base"), ("value=2", "2", "key-2"), ("value=4", "4", "key-4")]
+    assert result.document == {
+        "knob": "mmvq_nwarps_rdna3",
+        "file": "ggml/src/ggml-cuda/mmvq.cu",
+        "values": ["2", "4"],
+        "shapes": [{"m": 64, "k": 128}],
+        "rounds": 5,
+        "copies": 1,
+        "arms": [
+            {"arm": arm, "value": value, "status": "timed", "build_key": key, "rounds": 5, "detail": ""}
+            for arm, value, key in arms
+        ],
+        "noise": {"aa_gap_median_pct": 0.02, "aa_gap_max_pct": 0.13, "round_sigma_median_pct": 0.73},
+        "table": [dict(zip(columns, row, strict=True)) for row in rows],
+        "winners": {"type=Q8_0,ncols=2": "4"},
+        "refused": {},
+        "no_winner": ["type=Q8_0,ncols=1", "type=Q8_0,ncols=3"],
+        "patch": patch,
+        "advice": (
+            "The times are test-backend-ops microbenchmarks of the knob's kernel instances on one GPU: advice, not a "
+            "measurement the gate reads. Hand the patch to the normal integration path and run a test: only its "
+            "result says whether the model gets faster."
+        ),
+    }
+    assert list(result.document) == [
+        "knob",
+        "file",
+        "values",
+        "shapes",
+        "rounds",
+        "copies",
+        "arms",
+        "noise",
+        "table",
+        "winners",
+        "refused",
+        "no_winner",
+        "patch",
+        "advice",
+    ]
+    assert [list(row) for row in result.document["table"]] == [list(columns)] * len(rows)
+    assert result.patch.decode() == patch
+    assert (tmp_path / "work" / "cases.txt").read_text() == (
+        "2 0 64 1 1 1 0 2 8 128 64 1 1 0 0 0 0 0 128 1 1 1 0 0 0 0 Q8_0_1_64x128\n"
+        "2 0 64 2 1 1 0 2 8 128 64 1 1 0 0 0 0 0 128 2 1 1 0 0 0 0 Q8_0_2_64x128\n"
+        "2 0 64 3 1 1 0 2 8 128 64 1 1 0 0 0 0 0 128 3 1 1 0 0 0 0 Q8_0_3_64x128\n"
+    )
+
+
 def test_the_sweep_fails_when_the_pinned_commit_does_not_build(tmp_path: Path) -> None:
     fakes = _Fakes(tmp_path, {}, fail={"": TreeBuild(BuildStatus.INFRA, detail="no isolation")})
 

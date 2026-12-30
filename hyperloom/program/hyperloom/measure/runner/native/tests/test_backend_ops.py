@@ -75,6 +75,28 @@ def test_the_enums_are_numbered_as_c_numbers_them() -> None:
         ggml_enum(_HEADER, "ggml_prec")
 
 
+def test_an_enum_entry_whose_value_is_neither_a_number_nor_an_earlier_entry_is_refused() -> None:
+    with pytest.raises(BackendOpsError) as refused:
+        ggml_enum("enum ggml_op { GGML_OP_NONE, GGML_OP_DUP = GGML_OP_NONE + 1, };", "ggml_op")
+
+    assert str(refused.value) == "enum ggml_op: GGML_OP_DUP = 'GGML_OP_NONE + 1' is not a number"
+
+
+def test_a_tool_that_cannot_start_or_does_not_end_in_time_is_an_error(tmp_path: Path) -> None:
+    env = {"PATH": os.environ["PATH"]}
+    missing = tmp_path / "missing" / "test-backend-ops"
+
+    with pytest.raises(BackendOpsError, match="test-backend-ops perf did not run to its end: "):
+        time_cases(missing, tmp_path / "c", ["a_1_64x128"], env, 30)
+    with pytest.raises(BackendOpsError, match="test-backend-ops test did not run to its end: "):
+        check_cases(missing, tmp_path / "c", ["a_1_64x128"], env, 30)
+    slow = tmp_path / "test-backend-ops"
+    slow.write_text("#!/bin/sh\nexec sleep 30\n")
+    slow.chmod(0o755)
+    with pytest.raises(BackendOpsError, match="test-backend-ops perf did not run to its end: .*timed out"):
+        time_cases(slow, tmp_path / "c", ["a_1_64x128"], env, 0.5)
+
+
 def test_a_case_line_names_the_op_and_types_by_the_trees_enums() -> None:
     text = case_file([MulMatCase("a_3_17408x5120", "Q8_0", 17408, 5120, 3)], _HEADER)
 

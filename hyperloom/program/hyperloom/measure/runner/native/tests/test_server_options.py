@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -91,6 +92,21 @@ def test_a_written_inventory_reads_back_equal(tmp_path):
     assert [path.name for path in tmp_path.iterdir() if path.name.startswith(SERVER_OPTIONS_FILE)] == [
         SERVER_OPTIONS_FILE
     ]
+    assert SERVER_OPTIONS_FILE == "server_options.json"
+    assert {name: value for name, value in document.items() if name != "options"} == {
+        "schema": 1,
+        "program": "llama-server",
+        "executable_sha256": hashlib.sha256(b"binary").hexdigest(),
+        "base_args": "-c 4096",
+    }
+    assert [(entry["spellings"], entry["set_by_base"]) for entry in document["options"]] == [
+        (["-t", "--threads"], False),
+        (["-c", "--ctx-size"], True),
+        (["-C", "--cpu-mask"], False),
+        (["--jinja", "--no-jinja"], False),
+        (["--keep"], False),
+    ]
+    assert all(set(entry) == {"spellings", "help", "set_by_base"} for entry in document["options"])
 
 
 def test_an_inventory_of_another_schema_is_refused(tmp_path):
