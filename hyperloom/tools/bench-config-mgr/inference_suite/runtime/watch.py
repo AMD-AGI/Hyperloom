@@ -15,9 +15,9 @@ well, so CPU use extends the silence only up to :data:`PRE_READY_BUSY_SILENCE_SE
 reads keep growing is making progress, which a spin does not: that restarts the silence like a log line, and only the
 boot budget bounds it. A server that neither writes, grows nor uses CPU for the pre-ready silence limit is hung.
 
-A GPU fault ends a boot whatever else its processes do. HIP aborts the rank that faulted, and the server exits once it
-notices. Where the runtime does not tell HIP of the fault, that rank never answers and the others wait for it with a
-busy CPU, so the boot has :data:`GPU_FAULT_GRACE_SEC` after the fault to exit by itself or to be ready after all.
+A GPU fault ends a boot whatever else its processes do. The runtime aborts the rank that faulted, and the server exits
+once it notices. Where the runtime leaves that rank running, it never answers and the others wait for it with a busy
+CPU, so the boot has :data:`GPU_FAULT_GRACE_SEC` after the fault to exit by itself or to be ready after all.
 """
 
 from __future__ import annotations

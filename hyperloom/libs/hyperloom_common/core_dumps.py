@@ -8,9 +8,9 @@ process and as large as the memory it held: 35 GB for one generated tuner, 154 G
 server. ROCr reads ``HSA_DISABLE_COREDUMP_ON_EXCEPTION`` once at runtime load, and also skips the dump whenever
 ``RLIMIT_CORE``'s soft limit is 0 at fault time.
 
-With that limit at 0 HIP does not abort the process either, unless ``HIP_SKIP_ABORT_ON_GPU_ERROR`` is 0. A fault on a
-queue HIP made still fails the next HIP call; one on a queue made through HSA is reported to nobody, and a rank that
-waits on that queue spins for ever.
+With that limit at 0 HIP also keeps the process from being aborted, unless ``HIP_SKIP_ABORT_ON_GPU_ERROR`` is 0. A fault
+on a queue HIP made still fails the next HIP call; one on a queue made through HSA is reported to nobody, and a rank
+that waits on that queue spins for ever.
 """
 
 from __future__ import annotations

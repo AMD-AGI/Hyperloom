@@ -265,7 +265,7 @@ def missing_hip_kernel(text: str) -> str | None:
 
 def hip_error(text: str) -> str | None:
     """The line that states a HIP or HSA call failed at run time: the exception that carries the fault's words, else the
-    line that names the failed call, the HSA status the runtime aborted the queue with or the memory fault HIP aborted
+    line that names the failed call, the HSA status the runtime aborted the queue with or the memory fault it aborted
     the process for."""
     named = (_HIP_ERROR_TOKEN, _HSA_STATUS_TOKEN, GPU_MEMORY_FAULT_LINE)
     return _last_matching(text, lambda line: bool(_HIP_EXCEPTION.search(line))) or _last_matching(

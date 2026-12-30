@@ -300,7 +300,7 @@ def test_an_hsa_queue_abort_is_the_candidates_gpu_fault_that_quotes_the_abort_no
     assert log_causes.missing_hip_kernel(HSA_QUEUE_ABORT_LOG) is None
 
 
-def test_a_server_hip_aborted_for_a_memory_fault_is_a_runtime_error_that_quotes_the_fault() -> None:
+def test_a_server_the_runtime_aborted_for_a_memory_fault_is_a_runtime_error_that_quotes_the_fault() -> None:
     line = "Memory access fault by GPU node-2 (Agent handle: 0x3b0a) on address 0x1234000. Reason: Unknown."
 
     assert _classify(f"decoding\n{line}\nAborted\n") == (FailureClass.CANDIDATE, f"hip_runtime_error: {line}")

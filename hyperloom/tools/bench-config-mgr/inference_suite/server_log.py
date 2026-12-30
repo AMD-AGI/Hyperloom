@@ -89,7 +89,7 @@ READY_MARKERS: tuple[str, ...] = (
     '{"event":"ready"',
 )
 
-#: What reports a wave that faulted: ROCr's status for it, or the line HIP prints before it aborts the process for a
+#: What reports a wave that faulted: ROCr's status for it, or the line it prints before it aborts the process for a
 #: memory fault. ROCr suspends the queue the wave ran on, so work on that queue never completes. A failed HSA call
 #: reports other statuses (``HSA_STATUS_ERROR_OUT_OF_RESOURCES``), which a server may survive.
 _GPU_FAULT = re.compile(

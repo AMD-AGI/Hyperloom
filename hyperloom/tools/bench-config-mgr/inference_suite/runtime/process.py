@@ -4,7 +4,7 @@
 """Which processes a round owns, and ending them.
 
 Every child starts in a session of its own with a fresh run mark in its env, can write no core dump (a GPU fault
-would otherwise leave one as large as the GPU memory each process held), and is aborted by HIP when it faults the GPU.
+would otherwise leave one as large as the GPU memory each process held), and is aborted when it faults the GPU.
 What a reap reaches is the child's tree and every process still carrying its mark, however it detached; it never scans
 the host by port or command line, and never signals the caller's own process group. ``server.pid`` names a server
 across rounds: the incarnation it was (pid and start time), its mark, and the launch it runs.

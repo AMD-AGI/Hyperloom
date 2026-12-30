@@ -507,7 +507,7 @@ def test_a_server_runs_on_the_cpus_its_config_names(tmp_path):
 
 def test_a_server_and_the_workers_it_starts_cannot_write_core_dumps_and_end_at_a_gpu_fault(tmp_path):
     # A rank that faults the GPU makes ROCr dump its GPU memory into the cwd: 154 GiB per rank of one large model.
-    # With dumps off, HIP leaves such a rank running unless it is told to abort it.
+    # With dumps off, HIP keeps a rank that faulted running unless this switch is 0.
     rig = _Rig(tmp_path)
     asked = {"HSA_DISABLE_COREDUMP_ON_EXCEPTION": "0", "HIP_SKIP_ABORT_ON_GPU_ERROR": "1"}
     lifecycle = rig.lifecycle(rig.config("r1"), launch=replace(rig.launch, env={**rig.launch.env, **asked}))
