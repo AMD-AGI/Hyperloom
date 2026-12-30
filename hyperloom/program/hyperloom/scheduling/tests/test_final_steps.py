@@ -18,8 +18,9 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.gate import RegressionOutcome
-from hyperloom.contracts.measurement import FailureClass, TestKind, TestRequest, TestResult, Validity
+from hyperloom.contracts.measurement import FailureClass, Purpose, TestKind, TestRequest, TestResult, Validity
 from hyperloom.scheduling.final import FinalCandidates, FinalSelector
+from hyperloom.scheduling.final_root import COLD_START
 from hyperloom.scheduling.final_steps import (
     CHECKS_DIR,
     CHOSEN_FILE,
@@ -35,6 +36,7 @@ from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionChec
 from hyperloom.scheduling.tests.test_final import CONC, STATE, Bench, CrashedSweepTests, _row
 from hyperloom.session.layout import FINAL_DIR
 from hyperloom.session.requests import SessionTests
+from hyperloom.toolbox.tests.fake_model import Fate
 
 #: The node FINAL began on, and another of the same kind.
 FIRST, OTHER = "node-a", "node-b"
@@ -285,7 +287,7 @@ async def test_records_that_cannot_be_written_do_not_end_final(
     choice = await _selector(bench).select(_candidates(bench))
 
     assert choice.chosen is not None
-    assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, CHOSEN_FILE))
+    assert caplog.text.count("cannot be written") == len((REPRODUCTION, SWEEP, REGRESSION, COLD_START, CHOSEN_FILE))
 
 
 def _window(bench: Bench, seconds: float, tests_at_once: int = 1) -> FinalWindow:
@@ -296,6 +298,7 @@ async def test_a_step_that_would_end_past_the_window_is_not_started_and_final_sa
     """The reproduction is one test and fits; the sweep is a test for each of its two concs and does not."""
 
     bench = await Bench(tmp_path).build(CURVES)
+    bench.keep_root(FIRST)
     before = set(bench.final_tests())
 
     with pytest.raises(FinalUnfinished) as unfinished:
@@ -341,6 +344,7 @@ async def test_a_step_waits_for_the_tests_of_the_steps_started_before_it_and_is_
     would run behind the first and end past it: it is left."""
 
     bench = await Bench(tmp_path).build(TWO_CURVES)
+    bench.keep_root(FIRST)
     before = set(bench.final_tests())
 
     with pytest.raises(FinalUnfinished) as unfinished:
@@ -353,6 +357,7 @@ async def test_a_step_waits_for_the_tests_of_the_steps_started_before_it_and_is_
 
 async def test_steps_whose_tests_run_at_once_are_all_started_in_the_window_of_one(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build(TWO_CURVES)
+    bench.keep_root(FIRST)
 
     with pytest.raises(FinalUnfinished) as unfinished:
         await _selector(bench).select(bench.candidates(), _window(bench, 1.5 * TEST_SECONDS, tests_at_once=2))
@@ -388,6 +393,7 @@ async def test_the_cases_of_other_sessions_are_not_run_on_the_root_where_that_wo
 async def test_a_verdict_an_earlier_leg_kept_is_read_in_a_window_too_short_to_run_its_cases(tmp_path: Path) -> None:
     bench = await Bench(tmp_path).build(CURVES)
     bench.regression.case_seconds = {bench.commits["i1"]: (4 * TEST_SECONDS,)}
+    bench.keep_root(FIRST)
     await _cut_with_its_sweep_under_way(bench)
     asked_of_regression = len(bench.regression.every_case)
 
@@ -400,6 +406,7 @@ async def test_a_window_progressed_once_a_step_that_ran_tests_is_kept_and_not_fo
     tmp_path: Path,
 ) -> None:
     bench = await Bench(tmp_path).build(CURVES)
+    bench.keep_root(FIRST)
     await _cut_with_its_sweep_under_way(bench)
     measuring, bench.regression.pooled = bench.tests, 9
     for tests, progressed in ((LostSweepTests(bench.toolbox, bench.time.clock), False), (measuring, True)):
@@ -417,6 +424,7 @@ async def test_a_step_measured_again_on_another_node_is_no_progress_and_a_step_n
 ) -> None:
     bench = await Bench(tmp_path).build(CURVES)
     await _cut_with_its_sweep_under_way(bench, FIRST)
+    bench.keep_root(OTHER)
     short = _window(bench, 1.5 * TEST_SECONDS)
 
     with pytest.raises(FinalUnfinished):
@@ -425,7 +433,7 @@ async def test_a_step_measured_again_on_another_node_is_no_progress_and_a_step_n
     assert _records(bench)[REPRODUCTION]["node"] == OTHER
     assert (short.progressed, short.again) == (False, [StepTime(TEST_SECONDS, TEST_SECONDS)])
     takes, too_short = short.on_another_node()
-    assert takes == 3 * TEST_SECONDS and too_short > 0, "the reproduction again, and the sweep's two tests"
+    assert takes == 4 * TEST_SECONDS and too_short > 0, "the root, the reproduction again, and the sweep's two tests"
 
     longer = _window(bench, takes + 1.0)
     choice = await _selector(bench, FIRST).select(_candidates(bench), longer)
@@ -438,6 +446,7 @@ async def test_a_step_held_to_a_value_measured_again_here_is_progress_unless_the
     tmp_path: Path, unsettled: bool
 ) -> None:
     bench = await Bench(tmp_path).build(CURVES)
+    bench.keep_root(FIRST)
     await _cut_with_its_sweep_under_way(bench)
     window = replace(_window(bench, 1.5 * TEST_SECONDS), unsettled=unsettled)
     measured_again = replace(_candidates(bench).integration, recorded_value=1041.0)
@@ -464,7 +473,7 @@ async def test_the_time_a_leg_on_another_node_needs_counts_a_step_this_node_had_
     await _selector(bench, FIRST).select(_candidates(bench), window)
 
     assert _asked_since(bench, before) == [TestKind.TEST.value] and not window.progressed
-    assert window.on_another_node()[0] == 3 * TEST_SECONDS, "the reproduction, and the sweep's two tests"
+    assert window.on_another_node()[0] == 4 * TEST_SECONDS, "the root, the reproduction, and the sweep's two tests"
 
 
 def test_a_step_with_no_test_to_run_starts_however_little_time_is_left() -> None:
@@ -477,3 +486,43 @@ def test_a_step_with_no_test_to_run_starts_however_little_time_is_left() -> None
     clock[0] = 0.5
 
     assert window.starts("a", REGRESSION, StepTime(0.0, 0.0)) and not window.left
+
+
+async def test_the_root_s_cold_start_is_a_step_that_is_left_for_want_of_time_and_kept_once_it_ended(
+    tmp_path: Path,
+) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    await _cut_with_its_sweep_under_way(bench)
+    [ended] = _final(bench).rglob(f"{COLD_START.name}.json")
+    kept = ended.read_text()
+    ended.unlink()
+    asked = len(bench.root_starts())
+
+    with pytest.raises(FinalUnfinished) as unfinished:
+        await _selector(bench).select(_candidates(bench), _window(bench, 0.5 * TEST_SECONDS))
+    assert unfinished.value.left["root"] == (COLD_START.name,) and len(bench.root_starts()) == asked
+
+    ended.write_text(kept)
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert len(bench.root_starts()) == asked, "the one that ended is read back"
+    assert choice.root is not None and choice.root.value == 1000.0
+
+
+async def test_a_root_that_did_not_measure_in_an_earlier_leg_is_started_again(tmp_path: Path) -> None:
+    bench = await Bench(tmp_path).build(CURVES)
+    lost: list[str | None] = []
+
+    def first(request: TestRequest) -> bool:
+        if request.purpose is Purpose.FINAL and request.parent_commit == bench.root and not lost:
+            lost.append(request.request_id)
+        return request.request_id in lost
+
+    bench.toolbox.script(first, [Fate.MEASUREMENT])
+    await _cut_with_its_sweep_under_way(bench)
+    assert list(bench.root_starts()) == lost
+
+    choice = await _selector(bench).select(_candidates(bench))
+
+    assert choice.chosen is not None and len(bench.root_starts()) == 2
+    assert choice.root is not None and choice.root.value == 1000.0

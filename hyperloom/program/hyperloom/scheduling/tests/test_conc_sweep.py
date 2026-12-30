@@ -33,6 +33,7 @@ from hyperloom.scheduling.conc_sweep.points import (
 )
 from hyperloom.scheduling import final
 from hyperloom.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
+from hyperloom.scheduling.final_root import RootStart, root_beside
 from hyperloom.session.layout import SessionLayout
 from hyperloom.session.settings import InferenceXShape, RosterCaps, RunSettings, Workload
 from hyperloom.scheduling.stops import SessionStopReason
@@ -152,6 +153,18 @@ def test_a_final_that_chose_no_gaining_commit_beside_the_root_sweeps_the_root_al
     plan = final.sweep_plan(_layout(tmp_path, chosen, gain_pct), _settings())
 
     assert plan == final.SweepPlan(None, SweepPoints((4, 16, 32), "inferencex"))
+
+
+@pytest.mark.parametrize(("value", "swept"), [(1040.0, CHOSEN.commit), (990.0, None)])
+def test_where_final_could_not_measure_the_root_the_chosen_commit_is_swept_when_it_beat_the_baseline(
+    tmp_path: Path, inferencex_base: None, value: float, swept: str | None
+):
+    layout = _layout(tmp_path)
+    check, root = CandidateCheck(CHOSEN, {16: value}), root_beside(RootStart(error="cards lost"), 1000.0)
+    choice = FinalChoice(CHOSEN, (check,), "the higher value", "output_throughput", 16, root=root)
+    layout.report.write_text(json.dumps({"stop_reason": "time_exhausted", "final": encode(choice)}))
+
+    assert final.sweep_plan(layout, _settings()) == final.SweepPlan(swept, SweepPoints((4, 16, 32), "inferencex"))
 
 
 def test_a_session_that_closed_with_no_final_has_no_baseline_to_sweep(tmp_path: Path, inferencex_base: None):

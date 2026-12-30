@@ -10,7 +10,7 @@ it asked for before instead of paying for another.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from statistics import fmean
@@ -110,14 +110,28 @@ class GateService:
                 f"{request_id} carries a change: it measures the change, not {first.request.parent_commit}"
             )
         judgement = await self.compare(request_id)
+        self._require_sound(request_id, judgement)
+        value = RecordedValue(first.request.parent_commit, judgement.recorded_value, judgement.request_ids)
+        await self._blackboard.write_remeasured(value)
+        return value
+
+    async def reading(self, request_id: str) -> Mapping[str, float]:
+        test = await self._measured(request_id)
+        recorded = await self._blackboard.recorded_value(test.request.parent_commit)
+        root = await root_values(self._blackboard, test)
+        with _judgeable():
+            judgement = await self._rule.first(test, recorded.values, root)
+        self._require_sound(request_id, judgement)
+        return judgement.recorded_value
+
+    def _require_sound(self, request_id: str, judgement: Judgement) -> None:
+        """Raise :class:`NotMeasured` when anything but speed refused ``judgement``."""
+
         faults = [refusal for refusal in judgement.refused_by if refusal not in self._rule.speed_gates]
         if judgement.accuracy is AccuracyVerdict.FAILED:
             faults.append("its accuracy failed")
         if faults:
             raise NotMeasured(f"{request_id} is no value to hold later tests to: {', '.join(faults)}")
-        value = RecordedValue(first.request.parent_commit, judgement.recorded_value, judgement.request_ids)
-        await self._blackboard.write_remeasured(value)
-        return value
 
     async def _flagged(self, judgement: Judgement, recorded: RecordedValue) -> Judgement:
         """``judgement`` with the kinds of compiled-code cache its tests met in another state than the tests behind the

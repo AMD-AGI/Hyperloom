@@ -20,6 +20,7 @@ import pytest
 
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult
 from hyperloom.scheduling.final import FinalSelector
+from hyperloom.scheduling.final_root import COLD_START
 from hyperloom.scheduling.final_steps import CHECKS_DIR, CHOSEN_FILE, REGRESSION, REPRODUCTION, SWEEP
 from hyperloom.scheduling.resumption import persisted_run, resumable_run
 from hyperloom.scheduling.session_types import SessionOutcome
@@ -105,7 +106,8 @@ async def test_a_final_cut_by_a_stop_signal_is_finished_by_the_steps_that_had_no
 ) -> None:
     stage = _stage(tmp_path)
     stage.scripts = SCRIPTS
-    stage.settings = replace(SETTINGS, caps=RosterCaps(3, 2, 4))  # the four tests of two candidates run side by side
+    # the root's test and the four of the two candidates run side by side
+    stage.settings = replace(SETTINGS, caps=RosterCaps(3, 2, 5))
     stage.toolbox_type = _signalled_in_its_sweeps(stage)
 
     cut = await stage.run()
@@ -120,7 +122,8 @@ async def test_a_final_cut_by_a_stop_signal_is_finished_by_the_steps_that_had_no
 
     assert outcome.final is not None and outcome.final.chosen is not None
     commits = {check.candidate.commit for check in outcome.final.checks}
-    assert len(commits) == 2 and kept == {(commit, step) for commit in commits for step in (REPRODUCTION, REGRESSION)}
+    ended = {(commit, step) for commit in commits for step in (REPRODUCTION, REGRESSION)}
+    assert len(commits) == 2 and kept == ended | {(await stage.root(), COLD_START.name)}
     asked = [test for rid, test in finishing.toolbox.requests.items() if rid not in earlier]
     assert {(test.purpose, test.kind) for test in asked} == {(Purpose.FINAL, TestKind.SWEEP)}
     assert {test.parent_commit for test in asked} == commits and len(asked) == 2

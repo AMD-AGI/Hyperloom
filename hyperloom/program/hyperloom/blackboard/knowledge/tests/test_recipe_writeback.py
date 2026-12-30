@@ -45,6 +45,7 @@ from hyperloom.blackboard.knowledge.recipe_writeback import (
     AGENTX_OBJECTIVE_SCHEMA,
     KB_METRIC,
     OBJECTIVE_SCHEMA,
+    BesideRoot,
     FinalRecipe,
     publish_final_recipe as _publish_final_recipe,
     recipe_identity,
@@ -91,7 +92,7 @@ def final(tmp_path: Path) -> FinalRecipe:
         ),
         kernels=(KernelArtifact(KernelKind.GEMM, "moe_e8", "kernel/gemm/moe.json", _sha(KERNEL)),),
     )
-    return FinalRecipe("i1", recipe, METRIC, ImageSource.STACK, blobs)
+    return FinalRecipe("i1", recipe, METRIC, ImageSource.STACK, blobs, BesideRoot(1041.0, 1000.0))
 
 
 def _champion(value: float) -> dict[str, object]:
@@ -408,9 +409,9 @@ def test_an_agentx_session_writes_its_interactivity_gain_as_the_main_flow_does(
         {GRADED_INTVTY_P50: 11.0, TOTAL_TOKEN_THROUGHPUT: 2100.0},
     )
 
-    outcome = publish_final_recipe(
-        RemoteRecipeClient(store), agentx, dataclasses.replace(final, metric=GRADED_INTVTY_P50)
-    )
+    beside = dataclasses.replace(final, metric=GRADED_INTVTY_P50, beside=BesideRoot(11.0, 10.0))
+
+    outcome = publish_final_recipe(RemoteRecipeClient(store), agentx, beside)
 
     assert (outcome.status, outcome.primary_metric) == ("written", AGENTX_METRIC)
     assert outcome.canonical_id.startswith("agentx:")
@@ -427,11 +428,54 @@ def test_an_agentx_session_writes_its_interactivity_gain_as_the_main_flow_does(
     assert warm["validated_gain_pct"] == pytest.approx(10.0)
 
 
+def test_an_agentx_record_holds_the_gain_over_the_root_final_measured_beside_the_commit_and_that_pair(
+    snapshot: BlackboardSnapshot, final: FinalRecipe
+) -> None:
+    """Recorded at 11 over a baseline of 10 that was measured low: FINAL read 11.2 beside a root of 10.9."""
+
+    store = FakeRecipeStore()
+    agentx = _agentx(snapshot, {GRADED_INTVTY_P50: 10.0}, {GRADED_INTVTY_P50: 11.0})
+    beside = dataclasses.replace(final, metric=GRADED_INTVTY_P50, beside=BesideRoot(11.2, 10.9))
+
+    outcome = publish_final_recipe(RemoteRecipeClient(store), agentx, beside)
+
+    assert outcome.status == "written" and store.knowledge is not None
+    assert store.promoted == ("sess-1", AGENTX_METRIC, pytest.approx((11.2 / 10.9 - 1) * 100))
+    assert [store.knowledge[key] for key in ("candidate_interactivity", "baseline_interactivity")] == [11.2, 10.9]
+
+
+def test_an_agentx_recipe_meets_the_champion_on_the_gain_final_measured_beside_the_root(
+    snapshot: BlackboardSnapshot, final: FinalRecipe
+) -> None:
+    """10 % over the baseline, which was measured low, and 2.8 % over the root: a champion of 5 % stays."""
+
+    store = FakeRecipeStore(champion={"metric": AGENTX_METRIC, "session_id": "older", "value": 5.0})
+    agentx = _agentx(snapshot, {GRADED_INTVTY_P50: 10.0}, {GRADED_INTVTY_P50: 11.0})
+    beside = dataclasses.replace(final, metric=GRADED_INTVTY_P50, beside=BesideRoot(11.2, 10.9))
+
+    outcome = publish_final_recipe(RemoteRecipeClient(store), agentx, beside)
+
+    assert (outcome.status, outcome.reason, store.promoted) == ("skipped", "not_better_than_champion", None)
+
+
+def test_an_agentx_recipe_beside_which_final_could_not_measure_the_root_is_not_written(
+    snapshot: BlackboardSnapshot, final: FinalRecipe
+) -> None:
+    store = FakeRecipeStore()
+    agentx = _agentx(snapshot, {GRADED_INTVTY_P50: 10.0}, {GRADED_INTVTY_P50: 11.0})
+    alone = dataclasses.replace(final, metric=GRADED_INTVTY_P50, beside=None)
+
+    outcome = publish_final_recipe(RemoteRecipeClient(store), agentx, alone)
+
+    assert (outcome.status, outcome.reason) == ("skipped", "root_not_measured")
+    assert (store.knowledge, store.promoted) == (None, None)
+
+
 def test_an_agentx_session_without_total_throughput_carries_interactivity_alone_and_meets_the_champion_on_it(
     snapshot: BlackboardSnapshot, final: FinalRecipe
 ) -> None:
     agentx = _agentx(snapshot, {GRADED_INTVTY_P50: 10.0}, {GRADED_INTVTY_P50: 11.0})
-    on_interactivity = dataclasses.replace(final, metric=GRADED_INTVTY_P50)
+    on_interactivity = dataclasses.replace(final, metric=GRADED_INTVTY_P50, beside=BesideRoot(11.0, 10.0))
     written, kept = (
         FakeRecipeStore(champion={"metric": AGENTX_METRIC, "session_id": "older", "value": value})
         for value in (5.0, 20.0)

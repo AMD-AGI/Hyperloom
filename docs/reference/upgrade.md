@@ -527,6 +527,26 @@ against. Both are null unless the session's baseline was measured more than once
 not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
 unknown keys must accept both.
 
+### Required: a reader of a session's final gain reads it over the higher of two root values
+
+FINAL measures the root again beside its candidates, and the gain it reports is over that value or the session's
+baseline, whichever is higher, and no longer over the baseline alone:
+
+* `gain_pct` is that gain in `outcome.final` and in `close.selection.checks[]` of `MB-reports/session_breakdown.json`,
+  and in `final.checks[]` of `MB-report.json`. When the root could not be measured in FINAL, it is null.
+* `outcome.final` gains `root_value`, what the root measured there. `close.selection` and `final` of `MB-report.json`
+  gain `root`: the baseline, that value, the higher of the two (`reference`), and in `error` why the root was not
+  measured. A reader that refuses unknown keys must accept these.
+* The column `gain over baseline %` of FINAL's table in `MB-report.md` is now `gain %`, and the line above the table
+  gives both root values.
+* The gain CLOSE writes to the Recipe KB is that gain, and an AgentX record's `candidate_interactivity` and
+  `baseline_interactivity` are the two values it compares. When the root could not be measured, an InferenceX
+  record is written without `validated_e2e_gain`, and an AgentX one is not written (`root_not_measured`):
+  `close.kb_write_back` and the `Recipe KB write-back` line of `MB-report.md` carry the reason.
+
+FINAL takes one test of the root longer. In a session that runs in legs, that test is a step of its own, which a leg
+that has no time for it leaves to the next.
+
 ### Recommended: a declared correctness fix counts on its repro cases alone
 
 The rule gate no longer asks an LLM whether the defect a `fix_case` declares is reachable under the session's

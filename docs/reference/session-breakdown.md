@@ -107,7 +107,7 @@ is the detail behind them.
 | `metadata.grading.benchmark_mode` | `agentx` or `synthetic`, the mode the session was graded in. |
 | `outcome.status`, `stop_reason`, `stage_reached` | How the run ended and how far it got. |
 | `outcome.baseline.output_throughput` | The root's recorded baseline. |
-| `outcome.final.output_throughput`, `gain_pct`, `graded_on` | The headline result, its gain over the baseline, and the axis that gain is on. |
+| `outcome.final.output_throughput`, `gain_pct`, `graded_on` | The headline result, its gain over the root FINAL measured beside it or the baseline, whichever is higher, and the axis that gain is on. |
 
 ---
 
@@ -176,7 +176,7 @@ Written once the session has ended, or handed itself over at the end of a leg; a
 | `stop_reason` | `time_exhausted`, `gpu_hours_exhausted`, `llm_budget_exhausted`, `judge_stopped`, `finished_after_restart`, `mapped`, `review_rejected`, `signal`, `killed`, `no_measurement_cards`, `prelude_baseline_failed`, `leg_time_exhausted`, `review_awaited` or `aborted`. |
 | `stage_reached` | The furthest of `prelude`, `explore` and `final` the session entered, `""` when it entered none; never `close`. |
 | `baseline` | The root's recorded baseline as `output_throughput` and `perf`; no other key. |
-| `final` | `output_throughput`, `perf`, `gain_pct` and `graded_on`: FINAL's reproduced value of the commit it chose, on the session's metric alone. A session graded on the output axis has it under `output_throughput`, every `perf` axis null; any other, an AgentX session included, has a null `output_throughput` and the value under `perf` on the axis `graded_on` names. Every figure is null when FINAL chose nothing. |
+| `final` | `output_throughput`, `perf`, `gain_pct`, `root_value` and `graded_on`: FINAL's reproduced value of the commit it chose, on the session's metric alone. `gain_pct` is over the higher of `root_value`, the root as FINAL measured it, and `baseline`; both are null when the root gave no value there. A session graded on the output axis has it under `output_throughput`, every `perf` axis null; any other, an AgentX session included, has a null `output_throughput` and the value under `perf` on the axis `graded_on` names. Every figure is null when FINAL chose nothing. |
 
 Every `output_throughput` is the whole-server output throughput, not a per-GPU
 figure. `perf` carries every graded axis, each an explicit `null` where

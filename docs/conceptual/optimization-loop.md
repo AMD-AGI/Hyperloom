@@ -200,6 +200,10 @@ the operating point is chosen, unless its sweep points fall more than 5% below t
 other's at the same concurrency. A FINAL that chooses nothing names each
 candidate's reason.
 
+FINAL cold-starts the root once beside the candidates as well, and the gain it
+reports is over the higher of that value and the baseline, which was measured
+hours earlier: a machine that was slow at either time does not raise the gain.
+
 ## CLOSE
 
 CLOSE stops everything (no fork is admitted, no test runs, no process the session

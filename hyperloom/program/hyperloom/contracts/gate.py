@@ -14,7 +14,7 @@ is the caller's.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -91,6 +91,11 @@ class SessionGate(Protocol):
         judgement refused for anything but speed records nothing (:class:`NotMeasured`): no merge would have landed
         on such a test. A test that carries a change is refused (``ValueError``): it measures the change, not the
         commit."""
+
+    async def reading(self, request_id: str) -> Mapping[str, float]:
+        """What the test measured of its commit, per metric, as a judgement of it alone would record it: no retest
+        is asked for and nothing is written. A test a judgement would refuse for anything but speed gives none
+        (:class:`NotMeasured`)."""
 
     async def request_confirm(self, request_id: str) -> str:
         """Submit the test's confirming retest before it has a result, returning its id, where the rule's tests are
