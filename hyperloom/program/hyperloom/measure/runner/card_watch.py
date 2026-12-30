@@ -17,8 +17,8 @@ once.
 While the test runs and after it, the test's own server stops: its descriptors close and the kernel still lists its memory
 for as long as the driver takes to free it, which can be longer for hundreds of GiB. In a pod
 that memory is then accounted for by no process the container sees, as a foreign holder's would be. The watch therefore
-remembers every holder a look found accounted for on a card (the test's own) and does not count memory on a card all of
-whose holders it remembers; a holder it never saw accounted for, or a second one, still counts, however long the first one
+remembers every holder a look found accounted for on a card where a process of the container reports memory (the test's
+own) and does not count memory on a card all of whose holders it remembers; a holder it never saw accounted for, or a second one, still counts, however long the first one
 takes to go.
 
 What is done about it is the card guard's say. Enforcing, which is the default, the result is refused as

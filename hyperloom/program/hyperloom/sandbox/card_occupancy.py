@@ -294,13 +294,15 @@ class CardReading:
     def accounted_holders(self) -> frozenset[tuple[int, int]]:
         """``(card, kernel id)`` of the holders of memory on each card whose memory the processes this reader sees
         account for, to within what the holders' figures may drift (:meth:`_excess_on`): processes of this container.
-        When one of them ends, the kernel lists its memory for a while after its descriptors closed; that memory is then
-        unaccounted for, and it is still not a foreign holder's. Empty when the memory could not be set against the
-        processes'."""
+        One of those processes must report more than almost no memory (:data:`NEGLIGIBLE_VRAM`) on the card: a foreign
+        holder that is still small is within the drift on a card where none does. When one of them ends, the kernel lists
+        its memory for a while after its descriptors closed; that memory is then unaccounted for, and it is still not a
+        foreign holder's. Empty when the memory could not be set against the processes'."""
+        reported = {client.card for client in self.render_clients if client.vram > NEGLIGIBLE_VRAM}
         return frozenset(
             (holder.card, holder.pid)
             for holder in self.holders
-            if holder.vram > 0 and holder.card in self.unaccounted and not self._excess_on(holder.card)
+            if holder.vram > 0 and holder.card in reported and not self._excess_on(holder.card)
         )
 
     def _excess_on(self, card: int) -> bool:
