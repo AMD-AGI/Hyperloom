@@ -306,7 +306,7 @@ def run_suite_round(route: SuiteRoute, request: SuiteRound) -> RoundResult:
         config = suite_config(point, route.base, settings)
         # Composed as its point says, so a point the composer refuses is refused on the round that runs no eval too.
         if request.evaluates is False:
-            config = replace(config, eval=replace(config.eval, enabled=False))
+            config = _evaluating_nothing(config)
     except ConfigError as exc:
         raise _refused_at(FailedStep.CONFIG_INVALID, str(exc)) from exc
     if request.warmup and config.fixed is not None:
@@ -318,6 +318,14 @@ def run_suite_round(route: SuiteRoute, request: SuiteRound) -> RoundResult:
         checkpoint = SuiteRoundCheckpoint(request.checkpoint, slot=request.round_dir, run_dir=Path(run_dir))
         checkpoint.clear()
     return _run_config(config, checkpoint)
+
+
+def _evaluating_nothing(config: SuiteConfig) -> SuiteConfig:
+    """``config`` with no evaluation after its load: neither lm-eval nor a client command scoring the round itself."""
+    fixed = config.fixed
+    if fixed is not None and fixed.client is not None:
+        config = replace(config, fixed=replace(fixed, client=replace(fixed.client, evaluate=False)))
+    return replace(config, eval=replace(config.eval, enabled=False))
 
 
 def external_agentx_config(

@@ -32,12 +32,12 @@ from hyperloom.measure.tests import (
     test_returncodes_and_failures,
 )
 from hyperloom.measure.tests._inferencex import CLIENT, CLIENT_PATH, LIBRARY, LIBRARY_PATH, stock_checkout
-from hyperloom.measure.tests.run_dirs import write_run_dir
+from hyperloom.measure.tests.run_dirs import write_client_run_dir, write_run_dir
 from hyperloom.rounds.round_stops import RUN_CANCELLED_RETURNCODE, SESSION_TIME_EXHAUSTED_RETURNCODE
 from hyperloom.rounds.grid.grid_runner import GridLaunch
 from hyperloom.rounds.grid.grid_base import VariantResult
 from hyperloom.rounds.subprocess_kill import resolve_boot_budget_sec
-from inference_suite.contracts import Deadlines, FailedStep, RunLayout
+from inference_suite.contracts import ClientAccuracy, Deadlines, FailedStep, RunLayout
 from inference_suite.tests import test_config_contract
 from hyperloom.rounds.workload.workload_envs import MaterializeOptions, WorkloadShape
 
@@ -328,6 +328,59 @@ def test_the_rounds_of_a_graded_test_share_one_server_that_its_last_round_reclai
         {"RUN_EVAL": "true", "EVAL_ONLY": "true"},
     ]
     assert len(server.teardowns) == 1, "and whatever is still up is reclaimed when the test ends"
+
+
+_CLIENT_COMMAND = {"HYPERLOOM_CLIENT_COMMAND": "/opt/bench/client --suite smoke"}
+
+
+def test_a_graded_test_a_client_command_measures_is_scored_in_its_measured_round_and_runs_no_evaluation_round(
+    grid, server, tmp_path
+):
+    warmup, measured = grid.result("warmup"), grid.result("test")
+    write_client_run_dir(Path(warmup.workspace), ClientAccuracy("suite", "exact_match,strict-match", 0.10))
+    write_client_run_dir(Path(measured.workspace), ClientAccuracy("suite", "exact_match,strict-match", 0.91))
+    grid.answers.update(warmup=warmup, test=measured)
+    point = _point(tmp_path, "graded", run_eval="true", **_CLIENT_COMMAND)
+
+    outcome = _run(_call(tmp_path, point, accuracy=True, kind="accuracy", rounds=RoundPlan(warmup_rounds=1)))
+
+    assert [c["variant"].name for c in grid.calls] == ["warmup", "test"]
+    calls = list(zip(grid.calls, grid.configs))
+    assert [_evaluates(c, config) for c, config in calls] == [False, True], "the measured bench is the evaluation"
+    assert [_benches(c, config) for c, config in calls] == [True, True]
+    assert [c["launch"].server_lifecycle["cleanup"] for c in grid.calls] == [False, True]
+    assert [(r.phase, r.accuracy) for r in outcome.rounds] == [
+        ("warmup", ()),
+        ("measure", ()),
+        ("accuracy", (AccuracyValue("suite", "exact_match,strict-match", 0.91, "client_command"),)),
+    ]
+    assert outcome.rounds[2].output_dir == Path(measured.workspace)
+    assert len(server.teardowns) == 1
+
+
+def test_a_client_commands_score_the_accuracy_gate_does_not_read_is_named_in_its_accuracy_round(grid, server, tmp_path):
+    warmup, measured = grid.result("warmup"), grid.result("test")
+    write_client_run_dir(Path(warmup.workspace), ClientAccuracy("suite", "bleu", 0.10))
+    write_client_run_dir(Path(measured.workspace), ClientAccuracy("suite", "bleu", 0.91))
+    grid.answers.update(warmup=warmup, test=measured)
+    point = _point(tmp_path, "graded", run_eval="true", **_CLIENT_COMMAND)
+
+    outcome = _run(_call(tmp_path, point, accuracy=True, kind="accuracy", rounds=RoundPlan(warmup_rounds=1)))
+
+    [scored] = [r for r in outcome.rounds if r.phase == "accuracy"]
+    assert scored.accuracy == ()
+    assert scored.nonfatal_warnings == (
+        "the client command scored suite under the metric 'bleu', which the accuracy gate does not read: it reads "
+        "exact_match,strict-match, exact_match,flexible-extract, exact_match,none, acc,none",
+    )
+
+
+def test_a_graded_sweep_a_client_command_measures_is_refused(grid, tmp_path):
+    points = [_point(tmp_path, f"c{conc}", conc=conc, run_eval="true", **_CLIENT_COMMAND) for conc in (16, 4)]
+
+    with pytest.raises(TestCallRefused, match="HYPERLOOM_CLIENT_COMMAND scores"):
+        _run(_call(tmp_path, *points, prep="conc_sweep", accuracy=True, kind="accuracy"))
+    assert grid.calls == []
 
 
 def test_an_explore_on_a_held_server_runs_its_point_as_it_is_and_its_measured_round_reclaims_the_server(

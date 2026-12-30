@@ -26,8 +26,11 @@ directory is not followed.
 Which datasets a test loads is read from its sheet: the trace corpus of each AgentX point (the rule the suite's config
 uses, :func:`~hyperloom.rounds.agentx_workload.agentx_trace`), resolved to its Hub repository through the
 client's loader registry in the staged client environment, and the dataset the staged GSM8K task names
-(``dataset_path``) when the test runs accuracy. When no dataset is named or the cache holds none of them, the variable is
-left as given, and the test meets the cache as it would have.
+(``dataset_path``) when the test runs accuracy. A point measured by a client command (``HYPERLOOM_CLIENT_COMMAND``) may
+load any dataset, which its sheet does not name, so every directory of the cache is linked for it: what the program
+loads must be prepared there before the session, since what it would download in the test lands in the tree and goes
+with it. When no dataset is named or the cache holds none of them, the variable is left as given, and the test meets
+the cache as it would have.
 
 The tree is made before the test's timeout is fixed, so its time is the test's. A file system error while making it
 ends the test as infrastructure: ``disk_full`` for a full disk or quota, else ``hf_cache_permission`` (a directory that
@@ -52,7 +55,7 @@ from pathlib import Path
 import yaml
 
 from hyperloom.rounds.agentx_workload import agentx_trace
-from hyperloom.common.benchmark_config import is_agentx
+from hyperloom.common.benchmark_config import CLIENT_COMMAND_ENV, is_agentx
 from hyperloom.measure.failures import DISK_FULL, HF_CACHE_PERMISSION, is_disk_full
 from hyperloom.measure.runner.service import RunnerFailure
 from inference_suite import CLIENT_SITE_PACKAGES, GSM8K_TASK
@@ -81,10 +84,12 @@ _LOWER_UPPER = re.compile(r"([a-z\d])([A-Z])")
 
 @dataclass(frozen=True)
 class DatasetsNeeded:
-    """The Hub repositories the test loads through ``datasets``, and the trace corpora no repository was found for."""
+    """The Hub repositories the test loads through ``datasets``, and the trace corpora no repository was found for;
+    ``every`` for a test that may load any dataset the cache holds (a client command's)."""
 
     repos: tuple[str, ...] = ()
     unresolved: tuple[str, ...] = ()
+    every: bool = False
 
 
 @dataclass
@@ -191,13 +196,16 @@ def datasets_needed(
     points: Iterable[str], *, base_client_env: Mapping[str, str], accuracy: bool, staged_root: Path | None
 ) -> DatasetsNeeded:
     """The datasets a test of the point YAMLs ``points`` loads: each AgentX point's trace corpus as the staged client's
-    loader registry names its repository, and the staged GSM8K task's dataset when the test runs accuracy. A corpus the
-    registry does not name, or any corpus with no staging, is unresolved."""
+    loader registry names its repository, the staged GSM8K task's dataset when the test runs accuracy, and every dataset
+    for a point a client command measures. A corpus the registry does not name, or any corpus with no staging, is
+    unresolved."""
     registry: Mapping[str, str] | None = None
     repos: list[str] = []
     unresolved: list[str] = []
+    every = False
     for point in points:
         bench = _benchmark(point)
+        every = every or bool(_point_envs(bench).get(CLIENT_COMMAND_ENV, "").strip())
         if not is_agentx(bench):
             continue
         trace = (agentx_trace(_point_envs(bench), base_client_env) or "").strip()
@@ -211,7 +219,7 @@ def datasets_needed(
         evaluated = _eval_dataset(staged_root)
         if evaluated:
             repos.append(evaluated)
-    return DatasetsNeeded(tuple(dict.fromkeys(repos)), tuple(dict.fromkeys(unresolved)))
+    return DatasetsNeeded(tuple(dict.fromkeys(repos)), tuple(dict.fromkeys(unresolved)), every)
 
 
 def _link_tree(source: Path, target: Path, inside: Path, report: _LinkReport) -> None:
@@ -242,19 +250,28 @@ def _link_tree(source: Path, target: Path, inside: Path, report: _LinkReport) ->
             report.files += 1
 
 
-def _link_datasets(source: Path, target: Path, repos: Iterable[str]) -> _LinkReport:
-    """The link tree below ``target`` of each of ``repos`` prepared below the cache ``source``."""
+def _cache_dirs(source: Path) -> list[str]:
+    """Every directory of the cache ``source``, by name: what a test that may load any dataset gets linked."""
+    with os.scandir(source) as entries:
+        return sorted(entry.name for entry in entries if entry.is_dir())
+
+
+def _link_datasets(source: Path, target: Path, repos: Iterable[str], every: bool = False) -> _LinkReport:
+    """The link tree below ``target`` of each of ``repos`` prepared below the cache ``source``, or with ``every`` of
+    each of its directories."""
     started = time.monotonic()
     report = _LinkReport()
     target.mkdir(parents=True)
-    for repo in repos:
-        name = _cache_dir_name(repo)
+    named = (
+        [(name, name) for name in _cache_dirs(source)] if every else [(repo, _cache_dir_name(repo)) for repo in repos]
+    )
+    for shown, name in named:
         if name is None or not (source / name).is_dir():
-            report.missing.append(repo)
+            report.missing.append(shown)
             continue
         inside = (source / name).resolve()
         _link_tree(inside, target / name, inside, report)
-        report.linked.append(repo)
+        report.linked.append(shown)
     report.seconds = time.monotonic() - started
     return report
 
@@ -316,13 +333,13 @@ def local_datasets_cache(
         )
         log.warning("%s", unnamed)
         notes.append(unnamed)
-    if not wanted.repos:
+    if not wanted.repos and not wanted.every:
         yield None
         return
     target = work / LOCAL_DATASETS_DIR
     shutil.rmtree(target, ignore_errors=True)
     try:
-        report = _link_datasets(source, target, wanted.repos)
+        report = _link_datasets(source, target, wanted.repos, wanted.every)
     except OSError as exc:
         shutil.rmtree(target, ignore_errors=True)
         error_class = DISK_FULL if is_disk_full(exc) else HF_CACHE_PERMISSION
@@ -334,7 +351,8 @@ def local_datasets_cache(
         raise
     if not report.linked:
         shutil.rmtree(target, ignore_errors=True)
-        absent = f"{DATASETS_CACHE_ENV} {source} is not writable and holds none of {', '.join(report.missing)}"
+        held = ", ".join(report.missing) if report.missing else "the datasets a client command may load"
+        absent = f"{DATASETS_CACHE_ENV} {source} is not writable and holds none of {held}"
         log.warning("%s", absent)
         notes.append(absent)
         yield None
