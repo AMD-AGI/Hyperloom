@@ -178,6 +178,13 @@ it.
   stops on Python 3.10, which vLLM no longer supports. Upgrade note: move from `v0.35.0-rocm101` to
   `v0.36.0-rocm101`, and use Python >= 3.11, < 3.15 for a source build. 0.36.0 removed no vLLM server argument.
 
+- **The validated SGLang stack is 1.0.1.** The recommended images are `lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x` and
+  `-mi35x` (docs and the installer hint; these tags carry no date), and a bare-metal install defaults to `SGLANG_REF`
+  at the `v1.0.1` release commit with `SGLANG_PRETEND_VERSION=1.0.1`. Upgrade note: move from
+  `v1.0.0-rocm10-*-20261206` to `v1.0.1-rocm10-*`. 1.0.1 removed no SGLang server argument; it deprecates
+  `--max-loaded-loras`, `--max-loras-per-batch`, `--lora-eviction-policy` and `--kda-dwdp-size` for
+  `--max-host-loras`, `--max-device-loras`, `--device-lora-eviction-policy` and `--dense-dwdp-size`.
+
 - **An AgentX session tests accuracy, in PRELUDE and in FINAL.** It judged correctness by the request error rate alone,
   so a change that made the model answer wrongly could be handed on, and its report said accuracy had passed. GSM8K
   now runs, in a test of its own, on the root and on each candidate of FINAL, with the draft kept and no simulated
