@@ -99,12 +99,20 @@ def test_a_process_that_takes_the_card_after_the_start_check_is_caught_before_th
     assert "before the test" in status["message"]
 
 
+#: How long the stand-in test of the early-end tests runs unless something ends it.
+_LONG_TEST_SEC = 8.0
+
+
 def test_a_process_that_holds_the_card_for_a_while_during_the_test_refuses_the_result_after_it_left(
     tmp_path, env, tree, monkeypatch
 ) -> None:
     def a_test_a_process_interrupts(call: TestCall) -> TestOutcome:
+        assert call.cancel is not None, "the runner hands the test a cancellation of its own"
         _intruder(tree)
-        time.sleep(0.3)  # the watch looks every 10 ms
+        started = time.monotonic()
+        # The process stays until the watch has confirmed it and ended the test, however slow the machine is.
+        while not call.cancel.cancelled and time.monotonic() - started < _LONG_TEST_SEC:
+            time.sleep(0.01)
         tree.exit(900)
         return _ok(call)
 
@@ -115,10 +123,6 @@ def test_a_process_that_holds_the_card_for_a_while_during_the_test_refuses_the_r
     status = _status(tmp_path)
     assert status["error_class"] == "foreign_process_on_card" and "during the test" in status["message"]
     assert not (tmp_path / "out" / "manifest.json").exists(), "a result measured next to an intruder is never signed"
-
-
-#: How long the stand-in test of the early-end tests runs unless something ends it.
-_LONG_TEST_SEC = 8.0
 
 
 def _a_long_test_a_process_interrupts(tree: KernelTree, ended: dict[str, object], run_sec: float = _LONG_TEST_SEC):
