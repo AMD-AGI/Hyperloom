@@ -534,7 +534,7 @@ def _snapshot(outbox: Path, number: int, root: str) -> _Snapshot:
         raise KeptChangeError(f"{_directory(number)}/{KEEP_FILE} lists no tables")
     # A keep is made on the root when the commit of the one before is gone from the agent's workspace; it says why.
     notes = keep.get("notes")
-    rebased = previous is not None and parent == root and isinstance(notes, str) and bool(notes.strip())
+    rebased = previous is not None and parent == root and isinstance(notes, list) and bool(notes)
     snapshot = _Snapshot(number, previous, parent, commit, _said(keep), tables, rebased, keep.get("retracts"))
     if keep.get("root") != root:
         raise KeptChangeError(f"{_refused(snapshot)} it was made against the root {keep.get('root')}, not {root}")

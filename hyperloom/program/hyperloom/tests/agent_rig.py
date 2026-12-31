@@ -177,7 +177,7 @@ for number, seqs in enumerate(plan["keeps"], start=1):
     if number == plan["retracting_keep"] and plan["retracts"]:
         keep["retracts"] = plan["retracts"]
     if number == plan["orphan"] and plan["orphan_notes"]:
-        keep["notes"] = f"the commit of keep {previous} is gone from the workspace; this change is against the root"
+        keep["notes"] = [f"the commit of keep {previous} is gone from the workspace; this change is against the root"]
     envs = dict(plan["envs"])
     if plan["parts"]:
         name, own = "AITER_CONFIG_GEMM_A8W8", (session / "own-tuned.csv").resolve()

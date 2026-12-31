@@ -903,7 +903,7 @@ def _outbox(tmp_path: Path, *keeps: Keep) -> Path:
                 "parent": ROOT_COMMIT if number == 1 or kept.served else f"{number - 1}" * 40,
                 "commit": f"{number}" * 40, "change": f"keep {number}", "tables": kept.tables}  # fmt: skip
         if kept.served:
-            keep["notes"] = f"the commit of keep {number - 1} is gone; this change is against the root"
+            keep["notes"] = [f"the commit of keep {number - 1} is gone; this change is against the root"]
         if kept.retracts is not None:
             keep["retracts"] = kept.retracts
         (directory / "keep.json").write_text(json.dumps(keep), encoding="utf-8")
