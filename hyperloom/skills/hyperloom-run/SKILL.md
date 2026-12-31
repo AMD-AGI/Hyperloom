@@ -132,10 +132,10 @@ failure and report it.
 ### 1. Setup and install
 
 `/hyperloom-setup` has written `.env`. Run the installer in the environment that will
-launch the session:
+launch the session, on the Python [Launch](#launch) uses:
 
 ```bash
-bash "$INSTALL_SH"
+PYTHON="${PYTHON:-$(command -v python3)}" HYPERLOOM_FORCE_PYTHON=1 bash "$INSTALL_SH"
 ```
 
 It stages the InferenceSuite tool cache every test runs and the `claude` CLI the

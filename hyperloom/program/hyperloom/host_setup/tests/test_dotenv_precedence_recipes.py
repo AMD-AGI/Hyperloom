@@ -387,18 +387,19 @@ def test_launch_requires_a_model_path(tmp_path: Path) -> None:
 
 
 def test_install_in_the_atom_shell_accepts_readonly_user_data_path(tmp_path: Path) -> None:
-    """The install step exports the fixed platform path without assigning it."""
-    install = "\n".join(
-        next(b for b in _bash_blocks(RUN_DOC.read_text(encoding="utf-8")) if b == ['bash "$INSTALL_SH"'])
+    """The install step exports the fixed platform path without assigning it, and installs into the launch's Python."""
+    (install,) = next(
+        b for b in _bash_blocks(RUN_DOC.read_text(encoding="utf-8")) if b[0].endswith('bash "$INSTALL_SH"')
     )
-    fragment = _atom_shell() + "\nreadonly USER_DATA_PATH\nbash() { INSTALLER_REACHED=yes; }\n" + install
+    installer = 'bash() { INSTALLED_INTO="$HYPERLOOM_FORCE_PYTHON $PYTHON"; }'
+    fragment = f"{_atom_shell()}\nreadonly USER_DATA_PATH\n{installer}\n{install}"
     result = _run_recipe(
         fragment,
         tmp_path,
         {"USER_DATA_PATH": tmp_path.as_posix(), "PYTHON": "/selected/bin/python3"},
-        observed=("USER_DATA_PATH", "INSTALLER_REACHED"),
+        observed=("USER_DATA_PATH", "INSTALLED_INTO"),
     )
-    assert result == {"USER_DATA_PATH": tmp_path.as_posix(), "INSTALLER_REACHED": "yes"}
+    assert result == {"USER_DATA_PATH": tmp_path.as_posix(), "INSTALLED_INTO": "1 /selected/bin/python3"}
 
 
 @pytest.mark.parametrize("doc", RECIPE_DOCS, ids=lambda p: p.parent.name + "/" + p.name)

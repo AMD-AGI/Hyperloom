@@ -499,9 +499,10 @@ it.
   its start with `no installed distribution provides aiter (aiter)`. **Breaking:** the flags `--framework-env` and
   `--vllm-venv-root` are unknown options, and `FRAMEWORK_ENV` and `VLLM_INSTALL_METHOD` are not read: the route follows
   from the ROCm stack.
-  - On ROCm 10.0, vLLM 0.34.0 and AITER are built into the base Python, against the host's ROCm torch and Triton, as
-    SGLang and ATOM are. The ROCm 10.0 PyTorch image has torch 2.11, on which no server of vLLM 0.35.0 or later starts.
-    ROCm 10.1 takes the same route with vLLM 0.36.0; it was refused.
+  - On ROCm 10.0, vLLM and AITER are built into the base Python, against the host's ROCm torch and Triton, as SGLang and
+    ATOM are: vLLM 0.36.0, or 0.34.0 with torch 2.11, on which no server of 0.35.0 or later starts. ROCm 10.1 takes the
+    same route; it was refused. The build now needs `rustup` or `cargo` 1.95, for the Rust frontend that a launch with
+    `VLLM_USE_RUST_FRONTEND=1` needs and that was left out silently.
   - On ROCm 7.2.x, setup installs vLLM 0.33.0, the last release with a ROCm 7.2 wheel, where the default stopped for
     want of a wheel. It keeps a virtual environment of its own, since the wheel pins its own torch, and Hyperloom runs on
     that environment's Python: setup records it in `.env` for `install.sh` and the `hyperloom-run` skill, and names it at
@@ -511,12 +512,14 @@ it.
     `python3` on `PATH`.
   - Setup of SGLang, ATOM and vLLM also installs AITER where the one it finds imports but has no installed distribution,
     which a session refuses.
-  - Setup ends with the checks a session makes of its Python as it starts, and fails, saying why, where one does not
-    hold. `HYPERLOOM_SETUP_COMPLETE=1` in `.env` says it got to its end; `HYPERLOOM_FRAMEWORK_ENV` is gone.
-  - What setup refuses, it refuses before it changes anything, a missing build tool included. It no longer adds SGLang
+  - Setup of vLLM ends with the checks a session makes of its Python as it starts, and fails, saying why, where one does
+    not hold. `HYPERLOOM_SETUP_COMPLETE=1` in `.env` says it got to its end; `HYPERLOOM_FRAMEWORK_ENV` is gone.
+  - What setup refuses, it refuses before it changes anything, a missing build tool and a GPU this account cannot open
+    included. An installed AITER that does not import is reported and left as it is. It no longer adds SGLang
     to a Python that serves vLLM, nor vLLM to one that serves SGLang: the two pin different releases of the same
     packages. `VLLM_VERSION` names a wheel only and is refused on ROCm 10, where the version is that of the commit built.
-  - On a Python in no virtual environment, setup's pip installs also work where the distribution marks it externally managed.
+  - Setup installs into the distribution's own Python too, also where it is marked externally managed (PEP 668): give
+    `PYTHON` a virtual environment's to keep it as it is.
 
   See [Upgrade](reference/upgrade.md#required-bare-metal-vllm-is-installed-where-a-session-runs).
 

@@ -105,10 +105,10 @@ Requirements:
 - Ubuntu 24.04 is the recommended host OS for bare-metal setup.
 - ROCm runtime and ROCm torch are already installed. ROCm 7.2.x, 10.0 and 10.1
   are the validated stacks. They get different vLLM releases:
-  - **ROCm 10.1**: vLLM 0.36.0, built from source into the base Python.
-  - **ROCm 10.0**: vLLM 0.34.0, built the same way. The ROCm 10.0 PyTorch image
-    has torch 2.11, and vLLM needs torch 2.12 from 0.35.0 on: a later release
-    installs there, but its server does not start.
+  - **ROCm 10.0 and 10.1**: vLLM 0.36.0, built from source into the base Python.
+    With torch 2.11, which ROCm 10.0 also comes with, it is 0.34.0: vLLM needs
+    torch 2.12 from 0.35.0 on, and a later release installs on 2.11 but its
+    server does not start.
   - **ROCm 7.2.x**: vLLM 0.33.0, the last release with a ROCm 7.2 wheel, in a
     Python environment of its own. A newer vLLM needs ROCm 10. The wheel needs
     glibc 2.39 (Ubuntu 24.04); on Ubuntu 22.04 set
@@ -118,8 +118,14 @@ Requirements:
   tested against. Other ROCm versions are not validated.
 - `git` is available for dependency checkouts. The vLLM source build (ROCm 10.0
   and 10.1) also needs `gcc` and `g++` 11.3 or later, `cmake` 3.26.1 or later,
-  `ninja` and `hipcc`. The ROCm 10.1 PyTorch image, for one, ships neither `git`
-  nor `cmake`: `apt-get update && apt-get install -y git cmake`.
+  `ninja`, `hipcc`, and `rustup` or `cargo` 1.95 or later for vLLM's Rust
+  frontend. On Ubuntu 24.04:
+  `apt-get update && apt-get install -y git cmake rustup`. Its `cargo` package is
+  too old; `rustup` downloads the version vLLM asks for during the build. Elsewhere
+  get it from <https://rustup.rs>, and put `$HOME/.cargo/bin` on `PATH` of the shell
+  that runs setup. The ROCm PyTorch images have no `cargo`.
+- The account that runs setup can open the GPU: `/dev/kfd` and `/dev/dri/renderD*`,
+  usually as a member of the `render` group.
 - A serving framework is either already installed, or setup might install one.
 - **Base Python on this GPU host** — the interpreter `install_baremetal.sh`
   resolves:
@@ -148,9 +154,11 @@ named: it runs on the identity of the host's software stack (see
 [Run a Hyperloom session](../how-to/run-multibranch.md)), which needs `hipcc`
 and `hipconfig` on `PATH` and the ROCm version file `.info/version` under the
 root `hipconfig --rocmpath` prints. It serves the framework from the Python it
-runs under. Setup ends by naming the Python it installed the framework into. Run
-`install.sh` next: it installs what a session needs into that Python,
-in a source checkout Hyperloom itself. Then run every `hyperloom` command on it:
+runs under. Setup ends by naming the Python it installed the framework into and the
+next command, `PYTHON=<that Python> HYPERLOOM_FORCE_PYTHON=1 <path>/install.sh`.
+Run it as printed: it installs what a session needs into that Python, in a source
+checkout Hyperloom itself, and without the two variables `install.sh` may pick
+another one. Then run every `hyperloom` command on that Python:
 
 - **ROCm 7.2.x with vLLM**: `/opt/hyperloom/vllm-venv/bin/python`, for example
   `/opt/hyperloom/vllm-venv/bin/python -m hyperloom run --model <model directory>`.
@@ -159,8 +167,7 @@ in a source checkout Hyperloom itself. Then run every `hyperloom` command on it:
   with `HYPERLOOM_FORCE_PYTHON=1`, and `install.sh` and the `hyperloom-run` skill
   go by it.
 - **Every other case**: the base Python. Setup records it only when you named it
-  with `PYTHON`; otherwise activate the same environment for `install.sh` and each
-  launch.
+  with `PYTHON`; otherwise activate the same environment for each launch.
 
 Setup keeps an SGLang or ATOM that imports and a vLLM that is installed. One Python serves one
 framework: setup refuses to add SGLang, vLLM or ATOM to a Python that already
@@ -183,8 +190,8 @@ the ROCm release:
   ```
 
 - **ROCm 10.0 and 10.1** build from source. Set `VLLM_SOURCE_REF` to the full
-  commit id of the release; `VLLM_VERSION` is refused here. On the ROCm 10.0
-  PyTorch image use 0.34.0 or earlier.
+  commit id of the release; `VLLM_VERSION` is refused here. With torch 2.11
+  use 0.34.0 or earlier.
 
   ```bash
   export VLLM_SOURCE_REF="$(git ls-remote https://github.com/vllm-project/vllm.git \
@@ -195,7 +202,9 @@ the ROCm release:
 
 To replace a vLLM that is already installed, first run
 `<that Python> -m pip uninstall vllm`, with `--break-system-packages` where
-pip answers `externally-managed-environment`. Only the default releases are tested.
+pip answers `externally-managed-environment`. Do the same for a source build that has
+no Rust frontend (no file `/opt/hyperloom/vllm/vllm/vllm-rs`): setup takes it for
+installed. Only the default releases are tested.
 
 The installer never installs ROCm itself; the host or image provides the runtime
 and a ROCm-built torch. Two framework-install details are worth knowing:

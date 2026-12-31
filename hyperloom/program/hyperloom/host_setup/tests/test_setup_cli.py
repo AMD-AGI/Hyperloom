@@ -1383,7 +1383,7 @@ def test_an_image_that_ships_both_sglang_and_vllm_keeps_both(tmp_path: Path, inc
 
 
 # A stack no install route covers.
-_UNROUTABLE_VLLM_STACK = 'detect_vllm_stack() { echo "10.2|7.17.0"; }\n'
+_UNROUTABLE_VLLM_STACK = 'detect_vllm_stack() { echo "10.2|7.17.0|2.15.0"; }\n'
 _MAIN_ONLY_INSTALLS = "base_preflight() { :; }\nresolve_credentials() { :; }\n"
 
 
@@ -1629,7 +1629,7 @@ def test_baremetal_sglang_installs_aiter_when_find_spec_succeeds_but_import_fail
             [
                 "#!/usr/bin/env bash",
                 'printf "py args=%s\\n" "$*" >> "$CALLS_FILE"',
-                'if [[ "$*" = "-c import aiter"* ]]; then',
+                'if [[ "$*" = "-c import "*aiter* ]]; then',
                 f"  [ -f {import_flag} ] && exit 0 || exit 42",
                 "fi",
                 'if [ "$*" = "-c import sglang" ] || [ "$*" = "-c import sgl_kernel" ]; then exit 0; fi',

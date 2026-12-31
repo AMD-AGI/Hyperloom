@@ -40,7 +40,7 @@ def test_baremetal_defaults_match_compat_doc():
     wheel = "VLLM_VERSION=%s VLLM_ROCM_VARIANT=%s" % (vllm_version, vllm_variant)
     assert "(default ``%s``" % wheel in doc, "docs/compatibility.rst must document the ROCm 7.2 default '%s'" % wheel
 
-    vllm_commits = re.findall(r"echo source ([0-9a-f]{40})", sh)
+    vllm_commits = re.findall(r"commit=([0-9a-f]{40})", sh)
     assert vllm_commits, "could not find the vLLM source commits in install_baremetal.sh"
     for commit in vllm_commits:
         assert commit[:12] in doc, "docs/compatibility.rst must name the pinned vLLM source commit %s" % commit[:12]

@@ -39,7 +39,7 @@ The following table lists the minimum requirements for running Hyperloom.
 +---------------------+--------------------------------------------------------+
 | Operating System    | Ubuntu 24.04 (recommended); Ubuntu 22.04 (legacy)      |
 +---------------------+--------------------------------------------------------+
-| ROCm Version        | 7.2.x, 10.0                                            |
+| ROCm Version        | 7.2.x, 10.0, 10.1                                      |
 +---------------------+--------------------------------------------------------+
 | Python              | >= 3.10                                                |
 +---------------------+--------------------------------------------------------+
@@ -218,7 +218,7 @@ end-to-end validation of every stack.
      - Recommended bare-metal baseline. vLLM 0.28.0+ ROCm wheels require glibc >= 2.39, so a ROCm 7.2.x host on Ubuntu 22.04 must install an older vLLM (``VLLM_VERSION=0.27.1 VLLM_ROCM_VARIANT=rocm723``) or use ``docker`` mode instead.
    * - ROCm
      - 7.2.x, 10.0 or 10.1 (bare metal) / 10.0 or 10.1 (docker)
-     - Patch levels differ by framework and setup mode. vLLM is built from source on ROCm 10.0 (0.34.0) and 10.1 (0.36.0); on ROCm 7.2.x, vLLM is 0.33.0, from its ROCm 7.2 wheel. On a ROCm 7.2.x bare-metal host, SGLang resolves ``SGLANG_ROCM_EXTRA=rocm724`` (ROCm 7.2.4 layer). The validated ``docker`` stacks use ROCm 10 user space (the SGLang images ROCm 10.0, the vLLM image ROCm 10.1), not the 7.2.x bare-metal wheel paths.
+     - Patch levels differ by framework and setup mode. vLLM is built from source on ROCm 10.0 and 10.1 (0.36.0, or 0.34.0 with torch 2.11); on ROCm 7.2.x, vLLM is 0.33.0, from its ROCm 7.2 wheel. On a ROCm 7.2.x bare-metal host, SGLang resolves ``SGLANG_ROCM_EXTRA=rocm724`` (ROCm 7.2.4 layer). The validated ``docker`` stacks use ROCm 10 user space (the SGLang images ROCm 10.0, the vLLM image ROCm 10.1), not the 7.2.x bare-metal wheel paths.
    * - Python
      - 3.12
      - Required by the vLLM ROCm wheel, which only the ROCm 7.2.x route installs. The vLLM source build (ROCm 10.0 and 10.1) accepts Python >= 3.11, < 3.15.
@@ -229,12 +229,12 @@ end-to-end validation of every stack.
      - 1.0.1 (rocm10), pinned to commit ``48602b700b00``
      - Recommended ``docker`` stack uses the ``lmsysorg/sglang-rocm:v1.0.1-rocm10-*`` images above (ROCm 10.0 user space). ``SGLANG_REF`` is the ``v1.0.1`` release commit (peeled from the tag object). Through 0.5.18 the HIP extra pinned ``compressed-tensors==0.15.0``, which caps torch below 2.11 and therefore cannot resolve at all against a ROCm 10 stack; 0.5.19 moved that dependency into ``runtime_common`` unpinned, leaving the installer's ROCm torch constraint as the version pip solves for. Bare-metal installs on ROCm 10 take the source-install path; on ROCm 7.2.x hosts, ``SGLANG_ROCM_EXTRA=rocm724`` still selects the AMD wheel index.
    * - vLLM
-     - v0.36.0 source build, pinned to commit ``770a0d5eab90``, on ROCm 10.1; v0.34.0 source build, pinned to commit ``62d4bc3c7e33``, on ROCm 10.0; 0.33.0 wheel on ROCm 7.2.x
-     - On ROCm 10.0 and 10.1 (``torch.version.hip`` 7.15 and 7.16) the installer checks out ``VLLM_SOURCE_REF`` (default: the ``v0.34.0`` release commit on ROCm 10.0, since the ROCm 10.0 PyTorch image has torch 2.11, and vLLM needs torch 2.12 from 0.35.0 on, and the ``v0.36.0`` one on ROCm 10.1) into ``VLLM_ROOT`` (default ``/opt/hyperloom/vllm``) and installs it editable into the base Python, against the host's ROCm torch and Triton, which stay as they are; its other requirements are installed there too. It needs ``git``, ``gcc``/``g++`` >= 11.3, ``cmake`` >= 3.26.1, ``ninja`` and ``hipcc``. On ROCm 7.2.x it installs ``vllm==VLLM_VERSION+VLLM_ROCM_VARIANT`` (default ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72``, the last release with a ROCm 7.2 wheel) from the wheels.vllm.ai pip index. That wheel pins its own torch, so it gets a venv, ``VLLM_VENV_ROOT`` (default ``/opt/hyperloom/vllm-venv``), and Hyperloom runs on the venv's Python. ``VLLM_VERSION`` names a wheel only: a ROCm 10 host refuses it, and takes ``VLLM_SOURCE_REF``. Both routes install AITER where it is missing and write ``VLLM_ROCM_USE_AITER=1`` to ``.env``; setup ends by checking that a session can run on that Python. Any other ROCm stack is rejected, and so is a Python that already serves SGLang or ATOM.
+     - v0.36.0 source build, pinned to commit ``770a0d5eab90``, on ROCm 10.0 and 10.1, or v0.34.0, pinned to commit ``62d4bc3c7e33``, with torch 2.11; 0.33.0 wheel on ROCm 7.2.x
+     - On ROCm 10.0 and 10.1 (``torch.version.hip`` 7.15 and 7.16) the installer checks out ``VLLM_SOURCE_REF`` (default: the ``v0.36.0`` release commit with torch 2.12 or later, which vLLM needs from 0.35.0 on, and the ``v0.34.0`` one with an older torch) into ``VLLM_ROOT`` (default ``/opt/hyperloom/vllm``) and installs it editable into the base Python, against the host's ROCm torch and Triton, which stay as they are; its other requirements are installed there too. It needs ``git``, ``gcc``/``g++`` >= 11.3, ``cmake`` >= 3.26.1, ``ninja``, ``hipcc``, and ``rustup`` or ``cargo`` >= 1.95 for vLLM's Rust frontend. On ROCm 7.2.x it installs ``vllm==VLLM_VERSION+VLLM_ROCM_VARIANT`` (default ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72``, the last release with a ROCm 7.2 wheel) from the wheels.vllm.ai pip index. That wheel pins its own torch, so it gets a venv, ``VLLM_VENV_ROOT`` (default ``/opt/hyperloom/vllm-venv``), and Hyperloom runs on the venv's Python. ``VLLM_VERSION`` names a wheel only: a ROCm 10 host refuses it, and takes ``VLLM_SOURCE_REF``. Both routes install AITER where it is missing and write ``VLLM_ROCM_USE_AITER=1`` to ``.env``; setup ends by checking that a session can run on that Python. Any other ROCm stack is rejected, and so is a Python that already serves SGLang or ATOM.
 
 Bare-metal ROCm patch levels differ per framework. On ROCm 10 the vLLM stack builds
-from source against the host ROCm: 0.36.0 on ROCm 10.1, as in the
-``vllm/vllm-openai-rocm`` image the ``docker`` route uses, and 0.34.0 on ROCm 10.0;
+from source against the host ROCm: 0.36.0, as in the ``vllm/vllm-openai-rocm``
+image the ``docker`` route uses, or 0.34.0 with torch 2.11;
 on ROCm 7.2.x it is the 0.33.0 wheel, and a newer vLLM needs ROCm 10; the SGLang stack
 installs from the ROCm 7.2.4 AMD wheel index when a host stays on ROCm 7.2.x;
 the recommended SGLang ``docker`` stack uses the two

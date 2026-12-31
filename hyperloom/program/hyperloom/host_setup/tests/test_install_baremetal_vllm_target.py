@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import http.server
+import re
 import shutil
 import socket
 import subprocess
@@ -49,20 +50,25 @@ def _bash(functions: tuple[str, ...], body: str, env: dict[str, str] | None = No
 
 
 @pytest.mark.parametrize(
-    ("release", "hip", "route"),
+    ("release", "hip", "torch", "route"),
     [
-        ("10.0", "7.15.26333", f"source {_V0_34_0}"),
-        ("10.1", "7.16.0", f"source {_V0_36_0}"),
-        ("7.2", "7.2.4", "wheel"),
-        ("", "7.2.4", "wheel"),
-        ("10.2", "7.17.0", None),
-        ("10.0", "7.2.4", None),
-        ("", "7.15.0", None),
-        ("", "", None),
+        ("10.0", "7.15.26333", "2.9.1+rocm10.0.0", f"source {_V0_34_0}"),
+        ("10.0", "7.15.26333", "2.11.0+rocm10.0.0", f"source {_V0_34_0}"),
+        ("10.0", "7.15.26333", "2.12.0+rocm10.0.0", f"source {_V0_36_0}"),
+        ("10.0", "7.15.26333", "2.13.0+rocm10.0.0", f"source {_V0_36_0}"),
+        ("10.1", "7.16.0", "2.14.0+rocm10.1.0", f"source {_V0_36_0}"),
+        ("7.2", "7.2.4", "2.10.0", "wheel"),
+        ("", "7.2.4", "2.10.0", "wheel"),
+        ("10.2", "7.17.0", "2.15.0", None),
+        ("10.0", "7.2.4", "2.11.0", None),
+        ("", "7.15.0", "2.11.0", None),
+        ("", "", "", None),
     ],
 )
-def test_the_route_follows_the_stack_and_an_unknown_one_is_refused(release: str, hip: str, route: str | None) -> None:
-    result = _bash(("vllm_route_for_stack",), f'vllm_route_for_stack "{release}" "{hip}"')
+def test_the_route_follows_the_stack_and_an_unknown_one_is_refused(
+    release: str, hip: str, torch: str, route: str | None
+) -> None:
+    result = _bash(("_version_ge", "vllm_route_for_stack"), f'vllm_route_for_stack "{release}" "{hip}" "{torch}"')
     assert (result.returncode == 0) is (route is not None)
     assert result.stdout.strip() == (route or "")
 
@@ -204,6 +210,7 @@ def build_editable(directory, config_settings=None, metadata_directory=None):
     # distribution's own Python wants the variable.
     assert config_settings == {"editable_mode": "compat"} and os.environ["PIP_BREAK_SYSTEM_PACKAGES"] == "1"
     name = pathlib.Path("NAME").read_text().strip()
+    assert name != "vllm" or os.environ["VLLM_REQUIRE_RUST_FRONTEND"] == "1"
     version = subprocess.check_output(["git", "describe", "--tags", "--exact-match"], text=True).strip()[1:]
     info = f"{name.replace('-', '_')}-{version}.dist-info"
     package = next(pathlib.Path().glob("*/__init__.py")).parent.name
@@ -219,10 +226,10 @@ def build_editable(directory, config_settings=None, metadata_directory=None):
 """
 _VLLM = {
     "vllm/__init__.py": "",
-    "vllm/_rocm_C.py": "",
     "vllm/platforms/__init__.py": "import amdsmi\n\ncurrent_platform = 'RocmPlatform'\n",
 }
 _AITER = {"aiter/__init__.py": ""}
+_ASSETS = _INSTALL_SH.parent
 
 
 def _files(root: Path, files: dict[str, str]) -> Path:
@@ -260,7 +267,8 @@ def _wheel(folder: Path, dist: str, version: str, files: dict[str, str], require
 
 def _torch(version: str, hip: str) -> dict[str, str]:
     return {
-        "torch/__init__.py": f"from . import version\n__version__ = {version!r}\n",
+        "torch/__init__.py": f"from . import cuda, version\n__version__ = {version!r}\n",
+        "torch/cuda.py": "import os\n\ndef init():\n    if 'NO_GPU' in os.environ:\n        raise RuntimeError('No GPUs')\n",
         "torch/version.py": f"hip = {hip!r}\n",
     }
 
@@ -286,14 +294,17 @@ class _Host:
         return dict(line.split("=", 1) for line in lines)
 
     def setup(self, *args: str, stubs: str = "", **env: str) -> subprocess.CompletedProcess[str]:
-        """The installer's ``main``; stubbed only for the versions of this machine's own Python and glibc."""
+        """The installer's ``main``; stubbed only for what is this machine's own: its Python and glibc versions, the
+        virtual environments an image keeps at the root, and apt."""
         text = _INSTALL_SH.read_text(encoding="utf-8")
         here = '_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"'
         assert here in text and text.endswith('\nmain "$@"\n')
         script = self.root / "installer.sh"
         versions = (
             "check_vllm_source_python() { :; }\ncheck_vllm_wheel_python() { :; }\nhost_glibc_version() { echo 2.39; }"
+            "\nensure_openmpi_runtime() { :; }"
         )
+        text = re.sub(r'"(/opt)?/venv/bin/python"', lambda found: f'"{self.root}/image{found[0][1:]}', text)
         script.write_text(
             text.replace(here, f'_script_dir="{_INSTALL_SH.parent}"').removesuffix('main "$@"\n')
             + f'{versions}\n{stubs}\nmain "$@"\n',
@@ -323,7 +334,8 @@ def _host(tmp_path: Path, *, rocm: str, hip: str) -> _Host:
             "bin/hipcc": "#!/bin/sh\necho 'HIP version: 7'\n",
             "bin/hipconfig": f"#!/bin/sh\necho '{tmp_path}/rocm'\n",
             "bin/amd-smi": "#!/bin/sh\necho 'TARGET_GRAPHICS_VERSION: gfx942'\n",
-            **{f"bin/{tool}": "#!/bin/sh\necho 99.0\n" for tool in ("gcc", "g++", "cmake", "ninja")},
+            "bin/rocminfo": "#!/bin/sh\nexit 1\n",
+            **{f"bin/{tool}": "#!/bin/sh\necho 99.0\n" for tool in ("gcc", "g++", "cmake", "ninja", "cargo")},
         },
     )
     for tool in (tools / "bin").iterdir():
@@ -336,6 +348,10 @@ def _host(tmp_path: Path, *, rocm: str, hip: str) -> _Host:
     wheels = tmp_path / "wheels"
     _wheel(wheels, "torch", "2.11.0+host", _torch("2.11.0+host", hip), ("triton==3.8.0",))
     _wheel(wheels, "triton", "3.8.0", {"triton/__init__.py": ""})
+    # What pip takes for the source route's requirements unless it is held to the host's torch.
+    _wheel(wheels, "torch", "2.12.0", _torch("2.12.0", hip))
+    _wheel(wheels, "needs-torch", "1.0", {"needs_torch.py": ""})
+    _wheel(wheels, "needs-torch", "2.0", {"needs_torch.py": ""}, ("torch==2.12.0",))
     installed = ["torch==2.11.0+host"]
     if rocm.startswith("10."):
         sdk = {"_rocm_sdk_core/__init__.py": "", "_rocm_sdk_core/share/amd_smi/amdsmi/__init__.py": ""}
@@ -358,7 +374,10 @@ def _host(tmp_path: Path, *, rocm: str, hip: str) -> _Host:
         "PIP_DISABLE_PIP_VERSION_CHECK": "1",
         "VLLM_REPO": str(tmp_path / "upstream-vllm"),
         "VLLM_SOURCE_REF": _upstream(
-            tmp_path / "upstream-vllm", "vllm", "0.36.0", {**_VLLM, "requirements/rocm.txt": "triton\n"}
+            tmp_path / "upstream-vllm",
+            "vllm",
+            "0.36.0",
+            {**_VLLM, "requirements/rocm.txt": "triton\nneeds-torch\n", ".gitignore": "*.so\n*.log\nvllm-rs\n"},
         ),
         "VLLM_ROOT": str(trees / "vllm"),
         "VLLM_VENV_ROOT": str(tmp_path / "vllm-venv"),
@@ -394,8 +413,10 @@ def test_rocm_10_builds_vllm_into_the_base_python_a_session_then_runs_on(
     done = host.setup("--install-framework", "vllm")
 
     assert done.returncode == 0, done.stdout + done.stderr
+    assert f"PYTHON={host.base} HYPERLOOM_FORCE_PYTHON=1 {_ASSETS}/install.sh" in done.stdout
     assert f"{host.base} -m hyperloom run" in done.stdout
     assert "PYTHON" not in host.dotenv
+    assert host.ask(host.base, "import torch; print(torch.__version__)") == "2.11.0+host"
     assert f"building vLLM from {host.env['VLLM_REPO']}@{host.env['VLLM_SOURCE_REF']}" in done.stdout
     assert "HYPERLOOM_FORCE_PYTHON" not in host.dotenv
     assert host.dotenv["FRAMEWORK"] == "vllm"
@@ -442,6 +463,83 @@ def test_setup_fails_on_an_install_a_session_would_refuse(tmp_path: Path) -> Non
     assert "HYPERLOOM_SETUP_COMPLETE" not in host.dotenv
 
 
+def test_another_release_is_built_without_the_modules_of_the_one_before(tmp_path: Path) -> None:
+    """vLLM loads any module it finds in its package; a file of the operator's there stays."""
+    host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
+    assert host.setup("--install-framework", "vllm").returncode == 0
+    package = _files(Path(host.env["VLLM_ROOT"]) / "vllm", {"_C.abi3.so": "", "vllm-rs": "", "mine.log": ""})
+    subprocess.run([str(host.base), "-m", "pip", "uninstall", "-qy", "vllm"], check=True, env=host.env)
+    commit = _upstream(
+        tmp_path / "next-vllm",
+        "vllm",
+        "0.37.0",
+        {**_VLLM, "requirements/rocm.txt": "triton\n", ".gitignore": "*.so\n*.log\nvllm-rs\n"},
+    )
+    subprocess.run(
+        ["git", "-C", host.env["VLLM_REPO"], "fetch", "-q", str(tmp_path / "next-vllm"), "--tags"], check=True
+    )
+
+    done = host.setup("--install-framework", "vllm", VLLM_SOURCE_REF=commit)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.ask(host.base, _WHERE).startswith("0.37.0 ")
+    assert not (package / "_C.abi3.so").exists() and not (package / "vllm-rs").exists()
+    assert (package / "mine.log").exists()
+
+
+def test_an_installed_aiter_that_does_not_import_is_named_and_left_alone(tmp_path: Path) -> None:
+    host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
+    _wheel(
+        tmp_path / "wheels", "amd-aiter", "0.1.20", {"aiter/__init__.py": "raise RuntimeError('built for another')\n"}
+    )
+    subprocess.run([str(host.base), "-m", "pip", "install", "-q", "amd-aiter"], check=True, env=host.env)
+
+    done = host.setup("--install-framework", "vllm")
+
+    assert done.returncode != 0
+    assert "does not import, and is left as it is: RuntimeError: built for another" in done.stderr
+    assert host.ask(host.base, "import importlib.metadata as m; print(m.version('amd-aiter'))") == "0.1.20"
+
+
+def test_a_failing_setup_leaves_a_dotenv_others_can_write_as_it_was_but_for_the_mark(rocm_10_host: _Host) -> None:
+    workspace = rocm_10_host.root / "workspace"
+    before = (workspace / ".env").read_text(encoding="utf-8")
+    written = "ANTHROPIC_API_KEY=sk-mine\nHF_TOKEN=hf-mine\nCLAUDE_MODEL=mine\n"
+    workspace.chmod(0o775)
+    try:
+        for mark in ("", "HYPERLOOM_SETUP_COMPLETE=1\n"):
+            (workspace / ".env").write_text(written + mark, encoding="utf-8")
+            done = rocm_10_host.setup("--skip-base-check", ANTHROPIC_API_KEY="", ANTHROPIC_BASE_URL="")
+            assert "no usable LLM endpoint" in done.stderr
+            assert (workspace / ".env").read_text(encoding="utf-8") == written
+    finally:
+        workspace.chmod(0o755)
+        (workspace / ".env").write_text(before, encoding="utf-8")
+
+
+def test_a_python_setup_did_not_go_by_is_not_recorded(tmp_path: Path) -> None:
+    """An image's own environment goes before an exported PYTHON that nothing forces."""
+    host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
+    (tmp_path / "image" / "opt").mkdir(parents=True)
+    (tmp_path / "image" / "opt" / "venv").symlink_to(tmp_path / "base")
+
+    done = host.setup("--skip-base-check", PYTHON=sys.executable)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"PYTHON={tmp_path}/image/opt/venv/bin/python HYPERLOOM_FORCE_PYTHON=1 " in done.stdout
+    assert "PYTHON" not in host.dotenv
+
+
+def test_rocm_7_2_refuses_a_wheel_the_index_does_not_have(tmp_path: Path) -> None:
+    host = _host(tmp_path, rocm="7.2", hip="7.2.4")
+    with _wheel_index(404) as index:
+        done = host.setup("--install-framework", "vllm", VLLM_VERSION="0.36.0", VLLM_ROCM_INDEX=index)
+
+    assert done.returncode != 0
+    assert "vllm==0.36.0+rocm72 is not published" in done.stderr
+    assert not host.venv.exists()
+
+
 def test_rocm_7_2_installs_the_wheel_in_a_venv_and_every_later_step_runs_on_it(tmp_path: Path) -> None:
     host = _host(tmp_path, rocm="7.2", hip="7.2.4")
     # What an install killed in its first steps and one killed in its last leave: no pip, and a module of no distribution.
@@ -480,13 +578,29 @@ def test_rocm_7_2_installs_the_wheel_in_a_venv_and_every_later_step_runs_on_it(t
 
 
 _REFUSALS = {
-    "unknown-stack": ({}, "detect_vllm_stack() { echo '10.2|7.17.0'; }", "unsupported or conflicting ROCm stack"),
+    "unknown-stack": (
+        {},
+        "detect_vllm_stack() { echo '10.2|7.17.0|2.15.0'; }",
+        "unsupported or conflicting ROCm stack",
+    ),
     "wheel-version-on-the-source-route": ({"VLLM_VERSION": "0.33.0"}, "", "VLLM_VERSION names the wheel"),
     "no-build-tools": (
         {},
         'command() { case "$2" in git|cmake) return 1 ;; esac; builtin command "$@"; }',
         "tools this host does not have: git, cmake",
     ),
+    "no-cargo": (
+        {},
+        'command() { [ "$2" != cargo ] && builtin command "$@"; }',
+        "tools this host does not have: cargo (",
+    ),
+    "old-cargo": (
+        {},
+        'command() { [ "$2" != rustup ] && builtin command "$@"; }; cargo() { echo "cargo 1.75.0"; }',
+        "needs cargo 1.95",
+    ),
+    "gpu-not-open-to-the-account": ({"NO_GPU": "1"}, "", "RuntimeError: No GPUs. /dev/kfd"),
+    "unknown-gpu": ({"PYTORCH_ROCM_ARCH": ""}, "", "cannot detect a gfx architecture"),
     "sglang": ({}, '_py_has() { [ "$2" = sglang ]; }', "vllm cannot share"),
     "atom": ({}, '_py_has() { [ "$2" = atom ]; }', "vllm cannot share"),
 }

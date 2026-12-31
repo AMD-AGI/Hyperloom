@@ -439,17 +439,19 @@ not use. It now goes where a session runs: the base Python on ROCm 10.0 and 10.1
   environment, but is read from the shell alone and no longer from `.env`: export it for each setup that installs vLLM.
   `HYPERLOOM_FRAMEWORK_ENV`, `VLLM_PYTHON`, `VLLM_VENV_ROOT`, `VLLM_ROOT`, `FRAMEWORK_REPO_PATH` and
   `VLLM_TARGET_DEVICE` lines an earlier setup left in `.env` can go.
-* **ROCm 10.0:** run setup again. It builds vLLM 0.34.0 into the base Python and moves packages vLLM pins
+* **ROCm 10.0:** install `rustup` (Ubuntu 24.04: `apt-get install -y rustup`), which vLLM's Rust frontend is now built
+  with, and run setup again. It builds vLLM 0.36.0, or 0.34.0 with torch 2.11, into the base Python and moves packages vLLM pins
   there (setuptools, numpy, transformers, grpcio and others), never torch or Triton. `/opt/hyperloom/vllm-venv` is no
   longer used and can be deleted. Unset `VLLM_VERSION`: it names a ROCm 7.2 wheel and is refused here. vLLM needs torch
-  2.12 from 0.35.0 on, and the ROCm 10.0 PyTorch image has 2.11: a `VLLM_SOURCE_REF` of such a release installs there,
-  and its server does not start.
+  2.12 from 0.35.0 on: a `VLLM_SOURCE_REF` of such a release installs with torch 2.11, and its server does not start.
 * **ROCm 10.0 with SGLang in the base Python and vLLM in the virtual environment:** setup now refuses to add vLLM
   beside SGLang, because the two pin different releases of the same packages. Serve one of them from a container, or
   give vLLM a Python of its own that has the ROCm torch: `PYTHON=<that python> HYPERLOOM_FORCE_PYTHON=1`.
 * **ROCm 7.2.x:** run setup again; without `VLLM_VERSION` it installs vLLM 0.33.0. Then run `install.sh`, which
   puts Hyperloom and its dependencies into the new environment, and only then `hyperloom` commands typed by hand, on
-  `/opt/hyperloom/vllm-venv/bin/python`. SGLang or ATOM in the base Python is not affected.
+  `/opt/hyperloom/vllm-venv/bin/python`. SGLang or ATOM in the base Python stays as it is, but `.env` now pins vLLM's
+  Python for every launch from this workspace. To launch SGLang or ATOM, `export PYTHON=<base Python>` in that shell,
+  which wins over `.env`, or run setup with `--install-framework sglang` or `atom` again, which removes the pin.
 * Outside docker mode setup removes a `PYTHON` line of `.env` that it did not go by, one written by hand included, so
   that a launch uses the Python just set up. Add `HYPERLOOM_FORCE_PYTHON=1` to pin one; an install of SGLang or ATOM
   goes by the shell's `PYTHON` or the active environment and removes the pin too.

@@ -548,7 +548,7 @@ parser.parse_args([])'; then
 
 # Return the first visible AMD GPU arch, e.g. gfx942.
 detect_rocm_gfx_arch() {
-  command -v rocminfo >/dev/null 2>&1 && rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | head -1
+  command -v rocminfo >/dev/null 2>&1 && rocminfo 2>/dev/null | grep -oE 'gfx[0-9a-f]+' | head -1 || true
 }
 
 # Print the installed distribution version for pip constraints.
@@ -720,10 +720,12 @@ install_aiter_ref_with_constraints() {
 # Both engines need AITER: SGLang routes GEMM through it, and kernelforge's
 # fusion validation runs vLLM with VLLM_ROCM_USE_AITER=1.
 ensure_aiter_for_python() {
-  local py="$1" aiter_root="$2"
+  local py="$1" aiter_root="$2" problem
   # A session asks for the distribution, which an interrupted install does not leave.
-  if "$py" -c "import aiter, importlib.metadata as m; raise SystemExit('aiter' not in m.packages_distributions())" \
+  if "$py" -c "import importlib.metadata as m; raise SystemExit('aiter' not in m.packages_distributions())" \
     >/dev/null 2>&1; then
+    problem="$("$py" -c "import aiter" 2>&1 >/dev/null)" ||
+      die "the AITER installed in ${py} does not import, and is left as it is: ${problem##*$'\n'}"
     log "aiter already installed; skipping AITER source install"
     return 0
   fi
@@ -992,7 +994,6 @@ import torch
 if not getattr(torch.version, "hip", None):
     raise SystemExit("torch is not a ROCm build")
 
-import vllm._rocm_C  # noqa: F401
 from vllm.platforms import current_platform
 
 checker = getattr(current_platform, "is_rocm", None)
@@ -1008,8 +1009,7 @@ from hyperloom.measure.pins import ImagePinError, pin_session_image
 
 try:
     pin_session_image("vllm", dict(os.environ))
-    for component in ("vllm", "aiter"):
-        locate_installed_package(COMPONENT_LAYOUTS[component])
+    locate_installed_package(COMPONENT_LAYOUTS["vllm"])
 except (ImagePinError, UnsupportedComponentError) as exc:
     raise SystemExit(str(exc)) from None
 PY
@@ -1096,12 +1096,13 @@ ensure_openmpi_runtime() {
 }
 
 # How vLLM is installed on ROCm release $1 (major.minor, or empty when only torch tells) with torch HIP $2: "wheel", or
-# "source" and the commit built unless VLLM_SOURCE_REF names another. ROCm 10.0 gets v0.34.0, since its PyTorch image
-# has torch 2.11 and vLLM needs torch 2.12 from 0.35.0 on; ROCm 10.1 gets v0.36.0.
+# "source" and the commit built unless VLLM_SOURCE_REF names another: v0.36.0, or v0.34.0 for a torch ($3) older than
+# 2.12, which vLLM needs from 0.35.0 on.
 vllm_route_for_stack() {
+  local commit=770a0d5eab903ce8c34f7fd24334cb190dabae94
+  _version_ge "$3" 2.12 || commit=62d4bc3c7e33b1b6c906e233e6af2d3506c482ca
   case "$1:$2" in
-    10.0:7.15|10.0:7.15.*) echo source 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca ;;
-    10.1:7.16|10.1:7.16.*) echo source 770a0d5eab903ce8c34f7fd24334cb190dabae94 ;;
+    10.0:7.15|10.0:7.15.*|10.1:7.16|10.1:7.16.*) echo "source $commit" ;;
     7.2:7.2|7.2:7.2.*|:7.2|:7.2.*) echo wheel ;;
     *)
       echo "unsupported or conflicting ROCm stack (release=${1:-unknown}, torch HIP=${2:-unknown}); vLLM installs on ROCm 10.0, 10.1 and 7.2.x" >&2
@@ -1137,10 +1138,10 @@ if len(releases) > 1:
     raise SystemExit(1)
 try:
     import torch
-    hip = getattr(torch.version, "hip", None) or ""
+    hip, version = getattr(torch.version, "hip", None) or "", torch.__version__
 except Exception:
-    hip = ""
-print(f"{next(iter(releases), '')}|{hip}")
+    hip = version = ""
+print(f"{next(iter(releases), '')}|{hip}|{version}")
 PY
 }
 
@@ -1153,10 +1154,13 @@ PY
 
 check_vllm_source_prereqs() {
   local tool current required arch missing=""
-  for tool in git gcc g++ cmake ninja hipcc; do
+  for tool in git gcc g++ cmake ninja hipcc cargo; do
     command -v "$tool" >/dev/null 2>&1 || missing="${missing:+${missing}, }${tool}"
   done
-  [ -z "$missing" ] || die "the vLLM source build needs tools this host does not have: ${missing}"
+  [ -z "$missing" ] || die "the vLLM source build needs tools this host does not have: ${missing} (Ubuntu 24.04: apt-get install -y git cmake rustup. rustup brings cargo; the one from https://rustup.rs puts it in ${HOME}/.cargo/bin, which has to be on PATH)"
+  # rustup takes the toolchain vLLM's rust-toolchain.toml names, 1.95; a cargo of its own has to be that new.
+  command -v rustup >/dev/null 2>&1 || _version_ge "$(cargo --version | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)" 1.95 ||
+    die "vLLM's Rust frontend needs cargo 1.95 and this host has $(cargo --version); install rustup in its place, which takes the version vLLM asks for (Ubuntu 24.04: apt-get install -y rustup)"
   for tool in gcc g++ cmake; do
     required=11.3
     [ "$tool" = cmake ] && required=3.26.1
@@ -1189,6 +1193,9 @@ checkout_vllm_source() {
   git -C "$VLLM_ROOT" fetch --quiet --depth 1 origin "+${VLLM_SOURCE_REF}:refs/remotes/origin/hyperloom" ||
     die "failed to fetch vLLM source ref ${VLLM_SOURCE_REF}"
   git -C "$VLLM_ROOT" checkout --quiet --detach "$VLLM_SOURCE_REF"
+  # What the build of another release put into the package, all ignored by git: vLLM loads any module it finds there,
+  # and its build keeps a vllm-rs that is there.
+  git -C "$VLLM_ROOT" clean -fdXq -- 'vllm/*.so' vllm/vllm-rs vllm/third_party
 }
 
 # vLLM finds a ROCm host through amdsmi, which ROCm's wheels keep off the import path. It is named by a path file and
@@ -1248,7 +1255,9 @@ install_vllm_from_source() {
   arch="${PYTORCH_ROCM_ARCH:-$(detect_rocm_gfx_arch)}"
   # compat puts the checkout itself on the import path; the default finder is asked only after a folder named vllm in
   # the current directory, which is what the checkout is to its parent.
-  VLLM_TARGET_DEVICE=rocm PYTORCH_ROCM_ARCH="$arch" "$py" -m pip install --no-build-isolation --no-deps \
+  # Without the variable the build leaves out a Rust frontend that does not compile, and says nothing.
+  VLLM_REQUIRE_RUST_FRONTEND=1 VLLM_TARGET_DEVICE=rocm PYTORCH_ROCM_ARCH="$arch" \
+    "$py" -m pip install --no-build-isolation --no-deps \
     --config-settings editable_mode=compat -e "$VLLM_ROOT" || die "vLLM source build failed"
 }
 
@@ -1298,7 +1307,7 @@ install_vllm_from_wheel() {
 }
 
 install_vllm_framework() {
-  local py stack route
+  local py stack release hip torch route
   py="$(resolve_python)" || die "no usable Python found for vLLM install"
   log "Phase 2: installing vLLM ROCm framework layer"
   # Keep a vLLM this Python already has, whose ROCm stack need not be one the routes below install for. An install that
@@ -1308,8 +1317,9 @@ install_vllm_framework() {
     log "vllm already installed in ${py}; skipping vLLM install"
   else
     stack="$(detect_vllm_stack "$py")" || die "failed to detect a consistent ROCm stack for vLLM"
-    route="$(vllm_route_for_stack "${stack%%|*}" "${stack#*|}")" || die "cannot route vLLM install safely"
-    log "vLLM install route: ${route%% *} (release=${stack%%|*}, torch HIP=${stack#*|})"
+    IFS='|' read -r release hip torch <<< "$stack"
+    route="$(vllm_route_for_stack "$release" "$hip" "$torch")" || die "cannot route vLLM install safely"
+    log "vLLM install route: ${route%% *} (release=${release}, torch=${torch}, torch HIP=${hip})"
     case "$route" in
       source\ *)
         VLLM_SOURCE_REF="${VLLM_SOURCE_REF:-${route#source }}"
@@ -1322,8 +1332,17 @@ install_vllm_framework() {
   ensure_aiter_for_python "$(resolve_python)" "$AITER_ROOT"
 }
 
+# Die where this account cannot open the GPU: AITER does not import then, nor does an engine find its platform, and
+# neither says why.
+require_gpu() {
+  local problem
+  problem="$("$1" -c "import torch; torch.cuda.init()" 2>&1 >/dev/null)" && return 0
+  die "torch in $1 cannot open the GPU as $(id -un): ${problem##*$'\n'}. /dev/kfd ($(stat -c '%A %U:%G' /dev/kfd 2>/dev/null || echo missing)) and /dev/dri/renderD* have to be there and open to this account: add it to the group that owns them (sudo usermod -aG render,video $(id -un), then log in again), or start the container with --device /dev/kfd --device /dev/dri."
+}
+
 # Dispatch the optional bare-metal framework installer.
 install_requested_framework() {
+  [ "$INSTALL_FRAMEWORK" = none ] || require_gpu "$(resolve_python)"
   case "$INSTALL_FRAMEWORK" in
     none) log "Phase 2: framework install skipped (--install-framework none)" ;;
     sglang) install_sglang_framework ;;
@@ -1418,6 +1437,14 @@ remove_dotenv_var() {
   done < "$DOTENV"
   mv "$tmp" "$DOTENV"
   chmod 600 "$DOTENV" 2>/dev/null || true
+}
+
+# In place, unlike the writes above: a setup that fails after this leaves a .env another account can write as it was.
+drop_setup_mark() {
+  local kept
+  grep -q '^HYPERLOOM_SETUP_COMPLETE=' "$DOTENV" 2>/dev/null || return 0
+  kept="$(grep -v '^HYPERLOOM_SETUP_COMPLETE=' "$DOTENV" || true)"
+  { [ -z "$kept" ] || printf '%s\n' "$kept"; } > "$DOTENV"
 }
 
 # 1 when the Anthropic and OpenAI sides are two protocols of ONE gateway, so
@@ -1655,7 +1682,7 @@ write_runtime_dotenv() {
   # FRAMEWORK for downstream demo skills; empty when none is importable. A stale
   # value from an earlier install on a re-imaged host would point the skills at
   # an engine that is no longer there, so drop it rather than leave it behind.
-  local detected_framework name; detected_framework="$(resolve_installed_framework)"
+  local detected_framework name py; detected_framework="$(resolve_installed_framework)"
   if [ -n "$detected_framework" ]; then
     log "detected serving framework: ${detected_framework}"
     upsert_dotenv_var FRAMEWORK "$detected_framework"
@@ -1670,7 +1697,8 @@ write_runtime_dotenv() {
   if ! dotenv_mode_is_docker; then
     for name in PYTHON HYPERLOOM_FORCE_PYTHON VIRTUAL_ENV; do remove_dotenv_var "$name"; done
   fi
-  [ -n "${PYTHON:-}" ] && upsert_dotenv_var PYTHON "$PYTHON"
+  py="$(resolve_python 2>/dev/null || true)"
+  if [ -n "${PYTHON:-}" ] && [ "$PYTHON" = "$py" ]; then upsert_dotenv_var PYTHON "$PYTHON"; fi
   [ -n "${HYPERLOOM_FORCE_PYTHON:-}" ] && upsert_dotenv_var HYPERLOOM_FORCE_PYTHON "$HYPERLOOM_FORCE_PYTHON"
   [ -n "${VIRTUAL_ENV:-}" ] && upsert_dotenv_var VIRTUAL_ENV "$VIRTUAL_ENV"
   [ -n "${ROCM_PATH:-}" ] && upsert_dotenv_var ROCM_PATH "$ROCM_PATH"
@@ -1737,7 +1765,7 @@ main() {
   fi
 
   if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
-    remove_dotenv_var HYPERLOOM_SETUP_COMPLETE
+    drop_setup_mark
   fi
 
   install_requested_framework
@@ -1762,7 +1790,8 @@ main() {
 
   log "install complete"
   if py_for_env="$(resolve_python 2>/dev/null)"; then
-    log "next, run ${_script_dir}/install.sh, which installs what a session needs into ${py_for_env}; then run every hyperloom command on that Python: ${py_for_env} -m hyperloom run --model <model directory>"
+    log "next, install what a session needs into ${py_for_env}: PYTHON=${py_for_env} HYPERLOOM_FORCE_PYTHON=1 ${_script_dir}/install.sh"
+    log "then run every hyperloom command on that Python: ${py_for_env} -m hyperloom run --model <model directory>"
   fi
 }
 
