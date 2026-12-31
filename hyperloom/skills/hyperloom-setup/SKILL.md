@@ -194,22 +194,24 @@ value.
       Python environment. This skips framework installation, not setup's
       credential/runtime configuration.
    2. `sglang`: install SGLang ROCm framework components (shared with the host torch).
-   3. `vllm (isolated)`: install vLLM into a dedicated venv, leaving the host
-      torch/SGLang stack untouched. On ROCm 10 vLLM is built from source in a
-      venv that reuses the host ROCm torch. On ROCm 7.2.x the ROCm wheel brings
-      its own torch, but vLLM 0.36.0 publishes no ROCm 7.2 wheel, so the default
-      install stops there.
+   3. `vllm`: install vLLM. On ROCm 10.0 and 10.1 setup builds vLLM 0.36.0, or
+      0.34.0 with torch 2.11, which a later one does not serve on, from source
+      into the selected Python, keeping its torch. As root on Ubuntu
+      24.04 it installs the build tools that are missing; under another account it
+      stops and prints the `apt-get` command to run as root. On ROCm 7.2.x it
+      installs vLLM 0.33.0, the last release with a ROCm 7.2 wheel, into a venv
+      of its own, and Hyperloom then runs on that venv's Python; a newer vLLM
+      needs ROCm 10.
    4. `atom`: install ATOM and its AITER dependency from source (shared with the
       host torch). The ATOM commit defaults to the one `rocm/atom-dev:v0.1.7-rc0`
       was built from.
-   - ATOM never shares a Python with SGLang or vLLM: ATOM registers vLLM and
-     SGLang plugins that both engines load by default, so a later SGLang or
-     vLLM run there would execute ATOM's platform, model and loader code. Setup
-     therefore refuses `atom` when SGLang or vLLM imports from the selected
-     Python (including a ROCm 10 vLLM venv built over it), and refuses `sglang`
-     or a shared/ROCm 10 `vllm` when ATOM imports there. The ROCm 7.2.x
-     `vllm (isolated)` venv is self-contained and unaffected. When the user wants
-     ATOM beside another engine, put ATOM in a separate container.
+   - One Python serves one framework. ATOM registers vLLM and SGLang plugins that
+     both engines load by default, so either would execute ATOM's platform, model
+     and loader code; SGLang and vLLM pin different releases of the same packages.
+     Setup therefore refuses to add one of the three to a Python where another
+     imports (an image that ships SGLang and vLLM together keeps both). The ROCm
+     7.2.x vLLM venv is a Python of its own. When the user wants a second
+     framework, put it in a separate container.
    - Do not mark any option as recommended. Present the four options in the exact
      order above without a default selection.
    - For an ATOM that is already installed, use `none` and explicitly
@@ -217,13 +219,11 @@ value.
      when multiple serving frameworks are installed. Do not change global
      framework defaults or choose whichever other framework happens to import first.
 
-7. Only when the user chose `baremetal` **and** `vllm (isolated)` in question 6,
-   briefly note that on ROCm 7.2.x the installer enforces the vLLM 0.28.0+
-   wheel's glibc floor (glibc >= 2.39) and refuses the default vLLM 0.36.0
-   because upstream publishes no ROCm 7.2 wheel for it; the ROCm 10 source build
-   has neither gate. If setup later fails with either error, explain it in plain
-   language and point the user to Docker mode, a ROCm 10 host, or the matching
-   override below — do not implement a second version gate here.
+7. Only when the user chose `baremetal` **and** `vllm` in question 6, briefly
+   note that on ROCm 7.2.x the vLLM 0.33.0 wheel needs Python 3.12 and glibc >=
+   2.39 (Ubuntu 24.04). If setup later refuses, explain its reason in plain
+   language and point the user to Docker mode or the override below — do not
+   implement a second version gate here.
 
 ## Step 3: Write `.env`
 
@@ -347,33 +347,29 @@ with the user first; do not copy stale ambient settings over a freshly confirmed
 setup choice. These checks establish local importability, not validation of every
 ATOM/ROCm/Python version combination.
 
-For `vllm` (installs into an isolated venv; `--install-framework vllm` already
-defaults to isolated, the flag below is explicit; a vLLM the image already ships
-is kept instead, served from the base Python with no venv):
+For `vllm`; setup picks the route from the ROCm stack it finds, and keeps a vLLM
+the selected Python already serves:
 
 ```bash
 export REPO_ROOT="$(pwd -P)"
-PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework vllm --framework-env isolated --yes
+PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework vllm --yes
 ```
 
-Downgrade path only when the user explicitly chooses a pre-0.28 vLLM on a host
-that failed the glibc check:
+Setup ends by checking that a session can run vLLM on the Python it settled on
+and names that Python; tell the user to use it for any `hyperloom` command typed by
+hand. On ROCm 7.2.x it is the venv's, by default `/opt/hyperloom/vllm-venv/bin/python`,
+and setup records it as `PYTHON` in `.env`, which `install.sh` and `hyperloom-run`
+read. On ROCm 10 it is the selected Python, recorded the same way where `python3` on
+`PATH` is another one; where it is the same, launch from the same environment.
+
+Older-wheel path only when the user explicitly chooses a pre-0.28 vLLM on a ROCm
+7.2.x host that failed the glibc check:
 
 ```bash
 export REPO_ROOT="$(pwd -P)"
 export VLLM_VERSION=0.27.1
 export VLLM_ROCM_VARIANT=rocm723
-PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework vllm --framework-env isolated --yes
-```
-
-Older-wheel path only when the user explicitly chooses vLLM 0.33.0 on a ROCm 7.2.x
-host that failed the wheel check:
-
-```bash
-export REPO_ROOT="$(pwd -P)"
-export VLLM_VERSION=0.33.0
-export VLLM_ROCM_VARIANT=rocm72
-PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework vllm --framework-env isolated --yes
+PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework vllm --yes
 ```
 
 For `sglang`:
@@ -384,9 +380,9 @@ PYTHONPATH="$REPO_ROOT" python3 -m hyperloom setup -- --install-framework sglang
 ```
 
 For `atom` (installs AITER, then ATOM at `ATOM_REF` as an editable checkout, and
-verifies that `atom` and its server module import). Source builds of SGLang, AITER
-and ATOM go to `SGLANG_ROOT`, `AITER_ROOT` and `ATOM_ROOT` (default
-`/opt/hyperloom/sglang`, `/opt/hyperloom/aiter`, `/opt/hyperloom/atom`); keep an
+verifies that `atom` and its server module import). Source builds of SGLang, AITER,
+ATOM and vLLM go to `SGLANG_ROOT`, `AITER_ROOT`, `ATOM_ROOT` and `VLLM_ROOT` (default
+`/opt/hyperloom/sglang`, `aiter`, `atom` and `vllm` beside it); keep an
 override under `/opt`, `/app`, `/usr` or `/sgl-workspace`, the only roots a
 multi-branch session patches a framework in:
 

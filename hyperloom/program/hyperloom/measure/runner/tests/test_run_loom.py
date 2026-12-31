@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import os
-import sys
 from dataclasses import replace
 from pathlib import Path
 
@@ -62,7 +61,6 @@ def package(tmp_path, monkeypatch, env):
     env[USER_TREE_ENV] = str(tree.directory)
     monkeypatch.setenv("MODEL_PATH", str(model))
     monkeypatch.setenv(suite_rounds.TOOL_CACHE_ENV, str(stage_into(tmp_path / "runner-cache")))
-    monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: sys.executable)
     monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
     canonical = default_canonical(
         tmp_path / "canonical",

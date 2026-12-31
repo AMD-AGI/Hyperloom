@@ -34,5 +34,5 @@ def test_no_host_aiter_path_is_reachable():
 
     assert spec is not None
     assert aiter_jit.AITER_JIT_PROBE_PATHS == ()
-    for name in ("AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR", "VLLM_VENV_ROOT"):
+    for name in ("AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR"):
         assert name not in os.environ

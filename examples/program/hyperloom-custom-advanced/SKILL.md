@@ -100,9 +100,9 @@ Do not assume the Hugging Face CLI exists; resolve or download Hugging Face
 models with Python:
 
 ```bash
-python -m pip install -U huggingface_hub
+python3 -m pip install -U huggingface_hub
 export REPO_ROOT="$(pwd -P)"
-python - <<'PY'
+python3 - <<'PY'
 import os
 from pathlib import Path
 from huggingface_hub import snapshot_download

@@ -102,25 +102,39 @@ directly.
 
 Requirements:
 
-- Ubuntu 24.04 is the recommended host OS for bare-metal setup. vLLM 0.28.0+
-  requires Ubuntu 24.04 or newer; on Ubuntu 22.04, downgrade vLLM (for example
-  ``VLLM_VERSION=0.27.1 VLLM_ROCM_VARIANT=rocm723``) or use Docker mode instead.
-- ROCm runtime and ROCm torch are already installed. ROCm 7.2.x and ROCm 10.0
-  are the validated stacks; on ROCm 10.0, bare-metal vLLM is built from source.
-  vLLM 0.36.0 publishes no ROCm 7.2 wheel, so on ROCm 7.2.x the vLLM install
-  stops before any change: use Docker mode or a ROCm 10.0 host, or install 0.33.0
-  with ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72``. See {doc}`Compatibility </compatibility>` for the combination the release is
+- Ubuntu 24.04 is the recommended host OS for bare-metal setup.
+- ROCm runtime and ROCm torch are already installed. ROCm 7.2.x, 10.0 and 10.1
+  are the validated stacks. They get different vLLM releases:
+  - **ROCm 10.0 and 10.1**: vLLM 0.36.0, built from source into the base Python.
+    With torch 2.11, which ROCm 10.0 also comes with, it is 0.34.0: vLLM needs
+    torch 2.12 from 0.35.0 on, and a later release installs on 2.11 but its
+    server does not start.
+  - **ROCm 7.2.x**: vLLM 0.33.0, the last release with a ROCm 7.2 wheel, in a
+    Python environment of its own. A newer vLLM needs ROCm 10. The wheel needs
+    glibc 2.39 (Ubuntu 24.04); on Ubuntu 22.04 set
+    ``VLLM_VERSION=0.27.1 VLLM_ROCM_VARIANT=rocm723`` or use Docker mode.
+
+  See {doc}`Compatibility </compatibility>` for the combination the release is
   tested against. Other ROCm versions are not validated.
 - `git` is available for dependency checkouts.
+- The vLLM source build (ROCm 10.0 and 10.1) needs `git`, `gcc` and `g++` 11.3 or
+  later, `cmake` 3.26.1 or later, `ninja`, `hipcc`, and `rustup` or `cargo` 1.95 or
+  later for vLLM's Rust frontend. Run as root on Ubuntu 24.04, setup installs the
+  missing ones with `apt-get`, all but `hipcc`, which comes with ROCm. Under another
+  account, first have root run
+  `apt-get update && apt-get install -y git gcc g++ cmake ninja-build rustup`. That is
+  also for you to run where Ubuntu's `cargo` or `rustc` package is installed: `rustup`
+  replaces both, and setup removes no package.
+  Elsewhere get `rustup` from <https://rustup.rs>, and put `$HOME/.cargo/bin` on
+  `PATH` of the shell that runs setup.
+- The account that runs setup can open the GPU: `/dev/kfd` and `/dev/dri/renderD*`,
+  usually as a member of the `render` group.
 - A serving framework is either already installed, or setup might install one.
 - **Base Python on this GPU host** — the interpreter `install_baremetal.sh`
-  resolves, not a child venv:
+  resolves:
   - Python 3.10+ for SGLang and general operation.
-  - Exactly Python 3.12 when setup installs vLLM from the ROCm 7.2.x wheel,
-    which is built for 3.12 only; the ROCm 10.0 source build accepts Python
-    >= 3.11, < 3.15. vLLM defaults to an isolated framework venv, but that venv
-    is created from the base interpreter and inherits its version; isolated mode
-    does not relax the requirement.
+  - For vLLM, exactly Python 3.12 on ROCm 7.2.x, whose wheel is built for 3.12
+    only, and Python >= 3.11, < 3.15 on ROCm 10.0 and 10.1.
 
 In this scenario, `/hyperloom-setup` runs the packaged setup backend on the host:
 
@@ -142,21 +156,68 @@ A session (`hyperloom run`) on bare metal needs no image
 named: it runs on the identity of the host's software stack (see
 [Run a Hyperloom session](../how-to/run-multibranch.md)), which needs `hipcc`
 and `hipconfig` on `PATH` and the ROCm version file `.info/version` under the
-root `hipconfig --rocmpath` prints. It still looks for the framework
-only in the interpreter it runs under, in `site-packages` or as an editable
-tree inside the image roots, so a vLLM in the isolated framework venv is not
-found and the session is refused at its start.
+root `hipconfig --rocmpath` prints. It serves the framework from the Python it
+runs under. Setup ends by naming the Python it installed the framework into and the
+next command, `PYTHON=<that Python> HYPERLOOM_FORCE_PYTHON=1 <path>/install.sh`.
+Run it as printed: it installs what a session needs into that Python, in a source
+checkout Hyperloom itself, and without the two variables `install.sh` may pick
+another one. Then run every `hyperloom` command on that Python:
+
+- **ROCm 7.2.x with vLLM**: `/opt/hyperloom/vllm-venv/bin/python`, for example
+  `/opt/hyperloom/vllm-venv/bin/python -m hyperloom run --model <model directory>`.
+  The wheel pins a torch of its own, so it has this environment to itself and
+  the host's torch stays as it is. Setup records this Python as `PYTHON` in `.env`,
+  with `HYPERLOOM_FORCE_PYTHON=1`, and `install.sh` and the `hyperloom-run` skill
+  go by it.
+- **Every other case**: the base Python. Setup records it as `PYTHON` in `.env` where
+  `python3` on the `PATH` it was started with is another one, or where
+  `HYPERLOOM_FORCE_PYTHON=1` pins it; otherwise launch from the same environment.
+
+Setup keeps an SGLang or ATOM that imports and a vLLM that is installed. One Python serves one
+framework: setup refuses to add SGLang, vLLM or ATOM to a Python that already
+serves another of them.
+
+#### Choose another vLLM release
+
+Set the release in the environment of the setup command. The variable depends on
+the ROCm release:
+
+- **ROCm 7.2.x** installs a wheel, of 0.33.0 or earlier. Set `VLLM_VERSION` to the
+  version and `VLLM_ROCM_VARIANT` to the ROCm build it was published for, which
+  `https://wheels.vllm.ai/rocm/<version>/` lists: `rocm72` for 0.33.0, `rocm723`
+  for 0.32.0. Setup stops before any change when
+  `https://wheels.vllm.ai/rocm/<version>/<variant>` has no such wheel.
+
+  ```bash
+  VLLM_VERSION=0.32.0 VLLM_ROCM_VARIANT=rocm723 \
+    python3 -m hyperloom setup -- --install-framework vllm
+  ```
+
+- **ROCm 10.0 and 10.1** build from source. Set `VLLM_SOURCE_REF` to the full
+  commit id of the release; `VLLM_VERSION` is refused here. With torch 2.11
+  use 0.34.0 or earlier.
+
+  ```bash
+  export VLLM_SOURCE_REF="$(git ls-remote https://github.com/vllm-project/vllm.git \
+    'refs/tags/v0.34.0' 'refs/tags/v0.34.0^{}' | tail -n 1 | cut -f 1)"
+  : "${VLLM_SOURCE_REF:?no such release tag}" &&
+    python3 -m hyperloom setup -- --install-framework vllm
+  ```
+
+To replace a vLLM that is already installed, first run
+`<that Python> -m pip uninstall vllm`, with `--break-system-packages` where
+pip answers `externally-managed-environment`. Only the default releases are tested.
 
 The installer never installs ROCm itself; the host or image provides the runtime
 and a ROCm-built torch. Two framework-install details are worth knowing:
 
-- **vLLM and OpenMPI**: vLLM's ROCm torch build links `libmpi.so.40`, which most
-  container base images do not ship. Phase 2 installs an OpenMPI runtime first,
+- **vLLM and OpenMPI**: the torch vLLM's ROCm 7.2 wheel pins links `libmpi.so.40`, which most
+  container base images do not ship. On ROCm 7.2.x, Phase 2 installs an OpenMPI runtime first,
   best-effort, trying `libopenmpi3t64` (Ubuntu 24.04's 64-bit `time_t` name) and
   `libopenmpi3`. It skips silently when the library already resolves, when `apt`
   is unavailable, or when not running as root.
 - **ROCm as pip wheels**: ROCm 7.2.x is validated under a single `/opt/rocm`
-  prefix. ROCm 10.0 arrives as TheRock's wheels, split across the
+  prefix. ROCm 10.0 and 10.1 arrive as TheRock's wheels, split across the
   `_rocm_sdk_core`, `_rocm_sdk_libraries` and `_rocm_sdk_devel` namespace
   packages, which is the layout the `rocm10` images are built from and the one
   the ROCm 10 routes are validated on. Phase 1 probes all three packages,
@@ -211,8 +272,8 @@ Common keys:
 - `USER_DATA_PATH`
 - `HYPERLOOM_RUN_MODE`
 
-Bare-metal setup might also write runtime vars such as `FRAMEWORK`, `ROCM_PATH`,
-`VIRTUAL_ENV`, and `VLLM_VENV_ROOT`. `AITER_REF` pins ROCm/aiter to a released
+Bare-metal setup also writes runtime vars such as `FRAMEWORK`, `ROCM_PATH` and
+`VIRTUAL_ENV`, and `PYTHON` where `python3` on `PATH` is not the Python it set up. `AITER_REF` pins ROCm/aiter to a released
 tag or commit; when unset the installer selects the newest tag compatible with
 the already-installed ROCm torch/triton stack. The ROCm wheel index for SGLang
 is controlled by `SGLANG_ROCM_EXTRA` and `SGLANG_ROCM_PYPI_VERSION`. Both are

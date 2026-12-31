@@ -27,7 +27,6 @@ def _clean_framework_env(monkeypatch):
     for key in (
         "HYPERLOOM_FRAMEWORK_SOURCE_ROOTS",
         "VIRTUAL_ENV",
-        "VLLM_VENV_ROOT",
         "FLYDSL_ROOT",
         "FLYDSL_EXTRA_SOURCE_DIRS",
     ):

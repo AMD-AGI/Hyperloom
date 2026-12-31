@@ -1677,5 +1677,5 @@ fi
 log "install complete"
 log "kernel-agent env file written: ${KERNEL_AGENT_ENV}"
 log ""
-log "next step: launch python3 -m hyperloom run in this container; it reads"
+log "next step: launch ${PYTHON} -m hyperloom run in this container; it reads"
 log "  \$KERNEL_AGENT_ENV (the file above) for what its environment leaves unset."

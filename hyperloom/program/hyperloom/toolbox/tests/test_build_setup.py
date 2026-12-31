@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 
@@ -244,6 +245,11 @@ def _open_to_nobody(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *tops: Path
             for name in files:
                 (Path(directory) / name).chmod(0o644)
     monkeypatch.setattr(preflight, "stat_path", stat_open_above(tmp_path))
+
+
+def test_an_image_root_with_no_interpreter_beside_it_builds_with_this_one(tmp_path: Path) -> None:
+    """A distribution's own packages: ``/usr/local/lib/pythonX.Y/dist-packages`` has no ``/usr/local/bin/python3``."""
+    assert build_setup._default_python(tmp_path / "lib" / "python3.11" / "dist-packages") == sys.executable
 
 
 @pytest.fixture

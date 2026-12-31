@@ -18,7 +18,7 @@ reads. So it also needs:
   ``FRAMEWORK_REPO_PATH`` at its ``HEAD``, for a component built from the checkout the operator pinned);
 - ``HYPERLOOM_BUILD_IMAGE_ROOT``: the image's directory of installed packages (``site-packages``);
 - ``HYPERLOOM_BUILD_GFX``: the GPU architecture the outputs are built for;
-- ``HYPERLOOM_BUILD_PYTHON`` (``python3`` when unset): the image's interpreter, which runs the compile;
+- ``HYPERLOOM_BUILD_PYTHON`` (this process's when unset): the image's interpreter, which runs the compile;
 - ``HYPERLOOM_BUILDER_IMAGE`` (the active image when unset): the digest of the image the build runs in;
 - ``HYPERLOOM_BUILD_SGLANG_REF`` (unset when the image names its own): the image's sglang commit, a full commit id, for
   an image that names none (``build_setup --sglang-ref`` records it);
@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -106,7 +107,6 @@ BUILD_GFX_ENV = "HYPERLOOM_BUILD_GFX"
 BUILDER_IMAGE_ENV = "HYPERLOOM_BUILDER_IMAGE"
 BUILD_CMAKE_ARGS_ENV = "HYPERLOOM_BUILD_CMAKE_ARGS"
 BUILD_DEP_PREFIX_ENV = "HYPERLOOM_BUILD_DEP_PREFIX"
-_DEFAULT_PYTHON = "python3"
 #: A ROCm installed as Python packages keeps the per-architecture BLAS kernels apart from the libraries a native build
 #: links: here, below the image's ``site-packages``, where a server built against it is told to look.
 _ROCM_SDK_LIBRARIES = "_rocm_sdk_libraries"
@@ -226,7 +226,7 @@ def native_builds(
         image,
         environ.get(BUILDER_IMAGE_ENV, "").strip() or image,
         _required(environ, BUILD_GFX_ENV),
-        environ.get(BUILD_PYTHON_ENV, "").strip() or _DEFAULT_PYTHON,
+        environ.get(BUILD_PYTHON_ENV, "").strip() or sys.executable,
     )
     sources, image_root = Path(_required(environ, BUILD_SOURCES_ENV)), Path(_required(environ, BUILD_IMAGE_ROOT_ENV))
     runner_envs = {BUILD_STORE_ENV: environ[BUILD_STORE_ENV].strip(), BUILD_TRUST_ENV: environ[BUILD_TRUST_ENV].strip()}

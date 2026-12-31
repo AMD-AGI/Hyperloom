@@ -45,6 +45,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -98,7 +99,6 @@ _FIND_SPEC = (
     "print('\\n'.join(spec.submodule_search_locations or []) if spec else '')\n"
 )
 _PROBE_TIMEOUT_SEC = 120
-_DEFAULT_PYTHON = "python3"
 _UTF8 = "utf-8"
 _CONFIGS_DIR = "configs"
 _DELETE = "delete"
@@ -655,9 +655,9 @@ def named_python(config: Mapping[str, Any]) -> str:
 
 
 def server_python(config: Mapping[str, Any]) -> str:
-    """The interpreter the server of ``config`` runs with: the one it names, else ``python3``, which every launcher
-    starts a server with."""
-    return named_python(config) or _DEFAULT_PYTHON
+    """The interpreter the server of ``config`` runs with: the one it names, else this process's, on which a round
+    starts it."""
+    return named_python(config) or sys.executable
 
 
 def load_point(config_path: Path) -> dict[str, Any]:

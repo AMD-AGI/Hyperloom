@@ -199,7 +199,6 @@ def test_serving_context_ignores_missing_wrapper(discoverable_package, tmp_path)
 @pytest.mark.parametrize("leaf", ["jit", "jit/build"])
 def test_serving_context_retains_caller_probes_only_when_package_missing(tmp_path, monkeypatch, leaf):
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
     assert cache.resolve_serving_context() is None
     probe = tmp_path / "manual" / leaf

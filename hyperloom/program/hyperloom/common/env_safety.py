@@ -100,7 +100,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "HF_HUB_OFFLINE",
         "HF_TOKEN",
         "HYPERLOOM_DOCKER_TARGET_HOST",
-        "HYPERLOOM_FRAMEWORK_ENV",
         "HYPERLOOM_RUN_MODE",
         "HYPERLOOM_FORCE_PYTHON",
         # The Recipe KB: its service and token, or the root of a local one.
@@ -115,8 +114,6 @@ DOTENV_EXACT_ALLOWLIST: frozenset[str] = frozenset(
         "SGLANG_ROCM_PYPI_VERSION",
         "USER_DATA_PATH",
         "VIRTUAL_ENV",
-        "VLLM_PYTHON",
-        "VLLM_VENV_ROOT",
         # Route this account's traffic: allowed from a private .env, never from an untrusted source or a shared .env.
         *PROXY_ENV_NAMES,
         *_RUNTIME_PATH_ENV_NAMES,
@@ -148,8 +145,8 @@ DOTENV_NOT_PRIVATE_LENT_VALUES: Mapping[str, frozenset[str]] = MappingProxyType(
         "HF_DATASETS_OFFLINE": frozenset({"0", "1"}),
         "HF_HUB_OFFLINE": frozenset({"0", "1"}),
         "HYPERLOOM_DOTENV_CREDENTIALS": frozenset({"kernel-agent-env"}),
-        "HYPERLOOM_FRAMEWORK_ENV": frozenset({"isolated", "shared"}),
         "HYPERLOOM_RUN_MODE": frozenset({"baremetal", "docker"}),
+        "HYPERLOOM_SETUP_COMPLETE": frozenset({"1"}),
     }
 )
 

@@ -132,10 +132,10 @@ failure and report it.
 ### 1. Setup and install
 
 `/hyperloom-setup` has written `.env`. Run the installer in the environment that will
-launch the session:
+launch the session, on the Python [Launch](#launch) uses:
 
 ```bash
-bash "$INSTALL_SH"
+PYTHON="${PYTHON:-$(command -v python3)}" HYPERLOOM_FORCE_PYTHON=1 bash "$INSTALL_SH"
 ```
 
 It stages the InferenceSuite tool cache every test runs and the `claude` CLI the
@@ -240,6 +240,8 @@ Pin GPUs with `ROCR_VISIBLE_DEVICES` when the user asks for it; do not set
 Run it in a shell where `MODEL_PATH` is set -- by the demo's model step, or in a later
 shell from the `model` of the session's `MB-manifest.json` -- and on ATOM where `PYTHON`
 is the ATOM Python the demo selects: another interpreter has no framework to find.
+On ROCm 7.2 with vLLM it is the `PYTHON` setup wrote to `.env`, not the `python3` on
+`PATH`.
 
 ```bash
 "${PYTHON:-python3}" -m hyperloom check "${MODEL_PATH:?MODEL_PATH missing}"
@@ -287,8 +289,8 @@ There is no flag for these, so do not invent one:
   Write them into a launch script and pass it as `--reference-script`.
   (`--extra-env` is for the scriptable `custom` workload only.)
 - **Phase switches or phase budgets.** There are no phases to switch.
-- **Quantizing in the session.** Run `python3 -m hyperloom quantize` first and pass the
-  quantized checkpoint as `--model`.
+- **Quantizing in the session.** Run `"${PYTHON:-python3}" -m hyperloom quantize` first and
+  pass the quantized checkpoint as `--model`.
 
 Before launching, show the user the plan -- model path, run mode, every flag above that
 you pass, and `USER_DATA_PATH` -- and get the go-ahead: the session owns the GPUs for

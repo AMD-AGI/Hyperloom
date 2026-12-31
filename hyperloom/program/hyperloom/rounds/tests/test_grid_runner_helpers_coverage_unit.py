@@ -8,40 +8,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 import yaml
 
 from hyperloom.launch.server_args import compose_server_args
-from hyperloom.launch.tests._frozen_base import freeze_base
 from hyperloom.rounds.grid import grid_runner as gr
-from hyperloom.rounds import benchmark_interpreter as bi
-from hyperloom.rounds.suite.rounds import TOOL_CACHE_ENV, session_route
-from hyperloom.rounds.tests.test_suite_config import _base
 from hyperloom.rounds.workload.benchmark_runtime import apply_runtime_benchmark_overrides
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
-
-
-# -- resolve_probe_python / probe interpreter selection ------------------
-@pytest.mark.parametrize(("image", "expected"), [(True, "/opt/venv/bin/python"), (False, "/usr/bin/python3")])
-def test_resolve_probe_python_without_vllm_takes_the_images_interpreter_else_python3(
-    monkeypatch, image, expected
-) -> None:
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
-    monkeypatch.setattr(bi.shutil, "which", lambda name, **_k: "/usr/bin/python3" if name == "python3" else None)
-    monkeypatch.setattr(bi.Path, "is_file", lambda self: image and str(self) == "/opt/venv/bin/python")
-    assert bi.resolve_probe_python("sglang") == expected
-
-
-def test_a_vllm_sessions_rounds_run_under_the_vllm_venv_interpreter(monkeypatch, tmp_path) -> None:
-    venv_python = tmp_path / "venv" / "bin" / "python"
-    venv_python.parent.mkdir(parents=True)
-    venv_python.touch(mode=0o755)
-    monkeypatch.setenv("VLLM_VENV_ROOT", str(tmp_path / "venv"))
-    monkeypatch.setenv(TOOL_CACHE_ENV, str(tmp_path / "tools"))
-    session = tmp_path / "session"
-    session.mkdir()
-    freeze_base(session, _base("vllm"))
-    assert session_route(session).framework_python == str(venv_python)
 
 
 # -- apply_runtime_benchmark_overrides ------------------------------------

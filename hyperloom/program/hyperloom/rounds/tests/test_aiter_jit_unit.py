@@ -36,7 +36,7 @@ def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
-    for var in ("AITER_ROOT_DIR", "AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR", "VLLM_VENV_ROOT"):
+    for var in ("AITER_ROOT_DIR", "AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setattr(aj, "AITER_CPP_BUILD_PROBE_PATHS", ())
     monkeypatch.setattr(aj, "AITER_JIT_PROBE_PATHS", ())
@@ -945,7 +945,6 @@ def test_serving_dir_ignores_a_missing_wrapper_override(monkeypatch, serving_pac
 def test_serving_dir_unavailable_without_a_package_or_override(monkeypatch):
     monkeypatch.delenv("HYPERLOOM_AITER_JIT_DIR", raising=False)
     monkeypatch.delenv("AITER_JIT_DIR", raising=False)
-    monkeypatch.delenv("VLLM_VENV_ROOT", raising=False)
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
     monkeypatch.setattr(aj, "AITER_JIT_PROBE_PATHS", ())
     assert aj.prepare_serving_so_for_csvs({}) == {"action": "noop", "reason": "aiter jit dir not found"}

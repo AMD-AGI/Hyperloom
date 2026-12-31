@@ -348,9 +348,9 @@ def host_problems(setup: BuildSetup) -> list[str]:
 
 
 def _default_python(image_root: Path) -> str:
-    """The image's interpreter beside ``<prefix>/lib/pythonX.Y/site-packages``, else ``python3``."""
+    """The image's interpreter beside ``<prefix>/lib/pythonX.Y/site-packages``, else this process's."""
     beside = image_root.parent.parent.parent / "bin" / "python3"
-    return str(beside) if beside.is_file() else "python3"
+    return str(beside) if beside.is_file() else sys.executable
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -358,7 +358,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("root", type=Path, help="the directory to set up (on storage the runners share)")
     parser.add_argument("--image-root", type=Path, required=True, help="the image's site-packages")
     parser.add_argument("--gfx", required=True, help="the GPU architecture to build for, such as gfx950")
-    parser.add_argument("--python", help="the image's interpreter (default: bin/python3 of the image root's prefix)")
+    parser.add_argument(
+        "--python", help="the image's interpreter (default: bin/python3 of the image root's prefix, else this one)"
+    )
     parser.add_argument("--builder-image", help="the digest of the image the build runs in (default: the session's)")
     parser.add_argument(
         "--sglang-ref",

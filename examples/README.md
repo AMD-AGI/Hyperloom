@@ -104,14 +104,12 @@ Requirements:
 - `git` is available for dependency checkouts.
 - A serving framework is either already installed, or setup may install one.
 - **Base Python on this GPU host** — the interpreter `install_baremetal.sh`
-  resolves, not a child venv:
+  resolves:
   - Python 3.10+ for SGLang and general operation.
-  - **Exactly Python 3.12** when setup installs vLLM from a ROCm 7.2.x wheel
-    (vLLM 0.36.0 has none, so that route needs
-    `VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72`).
-    The ROCm 10.0 source-build route accepts Python >= 3.11, < 3.15.
-    The isolated framework venv is created from the selected base interpreter,
-    so it does not relax either requirement.
+  - For vLLM, **exactly Python 3.12** on ROCm 7.2.x, where setup installs the
+    vLLM 0.33.0 wheel into an environment of its own, and Python >= 3.11, < 3.15
+    on ROCm 10.0 and 10.1, where it builds vLLM 0.36.0 (0.34.0 with
+    torch 2.11) into the base Python.
 
 In this scenario, `/hyperloom-setup` runs the packaged setup backend on the host:
 

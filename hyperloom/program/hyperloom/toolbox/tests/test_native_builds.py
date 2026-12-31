@@ -559,6 +559,8 @@ def test_a_configured_store_checks_the_host_with_what_it_was_given_and_refuses_w
             "/image/bin/python3",
         )
     ]
+    native_builds(_configured(tmp_path), LocalBlobStore(tmp_path / "blobs"), IMAGE)
+    assert ready_host[-1].python == sys.executable
 
     def not_ready(site: PreflightSite) -> None:
         raise BuildStoreConfigError("setpriv is not on PATH")

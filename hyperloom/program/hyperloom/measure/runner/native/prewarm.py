@@ -45,6 +45,7 @@ import logging
 import os
 import shutil
 import stat
+import sys
 import tempfile
 import time
 import uuid
@@ -107,8 +108,6 @@ _UTF8 = "utf-8"
 _LOG_TAIL = 400
 #: Nothing is stored or signed: the build's key only names it within this process.
 _LOCAL_IMAGE = "prewarm"
-#: The image's interpreter, which imports the aiter being prewarmed.
-_IMAGE_PYTHON = "python3"
 #: The distribution of the image's aiter as the build's root names it: a sheet's root must name one, and the farm lays the
 #: package from the image whatever it says.
 _UNREAD_DIST = (AITER_PACKAGE, "image")
@@ -352,10 +351,10 @@ def _ended(report: PrewarmReport, started: float) -> PrewarmReport:
 
 def preflight_build(package: Path, tables: Sequence[str], gfx: str, cu_num: int) -> dict[str, Any]:
     """Build into the image's aiter at ``package`` the modules of the ``AITER_CONFIG_*`` variables ``tables`` for ``gfx``
-    and ``cu_num``, with the CPU build runner and the image's interpreter, and give the report as a mapping: the ``build``
+    and ``cu_num``, with the CPU build runner and this process's interpreter, which serves too, and give the report as a mapping: the ``build``
     the measure runner hands
     :func:`~hyperloom.rounds.aiter_serving_once.build_image_own_once` for what the launch
     preflight's check of the image's own tables moved aside."""
     environ = build_environment(os.environ, cu_num)
-    builder = isolated_builder(BuildMachine(_LOCAL_IMAGE, _LOCAL_IMAGE, gfx, _IMAGE_PYTHON), environ=environ)
+    builder = isolated_builder(BuildMachine(_LOCAL_IMAGE, _LOCAL_IMAGE, gfx, sys.executable), environ=environ)
     return asdict(prewarm(package, builder, gfx=gfx, cu_num=cu_num, tables=tables))
