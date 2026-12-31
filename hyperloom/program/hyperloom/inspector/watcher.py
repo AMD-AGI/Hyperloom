@@ -13,7 +13,8 @@ Two kinds of data come out of here:
   graph, the timeline's bars and phase bands, measured rounds, graded gains, LLM spend, judge calls, badges).
   The blackboard behind them is read only by the watcher thread, on each poll: live as it stands, in replay as it stood
   at the clock. A replay seek only moves the clock; until the next poll has read the blackboard at it, a view of the
-  past shows no blackboard rather than one later than the clock.
+  past shows no blackboard rather than one later than the clock, and :meth:`Watcher.board_snapshot` waits for that
+  poll.
 
 Nothing here writes into the session directory, and every payload is redacted before it leaves the process.
 """
@@ -178,6 +179,9 @@ class Watcher:
         self.clock = Clock(replay=options.replay, speed=options.speed)
         self.poll_sec = options.poll_sec
         self.lock = threading.RLock()
+        self._board_read = threading.Condition(self.lock)
+        self._seeks = 0
+        self._board_seeks = -1
         self.version = 0
         self.streams = {name: Stream() for name in STREAMS}
         self.judge_calls: list[dict] = []
@@ -250,7 +254,7 @@ class Watcher:
             changed = bool(decisions or calls) or files != self.files
             self.files = files
             self._update_range()
-            replay, at = self.clock.replay, self.clock.now()
+            replay, at, seeks = self.clock.replay, self.clock.now(), self._seeks
         board = self.session.board_at(at) if replay else self.session.board_now()
         skipped = self.session.skipped_rows
         with self.lock:
@@ -262,6 +266,8 @@ class Watcher:
             facts = (board, skipped, scheduler, end, resources)
             changed |= facts != (self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources)
             self.board, self.skipped_rows, self.scheduler, self.run_end, self.agent_resources = facts
+            self._board_seeks = seeks
+            self._board_read.notify_all()
             # The index stays stale until a rebuild on a poll that saw no change: the last files a session writes (the
             # report's Markdown right after its JSON) come with no later change to rebuild on.
             self._index_stale |= changed
@@ -397,10 +403,36 @@ class Watcher:
             "bands": encode(PhaseBand.all_of(decisions)),
         }
 
-    def snapshot(self, include_streams: bool = True) -> dict:
-        """Everything a client needs, at the current clock; redacted. The stream is optional (SSE view ticks)."""
+    def seek(self, t: float | None = None, speed: float | None = None, paused: bool | None = None) -> None:
+        """Move the replay clock (see :meth:`Clock.seek`); the blackboard read before it no longer answers
+        :meth:`board_snapshot`."""
         with self.lock:
-            clock = self.clock.now()
+            self.clock.seek(t, speed=speed, paused=paused)
+            self._seeks += 1
+
+    def board_snapshot(self) -> dict | None:
+        """Live, :meth:`snapshot`; in replay, the snapshot at the clock the latest poll read the blackboard at, once a
+        poll after the latest seek has read it at or after the clock this was asked at (any poll after the latest
+        seek, when a seek came since): ``None`` when none has within two poll periods."""
+        if not self.clock.replay:
+            return self.snapshot()
+        with self._board_read:
+            seeks, asked = self._seeks, self.clock.now()
+
+            def read() -> BoardView | None:
+                if self._board_seeks != self._seeks:
+                    return None
+                assert self.board is not None, "a poll that read the blackboard left none"
+                return self.board if self._seeks != seeks or self.board.at >= asked else None
+
+            board = self._board_read.wait_for(read, timeout=2 * self.poll_sec)
+            return None if board is None else self.snapshot(at=board.at)
+
+    def snapshot(self, include_streams: bool = True, at: float | None = None) -> dict:
+        """Everything a client needs, at *at* (the current clock by default); redacted. The stream is optional (SSE
+        view ticks)."""
+        with self.lock:
+            clock = self.clock.now() if at is None else at
             released = {name: s.released(clock) for name, s in self.streams.items()}
             board, ended = self._board_at(clock), self._ended_at(clock)
             # A test requested by the run's end and still without a result is unfinished, and its bar stops at the end.
@@ -409,7 +441,7 @@ class Watcher:
             decisions = self.streams[DECISION].upto(released[DECISION])
             view = {
                 "version": self.version,
-                "clock": self.clock.info(),
+                "clock": {**self.clock.info(), "now": clock},
                 "run": self.run_info(clock),
                 "summary": self._summary(board, decisions),
                 "tests": encode(tests),
@@ -467,9 +499,9 @@ class Watcher:
                 cursors[name] = n
             return redact(out)
 
-    def artifacts_at(self) -> list[dict]:
+    def artifacts_at(self, clock: float) -> list[dict]:
         with self.lock:
-            return self._artifacts_at(self.clock.now())
+            return self._artifacts_at(clock)
 
     def _artifacts_at(self, clock: float) -> list[dict]:
         """In replay, a file appears once the clock passes its mtime; files written after the last recorded event

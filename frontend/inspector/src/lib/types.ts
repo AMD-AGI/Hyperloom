@@ -134,12 +134,30 @@ export type TestState = "in_flight" | "measured" | "judged" | "withdrawn";
 export type TestHealth =
   "in_flight" | "unfinished" | "ok" | "withdrawn" | "candidate_failed" | "infra_failed" | "unclear";
 
+export interface Judgement {
+  verdict: "improved" | "flat" | "regressed" | "needs_confirm" | "blocked" | "inconclusive";
+  /** The gain over the test's parent, and the bar it had to pass, in percent. */
+  gain_pct: number;
+  threshold_pct: number;
+  /** The tests behind it: the first one, and its retest once there is one. */
+  request_ids: string[];
+  recorded_value: Record<string, number>;
+  accuracy: "passed" | "failed" | "not_measured";
+  /** The checks that kept it from `improved`. */
+  refused_by: string[];
+  fixes_correctness: boolean;
+  foundation_fix: boolean;
+  cache_states_differ: string[];
+}
+
 export interface Test {
   request_id: string;
   branch: string;
   kind: string;
   purpose: string;
   parent_commit: string;
+  /** What it changes in the recipe, and what for. */
+  change: string;
   state: TestState;
   requested_at: number;
   /** When its measurement ran, as its result says; null before the result or when the result does not say. */
@@ -153,6 +171,11 @@ export interface Test {
   failure_class: string | null;
   failure_reason: string | null;
   health: TestHealth;
+  /** The test a retest repeats. */
+  retest_of: string | null;
+  /** The gate's judgement and what its commit table asks for on it; null before the gate judged the test. */
+  judgement: Judgement | null;
+  action: "retest" | "commit" | "request_fork" | "diagnose" | "record_only" | null;
   conclusion: string | null;
   commit_id: string | null;
 }
@@ -376,4 +399,36 @@ export interface ArtifactPayload {
   end?: number;
   truncated?: boolean;
   [key: string]: unknown;
+}
+
+/** What "Explain this" names (POST /api/ask `item`): a test by request id, a branch by name, a commit by id, a decision
+ * by its place in the decision stream and a judge call by its number. The server looks it up at the clock. */
+export interface ItemRef {
+  kind: "test" | "branch" | "commit" | "decision" | "judge_call";
+  id: string;
+}
+
+/** A narration or an answer; times are epoch seconds, `clock` the session time it describes. */
+export interface NarratorEntry {
+  id: string;
+  kind: "narration" | "answer";
+  clock: number;
+  written_at: number;
+  duration_sec: number;
+  model: string;
+  text: string;
+  /** "" when none was pinned or asked. */
+  focus: string;
+  question: string;
+  /** The item an answer explains (null for a plain question or a narration), and the name the server gave it. */
+  item: ItemRef | null;
+  label: string;
+}
+
+/** GET /api/narrator: whether the Inspector was started with --narrate, and the entries at or before the clock. */
+export interface NarratorStatus {
+  available: boolean;
+  reason: string | null;
+  model: string | null;
+  entries: NarratorEntry[];
 }
