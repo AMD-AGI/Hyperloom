@@ -1406,7 +1406,7 @@ def test_vllm_install_keeps_the_image_vllm(tmp_path: Path, monkeypatch):
     lines = _dotenv_lines(dotenv)
     assert "FRAMEWORK=vllm" in lines
     assert "VLLM_ROCM_USE_AITER=1" in lines
-    assert not [line for line in lines if line.startswith("PYTHON=")]
+    assert f"PYTHON={tmp_path.as_posix()}/fake-python" in lines
 
 
 @pytest.mark.parametrize(("mode", "expected"), [("DRY_RUN", "skipping vLLM install"), ("CHECK_ONLY", "vllm OK")])
@@ -1608,6 +1608,7 @@ def test_baremetal_aiter_install_fails_when_import_fails(tmp_path: Path):
         f"checkout {tmp_path / 'aiter'} v0.1.18",
         f"args=-m pip install --constraint {tmp_path / 'constraints.txt'} --config-settings editable_mode=compat -e {tmp_path / 'aiter'}",
         "args=-c import aiter",
+        "args=-m pip uninstall -y amd-aiter",
     ]
 
 

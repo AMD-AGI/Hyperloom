@@ -19,6 +19,8 @@
 
 set -euo pipefail
 
+# The Python a plain shell starts, before anything here changes PATH.
+_SHELL_PYTHON="$(command -v python3 || true)"
 _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=runtime_env.sh
 . "${_script_dir}/runtime_env.sh"
@@ -177,6 +179,9 @@ resolve_python() {
   command -v python3 2>/dev/null && return 0
   return 1
 }
+
+# Whether $1 is the Python a plain shell starts. The folder counts: a virtual environment's links to its base Python.
+is_shell_python() { [ "$1" -ef "$_SHELL_PYTHON" ] && [ "${1%/*}" -ef "${_SHELL_PYTHON%/*}" ]; }
 
 _has_pip() { "$1" -m pip --version >/dev/null 2>&1; }
 
@@ -713,8 +718,10 @@ install_aiter_ref_with_constraints() {
   esac
   AITER_USE_SYSTEM_TRITON="$aiter_use_system_triton" "$py" -m pip install --constraint "$constraint_file" \
     --config-settings editable_mode=compat -e "$aiter_root" || return 1
-  "$py" -c "import aiter" >/dev/null || return 1
-  check_torch_triton_alignment "$py" || return 1
+  "$py" -c "import aiter" >/dev/null && check_torch_triton_alignment "$py" && return 0
+  # Left there, it would pass for an install of the operator's in every later run.
+  "$py" -m pip uninstall -y amd-aiter
+  return 1
 }
 
 # Both engines need AITER: SGLang routes GEMM through it, and kernelforge's
@@ -724,10 +731,12 @@ ensure_aiter_for_python() {
   # A session asks for the distribution, which an interrupted install does not leave.
   if "$py" -c "import importlib.metadata as m; raise SystemExit('aiter' not in m.packages_distributions())" \
     >/dev/null 2>&1; then
-    problem="$("$py" -c "import aiter" 2>&1 >/dev/null)" ||
-      die "the AITER installed in ${py} does not import, and is left as it is: ${problem##*$'\n'}"
-    log "aiter already installed; skipping AITER source install"
-    return 0
+    if problem="$("$py" -c "import aiter" 2>&1 >/dev/null)"; then
+      log "aiter already installed; skipping AITER source install"
+      return 0
+    fi
+    [ -n "$AITER_REF" ] ||
+      die "the AITER installed in ${py} does not import, and is left as it is: ${problem##*$'\n'}. To have setup install one that fits, run ${py} -m pip uninstall amd-aiter and setup again, or name a release in AITER_REF."
   fi
   ensure_rocm_devel_headers "$py"
   install_compatible_aiter "$py" "$aiter_root"
@@ -1171,8 +1180,8 @@ missing_vllm_build_packages() {
     esac
     if command -v "$tool" >/dev/null 2>&1; then
       [ -n "$required" ] || continue
-      # rustup takes the toolchain vLLM's rust-toolchain.toml names.
-      if [ "$tool" = cargo ] && command -v rustup >/dev/null 2>&1; then continue; fi
+      # rustup's own cargo is a link to it, and takes the toolchain vLLM's rust-toolchain.toml names.
+      if [ "$tool" = cargo ] && [ "$(command -v cargo)" -ef "$(command -v rustup)" ]; then continue; fi
       current="$("$tool" --version | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
       if _version_ge "$current" "$required"; then continue; fi
       [ "$tool" = cargo ] || die "${tool} >=${required} is required (found ${current:-unknown})"
@@ -1195,13 +1204,14 @@ ensure_vllm_build_tools() {
     fi
     log "installing the build tools vLLM needs: apt-get install -y ${packages}"
     apt-get update -qq || true
-    # With what git recommends: the certificates it fetches vLLM by.
+    # With what git recommends: the certificates it fetches vLLM by. Ubuntu's rustup conflicts with its cargo and rustc,
+    # which are not setup's to remove.
     # shellcheck disable=SC2086
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $packages >/dev/null || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-remove $packages || true
     packages="$(missing_vllm_build_packages)" || exit 1
     [ -n "$packages" ] || return 0
   fi
-  die "the vLLM source build needs tools this host does not have. On Ubuntu 24.04, as root: apt-get update && apt-get install -y ${packages}. rustup brings the cargo vLLM asks for, 1.95; the one from https://rustup.rs puts it in ${HOME}/.cargo/bin, which has to be on PATH"
+  die "the vLLM source build needs tools this host does not have. On Ubuntu 24.04, as root: apt-get update && apt-get install -y ${packages}. rustup brings the cargo vLLM asks for, 1.95, and replaces Ubuntu's packages cargo and rustc, which setup does not remove itself; the rustup from https://rustup.rs puts its cargo in ${HOME}/.cargo/bin. That cargo has to be on PATH before any older one"
 }
 
 # An existing VLLM_ROOT is taken over only as an unchanged checkout of VLLM_REPO.
@@ -1374,7 +1384,7 @@ install_vllm_framework() {
 require_gpu() {
   local problem
   problem="$("$1" -c "import torch; torch.cuda.init()" 2>&1 >/dev/null)" && return 0
-  die "torch in $1 cannot open the GPU as $(id -un): ${problem##*$'\n'}. /dev/kfd ($(stat -c '%A %U:%G' /dev/kfd 2>/dev/null || echo missing)) and /dev/dri/renderD* have to be there and open to this account: add it to the group that owns them (sudo usermod -aG render,video $(id -un), then log in again), or start the container with --device /dev/kfd --device /dev/dri."
+  die "torch in $1 cannot open the GPU as $(id -un): ${problem##*$'\n'}. /dev/kfd ($(stat -c '%A %U:%G' /dev/kfd 2>/dev/null || echo missing)) and /dev/dri/renderD* have to be there and open to this account: add it to the group that owns them (sudo usermod -aG render,video $(id -un), then log in again), or start the container with --device /dev/kfd --device /dev/dri. HIP_VISIBLE_DEVICES or ROCR_VISIBLE_DEVICES can also hide the card."
 }
 
 # Dispatch the optional bare-metal framework installer.
@@ -1729,13 +1739,17 @@ write_runtime_dotenv() {
   fi
 
   upsert_dotenv_var USER_DATA_PATH "$USER_DATA_PATH"
-  # .env names the interpreter this run went by, or none: one an earlier run left would start the next session on
-  # another Python than the one just set up. In docker mode these lines are the host's, and a container reads none.
-  if ! dotenv_mode_is_docker; then
+  # .env names the interpreter this run went by where a plain shell starts another or it is pinned, and none else: one
+  # an earlier run left would start the next session on another Python than the one just set up. In docker mode these
+  # lines are the host's, and a container reads none.
+  py="$(resolve_python 2>/dev/null || true)"
+  if dotenv_mode_is_docker; then
+    [ "${PYTHON:-}" = "$py" ] || py=""
+  else
+    if [ "${HYPERLOOM_FORCE_PYTHON:-0}" != 1 ] && is_shell_python "$py"; then py=""; fi
     for name in PYTHON HYPERLOOM_FORCE_PYTHON VIRTUAL_ENV; do remove_dotenv_var "$name"; done
   fi
-  py="$(resolve_python 2>/dev/null || true)"
-  if [ -n "${PYTHON:-}" ] && [ "$PYTHON" = "$py" ]; then upsert_dotenv_var PYTHON "$PYTHON"; fi
+  if [ -n "$py" ]; then upsert_dotenv_var PYTHON "$py"; fi
   [ -n "${HYPERLOOM_FORCE_PYTHON:-}" ] && upsert_dotenv_var HYPERLOOM_FORCE_PYTHON "$HYPERLOOM_FORCE_PYTHON"
   [ -n "${VIRTUAL_ENV:-}" ] && upsert_dotenv_var VIRTUAL_ENV "$VIRTUAL_ENV"
   [ -n "${ROCM_PATH:-}" ] && upsert_dotenv_var ROCM_PATH "$ROCM_PATH"

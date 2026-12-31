@@ -507,7 +507,8 @@ it.
   - On ROCm 7.2.x, setup installs vLLM 0.33.0, the last release with a ROCm 7.2 wheel, where the default stopped for
     want of a wheel. It keeps a virtual environment of its own, since the wheel pins its own torch, and Hyperloom runs on
     that environment's Python: setup records it in `.env` for `install.sh` and the `hyperloom-run` skill, and names it at
-    its end for commands typed by hand, which come after `install.sh`. A newer vLLM needs ROCm 10.
+    its end for commands typed by hand, which come after `install.sh`. A newer vLLM needs ROCm 10. On every route `.env`
+    also names the Python setup used where `python3` on `PATH` is another one, such as beside an `/opt/venv`.
   - A round's server runs on the Python Hyperloom runs on, never on another that a `vllm` on `PATH` or `/opt/venv` names,
     and the checks of a source change, the modules built for a test and its profiler use that Python too, not the
     `python3` on `PATH`.
@@ -516,7 +517,8 @@ it.
   - Setup of vLLM ends with the checks a session makes of its Python as it starts, and fails, saying why, where one does
     not hold. `HYPERLOOM_SETUP_COMPLETE=1` in `.env` says it got to its end; `HYPERLOOM_FRAMEWORK_ENV` is gone.
   - What setup refuses, it refuses before it changes anything, a build tool it cannot install and a GPU this account cannot
-    open included. An installed AITER that does not import is reported and left as it is. It no longer adds SGLang
+    open included; without a GPU, `--dry-run` and `--check-only` of a framework install are refused too. An installed
+    AITER that does not import is reported and left as it is, unless `AITER_REF` names one. It no longer adds SGLang
     to a Python that serves vLLM, nor vLLM to one that serves SGLang: the two pin different releases of the same
     packages. `VLLM_VERSION` names a wheel only and is refused on ROCm 10, where the version is that of the commit built.
   - Setup installs into the distribution's own Python too, also where it is marked externally managed (PEP 668): give

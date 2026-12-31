@@ -359,8 +359,8 @@ Setup ends by checking that a session can run vLLM on the Python it settled on
 and names that Python; tell the user to use it for any `hyperloom` command typed by
 hand. On ROCm 7.2.x it is the venv's, by default `/opt/hyperloom/vllm-venv/bin/python`,
 and setup records it as `PYTHON` in `.env`, which `install.sh` and `hyperloom-run`
-read. On ROCm 10 it is the selected Python, recorded only when the user named it with
-`PYTHON`: launch from the same environment.
+read. On ROCm 10 it is the selected Python, recorded the same way where `python3` on
+`PATH` is another one; where it is the same, launch from the same environment.
 
 Older-wheel path only when the user explicitly chooses a pre-0.28 vLLM on a ROCm
 7.2.x host that failed the glibc check:

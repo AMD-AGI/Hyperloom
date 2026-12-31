@@ -122,7 +122,9 @@ Requirements:
   later for vLLM's Rust frontend. Run as root on Ubuntu 24.04, setup installs the
   missing ones with `apt-get`, all but `hipcc`, which comes with ROCm. Under another
   account, first have root run
-  `apt-get update && apt-get install -y git gcc g++ cmake ninja-build rustup`.
+  `apt-get update && apt-get install -y git gcc g++ cmake ninja-build rustup`. That is
+  also for you to run where Ubuntu's `cargo` or `rustc` package is installed: `rustup`
+  replaces both, and setup removes no package.
   Elsewhere get `rustup` from <https://rustup.rs>, and put `$HOME/.cargo/bin` on
   `PATH` of the shell that runs setup.
 - The account that runs setup can open the GPU: `/dev/kfd` and `/dev/dri/renderD*`,
@@ -167,8 +169,9 @@ another one. Then run every `hyperloom` command on that Python:
   the host's torch stays as it is. Setup records this Python as `PYTHON` in `.env`,
   with `HYPERLOOM_FORCE_PYTHON=1`, and `install.sh` and the `hyperloom-run` skill
   go by it.
-- **Every other case**: the base Python. Setup records it only when you named it
-  with `PYTHON`; otherwise activate the same environment for each launch.
+- **Every other case**: the base Python. Setup records it as `PYTHON` in `.env` where
+  `python3` on the `PATH` it was started with is another one, or where
+  `HYPERLOOM_FORCE_PYTHON=1` pins it; otherwise launch from the same environment.
 
 Setup keeps an SGLang or ATOM that imports and a vLLM that is installed. One Python serves one
 framework: setup refuses to add SGLang, vLLM or ATOM to a Python that already
@@ -203,9 +206,7 @@ the ROCm release:
 
 To replace a vLLM that is already installed, first run
 `<that Python> -m pip uninstall vllm`, with `--break-system-packages` where
-pip answers `externally-managed-environment`. Do the same for a source build that has
-no Rust frontend (no file `/opt/hyperloom/vllm/vllm/vllm-rs`): setup takes it for
-installed. Only the default releases are tested.
+pip answers `externally-managed-environment`. Only the default releases are tested.
 
 The installer never installs ROCm itself; the host or image provides the runtime
 and a ROCm-built torch. Two framework-install details are worth knowing:
@@ -272,7 +273,7 @@ Common keys:
 - `HYPERLOOM_RUN_MODE`
 
 Bare-metal setup also writes runtime vars such as `FRAMEWORK`, `ROCM_PATH` and
-`VIRTUAL_ENV`, and `PYTHON` for vLLM on ROCm 7.2.x or when you named one. `AITER_REF` pins ROCm/aiter to a released
+`VIRTUAL_ENV`, and `PYTHON` where `python3` on `PATH` is not the Python it set up. `AITER_REF` pins ROCm/aiter to a released
 tag or commit; when unset the installer selects the newest tag compatible with
 the already-installed ROCm torch/triton stack. The ROCm wheel index for SGLang
 is controlled by `SGLANG_ROCM_EXTRA` and `SGLANG_ROCM_PYPI_VERSION`. Both are

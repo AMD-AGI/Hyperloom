@@ -391,6 +391,7 @@ def _host(tmp_path: Path, *, rocm: str, hip: str) -> _Host:
     return host
 
 
+_AITER_VERSION = "import importlib.metadata as m; print(m.version('amd-aiter'))"
 _WHERE = "import vllm, importlib.metadata as m; print(m.version('vllm'), vllm.__file__)"
 
 
@@ -499,7 +500,34 @@ def test_an_installed_aiter_that_does_not_import_is_named_and_left_alone(tmp_pat
 
     assert done.returncode != 0
     assert "does not import, and is left as it is: RuntimeError: built for another" in done.stderr
-    assert host.ask(host.base, "import importlib.metadata as m; print(m.version('amd-aiter'))") == "0.1.20"
+    assert f"{host.base} -m pip uninstall amd-aiter" in done.stderr
+    assert host.ask(host.base, _AITER_VERSION) == "0.1.20"
+
+    named = host.setup("--install-framework", "vllm", AITER_REF="v0.1.30")
+    assert named.returncode == 0, named.stdout + named.stderr
+    assert host.ask(host.base, _AITER_VERSION) == "0.1.30"
+
+
+@pytest.mark.parametrize(
+    "stub",
+    [
+        'checkout_aiter_ref() { [ "$2" = v0.1.31 ] || exit 1; git -C "$1" checkout -q "$2"; }',
+        "list_aiter_tags_newest_first() { echo v0.1.31; }",
+    ],
+    ids=["interrupted-at-the-next-tag", "no-tag-imports"],
+)
+def test_an_aiter_tag_that_does_not_import_blocks_no_rerun(tmp_path: Path, stub: str) -> None:
+    host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
+    _upstream(tmp_path / "upstream-aiter", "amd-aiter", "0.1.31", {"aiter/__init__.py": "raise RuntimeError\n"})
+
+    assert host.setup("--install-framework", "vllm", stubs=stub).returncode != 0
+    assert "amd-aiter" not in host.ask(
+        host.base, "import importlib.metadata as m; print(*(d.name for d in m.distributions()))"
+    )
+    done = host.setup("--install-framework", "vllm")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert host.ask(host.base, _AITER_VERSION) == "0.1.30"
 
 
 def test_a_failing_setup_leaves_a_dotenv_others_can_write_as_it_was_but_for_the_mark(rocm_10_host: _Host) -> None:
@@ -518,17 +546,33 @@ def test_a_failing_setup_leaves_a_dotenv_others_can_write_as_it_was_but_for_the_
         (workspace / ".env").write_text(before, encoding="utf-8")
 
 
-def test_a_python_setup_did_not_go_by_is_not_recorded(tmp_path: Path) -> None:
-    """An image's own environment goes before an exported PYTHON that nothing forces."""
+@pytest.mark.parametrize(
+    ("active", "named", "recorded"),
+    [
+        (True, {}, False),
+        (True, {"PYTHON": sys.executable}, False),
+        (False, {}, True),
+        (False, {"PYTHON": sys.executable}, True),
+        (True, {"HYPERLOOM_FORCE_PYTHON": "1", "PYTHON": "image/opt/venv/bin/python"}, True),
+    ],
+    ids=["active", "active-another-named", "not-on-path", "not-on-path-another-named", "active-and-pinned"],
+)
+def test_dotenv_names_the_python_setup_went_by_where_a_shell_starts_another(
+    tmp_path: Path, active: bool, named: dict[str, str], recorded: bool
+) -> None:
+    """An image's own environment goes before python3 on PATH and before an exported PYTHON that nothing forces."""
     host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
     (tmp_path / "image" / "opt").mkdir(parents=True)
     (tmp_path / "image" / "opt" / "venv").symlink_to(tmp_path / "base")
+    path = host.env["PATH"] if active else host.env["PATH"].removeprefix(f"{tmp_path}/base/bin:")
+    named = {name: value.replace("image/", f"{tmp_path}/image/") for name, value in named.items()}
 
-    done = host.setup("--skip-base-check", PYTHON=sys.executable)
+    done = host.setup("--skip-base-check", PATH=path, **named)
 
     assert done.returncode == 0, done.stdout + done.stderr
-    assert f"PYTHON={tmp_path}/image/opt/venv/bin/python HYPERLOOM_FORCE_PYTHON=1 " in done.stdout
-    assert "PYTHON" not in host.dotenv
+    used = f"{tmp_path}/image/opt/venv/bin/python"
+    assert f"PYTHON={used} HYPERLOOM_FORCE_PYTHON=1 " in done.stdout
+    assert host.dotenv.get("PYTHON") == (used if recorded else None)
 
 
 def test_rocm_7_2_refuses_a_wheel_the_index_does_not_have(tmp_path: Path) -> None:
@@ -648,12 +692,34 @@ def test_a_run_that_changes_nothing_names_the_build_tools(
     assert _tree(rocm_10_host) == before
 
 
+@pytest.mark.parametrize(("rustups_own", "packages"), [(True, ""), (False, "rustup")])
+def test_rustup_answers_for_its_own_cargo_and_not_for_an_older_one(
+    tmp_path: Path, rustups_own: bool, packages: str
+) -> None:
+    tools = _files(tmp_path, dict.fromkeys(("git", "ninja", "gcc", "g++", "cmake", "rustup"), "#!/bin/sh\necho 99.0\n"))
+    (tools / "rustup").write_text("#!/bin/sh\necho 'no default toolchain' >&2\nexit 1\n", encoding="utf-8")
+    if rustups_own:
+        (tools / "cargo").symlink_to("rustup")
+    else:
+        (tools / "cargo").write_text("#!/bin/sh\necho 'cargo 1.75.0'\n", encoding="utf-8")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+
+    result = _bash(
+        ("_version_ge", "missing_vllm_build_packages"),
+        "missing_vllm_build_packages",
+        {"PATH": f"{tools}:/usr/bin:/bin"},
+    )
+
+    assert result.stdout.strip() == packages, result.stderr
+
+
 def test_missing_build_tools_are_installed_and_a_failure_names_the_command(tmp_path: Path) -> None:
     host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
     stubs = f"{_ROOT}\n{_lacking('git', 'ninja', 'gcc', 'g++', 'cmake', 'cargo', 'rustup')}"
     packages = "git ninja-build gcc g++ cmake rustup"
     log = tmp_path / "apt.log"
-    asked = ["update -qq", f"install -y -qq {packages}"]
+    asked = ["update -qq", f"install -y -qq --no-remove {packages}"]
 
     failed = host.setup("--install-framework", "vllm", stubs=stubs)
     assert failed.returncode != 0
