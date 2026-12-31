@@ -1302,6 +1302,8 @@ install_vllm_from_source() {
   arch="${PYTORCH_ROCM_ARCH:-$(detect_rocm_gfx_arch)}"
   # compat puts the checkout itself on the import path; the default finder is asked only after a folder named vllm in
   # the current directory, which is what the checkout is to its parent.
+  # cargo runs a rustc per CPU, too many for the 1024 open files a login gets where there are more than about 200.
+  ulimit -Sn "$(ulimit -Hn)"
   # Without the variable the build leaves out a Rust frontend that does not compile, and says nothing.
   VLLM_REQUIRE_RUST_FRONTEND=1 VLLM_TARGET_DEVICE=rocm PYTORCH_ROCM_ARCH="$arch" \
     "$py" -m pip install --no-build-isolation --no-deps \

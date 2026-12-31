@@ -203,13 +203,15 @@ def test_wheel_gate_does_not_block_on_an_unreachable_index() -> None:
 
 # Builds a made checkout with nothing from an index: every package folder at its root, installed editable.
 _BACKEND = """
-import os, pathlib, subprocess, zipfile
+import os, pathlib, resource, subprocess, zipfile
 
 def build_editable(directory, config_settings=None, metadata_directory=None):
     # The default mode loses to a folder named after the package in the current directory, and pip run on the
     # distribution's own Python wants the variable.
     assert config_settings == {"editable_mode": "compat"} and os.environ["PIP_BREAK_SYSTEM_PACKAGES"] == "1"
     name = pathlib.Path("NAME").read_text().strip()
+    files, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+    assert name != "vllm" or files == most
     assert name != "vllm" or os.environ["VLLM_REQUIRE_RUST_FRONTEND"] == "1"
     version = subprocess.check_output(["git", "describe", "--tags", "--exact-match"], text=True).strip()[1:]
     info = f"{name.replace('-', '_')}-{version}.dist-info"
@@ -301,7 +303,7 @@ class _Host:
         assert here in text and text.endswith('\nmain "$@"\n')
         script = self.root / "installer.sh"
         versions = (
-            "check_vllm_source_python() { :; }\ncheck_vllm_wheel_python() { :; }\nhost_glibc_version() { echo 2.39; }"
+            "check_vllm_source_python() { :; }\ncheck_vllm_wheel_python() { :; }\nhost_glibc_version() { echo 2.39; }\nulimit -Sn 512"
             "\nensure_openmpi_runtime() { :; }"
         )
         text = re.sub(r'"(/opt)?/venv/bin/python"', lambda found: f'"{self.root}/image{found[0][1:]}', text)
