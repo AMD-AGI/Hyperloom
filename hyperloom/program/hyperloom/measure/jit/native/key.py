@@ -17,12 +17,11 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from hyperloom.measure.docs import PREFIXED_SHA256_RE, SHA256_RE, DocumentError, Reader
 from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.key import tree_identity
-from hyperloom.measure.jit.native.needs import EnvEntry
 from hyperloom.measure.jit.store import file_sha256
 
 __all__ = ["BUILD_SCHEMA", "BuildInputs", "native_digest"]
@@ -77,7 +76,15 @@ class BuildInputs:
         return cls(**fields)
 
 
-def native_digest(entries: Iterable[EnvEntry], base: Path) -> str:
+class ChangedFile(Protocol):
+    """One file a patch stack leaves different (:class:`hyperloom.measure.jit.native.needs.EnvEntry`)."""
+
+    path: str
+    blob: str | None
+    mode: str | None
+
+
+def native_digest(entries: Iterable[ChangedFile], base: Path) -> str:
     """The identity of the native sources ``entries`` make of the tree ``base``: per changed file its path, the hash of
     the file it replaces (empty when it adds one), its blob and its mode (both empty for a removal)."""
     files = (
