@@ -18,7 +18,6 @@ from hyperloom.measure.failures import FailureClassification, FailureEvidence, S
 from hyperloom.measure.phases import PhaseRecorder
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC, SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.round_marks import step_failure
-from hyperloom.measure.second_tracer import SecondTracer as _Tracer
 from hyperloom.measure.socket import RoundOutcome, TestCall
 from hyperloom.rounds.round_folder import RoundFolder, is_round_folder
 from hyperloom.rounds.grid.grid_base import WARMUP_ROUND_DIR, VariantResult
@@ -47,12 +46,13 @@ class Run:
     case_failed: bool = False
     started: float = field(default_factory=time.monotonic)
     notes: list[str] = field(default_factory=list)
+    #: The notes of the result, however the test ended: which profiler its server ran under, and why.
+    outcome_notes: tuple[str, ...] = ()
+    traced_boot: bool = False  # whether the profiler recorded the server's start-up
     #: Ends a round whose server is not ready in time; ``None`` when the caller owns the cancellation.
     boot: BootGuard | None = None
     #: Where the test's phases are stamped: the caller's recorder when the call carries one, else the backend's own.
     phases: PhaseRecorder = field(default_factory=PhaseRecorder)
-    #: The second tracer that traces the test's server (a profile's); ``None`` when it runs untraced.
-    traced: _Tracer | None = None
 
     def add(self, point: int, result: VariantResult) -> bool:
         """Record one result; say whether the test must go on."""
@@ -187,6 +187,7 @@ def ended(run: Run) -> _Ended:
         unrun=_unrun(failing),
         framework_changed=run.call.framework_changed,
         patched_sources=run.call.patched_sources,
+        traced_boot=run.traced_boot,
     )
     verdict = classify_test_failure(returncode=returncode, error_class=run.error_class, evidence=evidence)
     return _Ended(rounds, returncode, stderr, verdict)

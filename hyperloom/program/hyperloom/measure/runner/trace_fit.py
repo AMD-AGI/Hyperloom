@@ -8,7 +8,7 @@ the whole result would then be refused as ``output_too_large`` after the test ha
 Before the inventory, the traces are made to fit, in two steps, each only when the output is still over the cap:
 
 1. every trace written uncompressed is gzipped (the trace analysis reads ``.json.gz`` as it reads ``.json``);
-2. only the traces of the primary rank (rank 0 of each parallel dimension a file name states) are kept: the steady-state
+2. only the traces of the primary rank (rank 0 of each parallel dimension a file's path states) are kept: the steady-state
    window every rank records is the same program, and the analysis reads one rank.
 
 What was done is recorded in ``trace_fit.json`` beside the traces' directory and in the result's notes. An output still
@@ -43,8 +43,9 @@ _FAILURE_LOGS = frozenset({SERVER_LOG, *LIVE_LOGS, _LAYOUT.client_stderr.name, _
 _FAILURE_RECORDS = frozenset({REPORT_FILE, ROUNDS_FILE})
 #: The record of what was done to fit the traces, below the output directory (not a trace: its name ends otherwise).
 TRACE_FIT_FILE = "trace_fit.record"
-#: A rank a trace file's name states: sglang names them ``<id>-TP-<rank>[-DP-<rank>][-EP-<rank>]...``.
-_RANK = re.compile(r"-(?:TP|DP|EP|PP|RANK)-(\d+)", re.IGNORECASE)
+#: A rank a trace's path below the profile states, a word of its own: SGLang's ``<id>-TP-1-DP-0``, vLLM's
+#: ``dp0_pp0_tp1_pcp0_dcp0_ep1_rank1`` or ``rank1``, ATOM's directory ``rank_1``.
+_RANK = re.compile(r"(?<![^-_./])(?:TP|DP|EP|PP|PCP|DCP|RANK)[-_]?(\d+)(?![^-_./])", re.IGNORECASE)
 
 
 def fit_traces(files_dir: Path, max_total_bytes: int) -> str | None:
@@ -140,11 +141,11 @@ def _is_primary(name: str) -> bool:
 def _drop_secondary_ranks(profile: Path) -> list[str]:
     """Remove the traces below ``profile`` that are not the primary rank's, when one that is remains; those removed."""
     traces = [path for path in _regular_files(profile) if is_trace_file(path.name)]
-    if not any(_is_primary(path.name) for path in traces):
+    if not any(_is_primary(str(path.relative_to(profile))) for path in traces):
         return []
     dropped = []
     for path in sorted(traces):
-        if not _is_primary(path.name):
+        if not _is_primary(str(path.relative_to(profile))):
             path.unlink()
             dropped.append(str(path.relative_to(profile)))
     return dropped

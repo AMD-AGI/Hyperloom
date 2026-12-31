@@ -7,11 +7,13 @@
 A fake `sglang` package with the scheduler's, model runner's and graph runners'
 signatures at the pin (v0.5.22): the scheduler is patched when imported, the model
 side when the scheduler builds its worker, and a scheduler whose signatures differ is
-left alone. Step fields from fake ScheduleBatches: kinds, context lengths, the
+left alone. A batch's step marker on the forward's stream, on the schedulers up to v1.0.0 and
+the later ones. Step fields from fake ScheduleBatches: kinds, context lengths, the
 fingerprint's independence of request order, and the startup requests' names. The
 server warmup's request gets its id only on the warmup thread.
 """
 
+import contextlib
 import os
 import subprocess
 import sys
@@ -74,6 +76,8 @@ class CustomAllReduceV2:
     def custom_all_reduce(self, input): return input
 """
 
+CUSTOM_OP = "def _profiling(): return False"
+
 REQUESTS = """
 def post(url, *args, **kwargs):
     return kwargs.get("json")
@@ -88,6 +92,8 @@ print("patched", getattr(s.Scheduler, "_ruppell_patched", False))
 s.Scheduler().init_model_worker()
 import sglang.srt.model_executor.model_runner as mr
 print("model_side", a._state["model_side"])
+import sglang.srt.utils.custom_op as ops
+print("ops dispatched", ops._profiling())
 import sglang.srt.model_executor.runner.decode_cuda_graph_runner as d
 print("decode", getattr(d.DecodeCudaGraphRunner, "_ruppell_patched", False))
 import sglang.srt.entrypoints.http_server as h
@@ -122,6 +128,7 @@ def fake_sglang(root, scheduler_src):
     )
     write(root, "sglang/srt/entrypoints/http_server.py", HTTP)
     write(root, "sglang/srt/distributed/device_communicators/custom_all_reduce_v2.py", COMM)
+    write(root, "sglang/srt/utils/custom_op.py", CUSTOM_OP)
     with open(os.path.join(root, "requests.py"), "w") as f:
         f.write(textwrap.dedent(REQUESTS))
 
@@ -175,6 +182,31 @@ def batch(mode, rids, ext=None, pre=None, seq=None, spec=None):
     )
 
 
+def marker_streams():
+    import ruppell
+    from ruppell.adapters import sglang as adapter
+
+    begun = []
+    ruppell.step_begin = lambda sid, stream=None, **fields: begun.append(stream)
+    adapter._scope = lambda name: contextlib.nullcontext()
+    adapter._state.update(mode=adapter.ACTIVE, draft_tokens=0)
+    later = SCHEDULER.replace("    def launch_batch_sample_if_needed(self, batch_result, cur_batch): pass\n", "")
+    for source, attributes, want in (
+        (SCHEDULER, {"enable_overlap": True}, "forward"),
+        (SCHEDULER, {"enable_overlap": False}, None),  # the current stream
+        (later, {}, "forward"),
+    ):
+        module = {}
+        exec(source, module)
+        adapter.patch_scheduler(NS(**module))
+        scheduler = module["Scheduler"]()
+        scheduler.__dict__.update(attributes, forward_stream="forward")
+        adapter._state["open"] = None
+        scheduler.run_batch(batch("DECODE", ["a"]))
+        assert begun == [want], (attributes, begun)
+        begun.clear()
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         good = os.path.join(tmp, "good")
@@ -183,6 +215,7 @@ def main():
         for want in (
             "patched True",
             "model_side True",
+            "ops dispatched True",
             "decode True",
             "warmup ruppell-warmup-",
             "other None",
@@ -209,6 +242,7 @@ def main():
         del os.environ["RUPPELL_OUT"]
 
     sys.path.insert(0, PY)
+    marker_streams()
     from ruppell.adapters.sglang import attention_dp, held_fields, startup_kind, step_fields
 
     # what the scheduler holds beside the batch it runs: its queue, and its running batch's requests that
@@ -240,6 +274,8 @@ def main():
     assert dec["kind"] == "decode" and dec["rows"] == 2 and dec["context_lengths"] == [121, 501], dec
     swapped = step_fields(batch("DECODE", ["b", "a"], ext=[20, 500], seq=[501, 121]))
     assert swapped["fingerprint"] == dec["fingerprint"] and swapped["context_lengths"] == dec["context_lengths"]
+    cached = step_fields(batch("EXTEND", ["a"], ext=[1], pre=[499]))  # all but one token of the prompt was cached
+    assert cached["kind"] == "prefill", cached
     mix = step_fields(batch("MIXED", ["a", "c"], ext=[1, 300], pre=[120, 0]))
     assert mix["kind"] == "mixed" and mix["rows"] == 301 and mix["context_lengths"] == [121, 300], mix
     nolens = step_fields(batch("DECODE", ["a"], seq=None))  # spec-v2 overlap: seq_lens_cpu unset

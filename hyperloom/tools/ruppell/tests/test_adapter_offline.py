@@ -168,6 +168,8 @@ def main():
     assert mix["kind"] == "mixed" and mix["context_lengths"] == [106, 500], mix
     pre = step_fields(so({"c": 500}, {}, {"c": 0}, {}))
     assert pre["kind"] == "prefill", pre
+    cached = step_fields(so({"c": 1}, {}, {"c": 499}, {}))  # all but one token of the prompt was cached
+    assert cached["kind"] == "prefill", cached
     empty = step_fields(so({}, {}, {}, {}))
     assert empty["kind"] == "empty" and empty["running_requests"] == 0, empty
     swapped = step_fields(so({"b": 6, "a": 6}, {"b": [0] * 5, "a": [0] * 5}, {}, {"b": 200, "a": 100}))

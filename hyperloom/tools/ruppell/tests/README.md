@@ -28,7 +28,7 @@ that build or run torch code (`test_cpu_op_args_offline.py`, `test_hooks_compile
 | File | What |
 | --- | --- |
 | `test_offline.py` | analysis and Chrome export on synthetic records: graph join, refusal on a changed replay sequence, steps, overlap lanes, flow structure |
-| `test_multistream_offline.py` | graphs captured across streams, joined in the runtime's depth-first order |
+| `test_multistream_offline.py` | graphs captured across streams, joined in the runtime's order: depth-first, or level by level |
 | `test_copies_offline.py`, `test_ranges_offline.py`, `test_collectives_offline.py`, `test_nccl_plugin_offline.py`, `test_rccl_channel_events_offline.py` | memory copies, ROCTX ranges, collective calls, the NCCL/RCCL profiler plugin, and `ruppell run`'s choice of RCCL channel events |
 | `test_db_offline.py` | the run database: every source's table through it equals its reader's; one worker against one per process; rebuild rules and the lock; the SQL views and the `db`/`sql` CLI; the rules; the witness in SQL against the Python witness, field for field |
 | `test_birdeye_offline.py` | birdeye, ruppell's basic built-in report |
@@ -38,6 +38,7 @@ that build or run torch code (`test_cpu_op_args_offline.py`, `test_hooks_compile
 | `test_view_db_offline.py` | the viewer's index folded into the run database: the bundle built by the database's workers, by the index's own workers, and analysed in turn (`RUPPELL_INDEX_DB=0`) is the same, byte for byte; the database the index built equals `ruppell db`'s |
 | `test_adapter_offline.py`, `test_sampling_offline.py`, `test_compiled_offline.py`, `test_tuning_offline.py` | the vLLM adapter against fake vLLM modules: plumbing, detail sampling, compiled-region scopes, the tuning pin |
 | `test_sglang_adapter_offline.py`, `test_sglang_sigterm_offline.py` | the SGLang adapter against fake SGLang modules, and its SIGTERM flush |
+| `test_torch_profiler_offline.py` | ruppell behind the server's own profile control: which steps vLLM's and SGLang's window records and exports |
 | `test_dlrm_adapter_offline.py`, `test_backward_offline.py` | the DLRMv4 training adapter, and backward attribution |
 | `test_inductor_offline.py`, `test_inductor_dynamo.py`, `test_hooks_compiled.py` | the Inductor adapter, its region wrappers under real Dynamo, and module hooks inside a `torch.compile` region |
 | `test_cpu_ops_default_offline.py`, `test_cpu_op_args_offline.py` | the CPU op tree's default, and its op arguments against the torch profiler's |

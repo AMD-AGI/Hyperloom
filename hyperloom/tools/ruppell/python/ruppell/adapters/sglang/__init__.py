@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 """The SGLang adapter: steps, scopes and graph keys from inside SGLang's scheduler and model
-runner, with no change to SGLang. Pinned to SGLang v0.5.22; the facts below were observed on it.
+runner, with no change to SGLang. For SGLang v0.5.22 to v1.0.1; the facts below were observed on v0.5.22.
 
 SGLang loads it as a general plugin (entry point `sglang.srt.plugins`) in every process
 that calls `load_plugins()`: the main (HTTP) process, one scheduler per TP rank, the
@@ -40,7 +40,7 @@ already imported. There it wraps:
   are the requests in flight on this scheduler, which is what a load client counts. A step stays
   open until the next batch's `run_batch`, the loop's `on_idle`, or a named step: under
   the overlap loop (the default) batch N's sampling is launched after `run_batch`
-  returns, and the last batch before idle has its result processed in an iteration that
+  returns (up to v1.0.0), and the last batch before idle has its result processed in an iteration that
   runs no batch, so closing any earlier would leave that work between steps. Batch N-1's
   result processing lands in step N, in its own scope. The overlap loop runs the forward
   on the scheduler's `forward_stream`, so the step's markers go there.
@@ -103,6 +103,7 @@ MODEL_RUNNER = "sglang.srt.model_executor.model_runner"
 DECODE_RUNNER = "sglang.srt.model_executor.runner.decode_cuda_graph_runner"
 PREFILL_RUNNER = "sglang.srt.model_executor.runner.prefill_cuda_graph_runner"
 BREAKABLE = "sglang.srt.model_executor.runner_backend_utils.breakable_cuda_graph.breakable_cuda_graph"
+CUSTOM_OP = "sglang.srt.utils.custom_op"
 NAMED_BASE = 1 << 40
 WARMUP_RID = "ruppell-warmup-"
 HEALTH_RID = "HEALTH_CHECK"  # sglang.srt.constants.HEALTH_CHECK_RID_PREFIX
@@ -237,7 +238,8 @@ def step_fields(batch: Any, draft_tokens: int = 0) -> dict:
     spec = draft_tokens if not batch.spec_algorithm.is_none() else 0
     tokens, ctx, extending = _tokens_and_context(batch, reqs, mode, spec)
     order = sorted(range(len(reqs)), key=lambda i: rids[i])
-    decoding = [tokens[i] == 1 + spec for i in order]
+    # a batch that only extends decodes nothing: one token is what the prefix cache left of a prompt
+    decoding = [tokens[i] == 1 + spec and (mode.is_mixed() or not extending) for i in order]
     kind = _step_kind(decoding)
     spec_rows = spec * sum(1 for d in decoding if d)
     fp = hashlib.blake2b(
@@ -629,6 +631,9 @@ def patch_model_side() -> List[str]:
     problems = _check(R, RUNNER_EXPECTED) or _patch_graph_side()
     if problems:
         return problems
+    # from v0.5.23 on SGLang calls its own ops past PyTorch's dispatcher, where the CPU op tree sees them, unless
+    # it is profiled
+    importlib.import_module(CUSTOM_OP)._profiling = lambda: True
 
     orig_load = R.load_model
     orig_cg = R.init_cuda_graphs
@@ -694,16 +699,16 @@ SCHEDULER_EXPECTED = {
     "get_next_batch_to_run": [SELF_ARG, "running_batch", "last_batch"],
     "run_batch": [SELF_ARG, "batch"],
     "process_batch_result": [SELF_ARG, "batch", "result"],
-    "launch_batch_sample_if_needed": [SELF_ARG, "batch_result", "cur_batch"],
     "on_idle": [SELF_ARG],
     "release_host_resources": [SELF_ARG],
 }
+DELAYED_SAMPLE = "launch_batch_sample_if_needed"  # up to v1.0.0; later schedulers sample inside run_batch
 
 
 def _forward_stream(scheduler: Any) -> Any:
-    """The stream the batch's forward runs on: the scheduler's forward_stream under the overlap
-    loop, else the current stream (None)."""
-    return getattr(scheduler, "forward_stream", None) if getattr(scheduler, "enable_overlap", False) else None
+    """The stream the batch's forward runs on: the scheduler's forward_stream, but the current stream (None)
+    without overlap up to v1.0.0. A later scheduler has no `enable_overlap`: both its loops run on forward_stream."""
+    return scheduler.forward_stream if getattr(scheduler, "enable_overlap", True) else None
 
 
 def _draft_tokens() -> int:
@@ -719,6 +724,7 @@ def _draft_tokens() -> int:
 
 def patch_scheduler(mod: Any) -> None:
     import ruppell
+    from ruppell.adapters import detail_rule
 
     S = getattr(mod, "Scheduler", None)
     if S is None or getattr(S, PATCHED_MARK, False):
@@ -735,6 +741,7 @@ def patch_scheduler(mod: Any) -> None:
         )
         return
     orig = {name: getattr(S, name) for name in SCHEDULER_EXPECTED}
+    orig[DELAYED_SAMPLE] = getattr(S, DELAYED_SAMPLE, None)
 
     def init_model_worker(self, *args, **kwargs):
         problems = patch_model_side()
@@ -772,6 +779,9 @@ def patch_scheduler(mod: Any) -> None:
         if _state["mode"] != ACTIVE or batch.forward_mode.is_prebuilt():
             return orig["run_batch"](self, batch, *args, **kwargs)
         _close_open()
+        if detail_rule.closed(_state):
+            _state["step"] += 1
+            return orig["run_batch"](self, batch, *args, **kwargs)
         fields = step_fields(batch, _state.setdefault("draft_tokens", _draft_tokens()))
         held = held_fields(self, batch)
         if not held and not _state.get("held_missing"):
@@ -800,7 +810,7 @@ def patch_scheduler(mod: Any) -> None:
 
     def launch_batch_sample_if_needed(self, batch_result, cur_batch, *args, **kwargs):
         with _scope("scheduler.launch_batch_sample"):
-            return orig["launch_batch_sample_if_needed"](self, batch_result, cur_batch, *args, **kwargs)
+            return orig[DELAYED_SAMPLE](self, batch_result, cur_batch, *args, **kwargs)
 
     def process_batch_result(self, batch, result, *args, **kwargs):
         with _scope("scheduler.process_batch_result"):
@@ -817,7 +827,8 @@ def patch_scheduler(mod: Any) -> None:
     S.init_model_worker = init_model_worker
     S.get_next_batch_to_run = get_next_batch_to_run
     S.run_batch = run_batch
-    S.launch_batch_sample_if_needed = launch_batch_sample_if_needed
+    if orig[DELAYED_SAMPLE]:
+        S.launch_batch_sample_if_needed = launch_batch_sample_if_needed
     S.process_batch_result = process_batch_result
     S.on_idle = on_idle
     S.release_host_resources = release_host_resources
@@ -886,8 +897,10 @@ def register() -> None:
     if os.environ.get("RUPPELL_SGLANG") != "1" or _state["patched"]:
         return
     _state["patched"] = True
+    from ruppell.adapters import torch_profiler
     from ruppell.adapters.vllm import collectives
 
+    torch_profiler.install(_state)
     if collectives.enabled():  # each collective call beside the kernels' scope, as for vLLM
         PATCHES.update(collectives.patches(collectives.SGLANG_TARGETS))
         collectives.patch_torch_distributed()

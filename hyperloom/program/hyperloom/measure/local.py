@@ -34,7 +34,6 @@ from collections.abc import Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-import yaml
 from inference_suite.contracts import FailedStep
 from inference_suite.frameworks import ModelFileError, framework_facts, framework_named
 
@@ -51,7 +50,6 @@ from hyperloom.common.outside_facts import (
     ENV_EVAL_ONLY,
     ENV_NUM_PROMPTS,
     ENV_RUN_EVAL,
-    ENV_TP,
     ROCR_VISIBLE_DEVICES_ENV,
 )
 from hyperloom.contracts.measurement import SandboxFacts
@@ -59,7 +57,6 @@ from hyperloom.frameworks.framework_registry import (
     SESSION_FRAMEWORK_ENV,
     extra_args_env,
     hal_statistics_flag,
-    torch_profiled,
 )
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import (
@@ -83,8 +80,7 @@ from hyperloom.measure.phases import (
 )
 from hyperloom.measure.profile_traces import PROFILE_DIR, collect_traces, round_has_traces
 from hyperloom.measure.repro import ReproError, find_case, run_case
-from hyperloom.measure import second_tracer
-from hyperloom.measure.second_tracer import SecondTracer as _Tracer
+from hyperloom.measure import ruppell_profile
 from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, ROLE_WARMUP, RoundShape
 from hyperloom.measure.round_marks import read_runs, round_boundaries
 from hyperloom.sandbox.node import node_name
@@ -149,28 +145,17 @@ class LocalMeasurementBackend:
         """Run ``call`` to the end and return its outcome; the inference server is reclaimed when this returns."""
         _validate(call)
         phases = PhaseRecorder() if call.phases is None else call.phases
-        notes: list[str] = []
-        tracer = None
-        try:
-            with _PROCESS_LOCK:
-                call = _seeded(call, phases)
-                phases.begin(KERNEL_TABLES)
-                tracer = _tracer(call, notes)
-                run = _measure(call, phases, tracer, notes)
-                failed = _traced_attempt_failed(run)
-                if failed and tracer is not None:
-                    notes.append(f"{tracer.name}: attempt failed ({failed}), profiled again without it")
-                    _set_aside(run)
-                    run = _measure(call, phases, None, notes)
-            _raise_on_timeout(run)
-            if run.call.kind == _PROFILE:
-                _gather_traces(run, call.points[0])
-            if run.traced is not None:
-                notes.extend(run.traced.report(Path(run.call.output_dir), _ranks(run.call)))
-        finally:
-            if tracer is not None:
-                tracer.close()
-        return _staged(dataclasses.replace(_outcome(run), notes=tuple(notes)), call, phases)
+        with _PROCESS_LOCK:
+            call = _seeded(call, phases)
+            phases.begin(KERNEL_TABLES)
+            if call.kind == _PROFILE and ruppell_profile.profiles(_point(call.points[0]).framework):
+                run = _profiled(call, phases)
+            else:
+                run = _measure(call, phases)
+        _raise_on_timeout(run)
+        if run.call.kind == _PROFILE:
+            _gather_traces(run, call.points[0])
+        return _staged(_outcome(run), call, phases)
 
 
 def _seeded(call: TestCall, phases: PhaseRecorder) -> TestCall:
@@ -196,15 +181,12 @@ def _staged(outcome: TestOutcome, call: TestCall, phases: PhaseRecorder) -> Test
     return outcome
 
 
-def _measure(call: TestCall, phases: PhaseRecorder, tracer: _Tracer | None, notes: list[str]) -> Run:
-    """Lay out the test's environment, run its rounds and give what they produced; ``tracer`` traces the server of a
-    profile, when it can be given the points (a note says why not)."""
+def _measure(call: TestCall, phases: PhaseRecorder) -> Run:
+    """Lay out the test's environment, run its rounds and give what they produced."""
     with _framework_tables(call) as private:
         call = private.call
         with _test_environment(call) as unset_envs:
-            call, tracer = _traced(call, tracer, notes)
             run = Run(call, [name for name in unset_envs if name not in private.redirected], phases=phases)
-            run.traced = tracer
             with _watch_output(call), _guard_boot(run):
                 asyncio.run(_runner_of(call)(run))
     return run
@@ -689,27 +671,26 @@ def _model_of(call: TestCall) -> str:
         raise ReproError(f"cannot name the model the case asks for: {exc}") from exc
 
 
-def _tracer(call: TestCall, notes: list[str]) -> _Tracer | None:
-    """The installed second tracer made ready for a profile test, or ``None``, with a note when it says why not."""
-    if call.kind != _PROFILE or not torch_profiled(_point(call.points[0]).framework):
-        return None
-    prepared = second_tracer.prepare(call.points, os.environ)
-    if isinstance(prepared, str):
-        notes.append(prepared)
-        return None
-    return prepared
-
-
-def _traced(call: TestCall, tracer: _Tracer | None, notes: list[str]) -> tuple[TestCall, _Tracer | None]:
-    """The call whose points launch their servers under ``tracer``; unchanged, with a note, when it cannot be given
-    them. Read in the test's own process environment, which the server inherits."""
-    if tracer is None:
-        return call, None
-    try:
-        return dataclasses.replace(call, points=tracer.traced_points(call.points, os.environ)), tracer
-    except (second_tracer.TracerError, OSError, ValueError, yaml.YAMLError) as exc:
-        notes.append(f"{tracer.name}: skipped ({str(exc).strip()[:300]})")
-        return call, None
+def _profiled(call: TestCall, phases: PhaseRecorder) -> Run:
+    """A profile taken with ruppell or, where that fails, with the PyTorch profiler in the time that is left."""
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="hl-ruppell-") as scratch:
+        try:
+            point = ruppell_profile.traced_point(Path(call.points[0]), Path(scratch))
+        except ruppell_profile.RuppellUnavailable as exc:
+            why = str(exc)
+        else:
+            run = _measure(dataclasses.replace(call, points=(point,)), phases)
+            run.outcome_notes, run.traced_boot = ("ran under ruppell",), True
+            failed = _traced_attempt_failed(run)
+            if not failed:
+                return run
+            why = ruppell_profile.mismatch(Path(scratch)) or failed
+            _set_aside(run)
+    left = max(1, int(call.timeout_sec - (time.monotonic() - started)))
+    run = _measure(dataclasses.replace(call, timeout_sec=left), phases)
+    run.outcome_notes = (f"ran under the PyTorch profiler, not ruppell: {why}",)
+    return run
 
 
 def _traced_attempt_failed(run: Run) -> str:
@@ -718,7 +699,7 @@ def _traced_attempt_failed(run: Run) -> str:
     A round that failed, or passed with no trace, is run again; a timeout, a cancellation or a run out of the session's
     time is not: the time is spent.
     """
-    if run.traced is None or run.stopped_rc is not None:
+    if run.stopped_rc is not None:
         return ""
     if any(result.error_class in _TIMEOUT_CLASSES for _, result in run.results):
         return ""
@@ -732,22 +713,14 @@ def _traced_attempt_failed(run: Run) -> str:
 
 
 def _set_aside(run: Run) -> None:
-    """Remove what the failed traced attempt left in the test's output, keeping the tail of its server log, so the
+    """Remove what the failed traced attempt left in the test's output, keeping its server log, so the
     attempt without the tracer starts from an empty one and the bundle carries one attempt's traces."""
     output = Path(run.call.output_dir)
     for _, result in run.results:
-        second_tracer.keep_attempt(result.server_log_path, output)
+        if result.server_log_path:
+            shutil.copyfile(result.server_log_path, output / "ruppell_attempt.log")  # no log reader takes this name
         if result.workspace:
             shutil.rmtree(result.workspace, ignore_errors=True)
-    shutil.rmtree(output / "capture_traces", ignore_errors=True)
-
-
-def _ranks(call: TestCall) -> int:
-    """The worker processes a second tracer's check expects: the point's tensor-parallel size."""
-    try:
-        return max(1, int(_point(call.points[0]).envs.get(ENV_TP) or 1))
-    except (TypeError, ValueError):
-        return 1
 
 
 def _gather_traces(run: Run, point_path: str | Path) -> None:
@@ -782,9 +755,7 @@ def _gather_traces(run: Run, point_path: str | Path) -> None:
 def _raise_on_timeout(run: Run) -> None:
     for _, result in run.results:
         if result.error_class in _TIMEOUT_CLASSES:
-            raise MeasurementTimeout(
-                run.call.task_id, run.call.timeout_sec, output=result.error, phases=stamped_phases(run)
-            )
+            raise MeasurementTimeout(run.call.task_id, run.call.timeout_sec, stamped_phases(run), run.outcome_notes)
 
 
 def _image_digest(call: TestCall) -> str | None:
@@ -826,4 +797,5 @@ def _outcome(run: Run) -> TestOutcome:
         failure_class=failure_class,
         failure_reason=verdict.failure_reason,
         phases=stamped_phases(run),
+        notes=run.outcome_notes,
     )

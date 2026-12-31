@@ -66,7 +66,7 @@ def _chain():
             try:
                 import importlib.util
 
-                spec = importlib.util.spec_from_file_location("_ruppell_shadowed_sitecustomize", f)
+                spec = importlib.util.spec_from_file_location("sitecustomize", f)  # a hook may act by this name only
                 spec.loader.exec_module(importlib.util.module_from_spec(spec))
             except Exception as e:
                 print(f"[ruppell] the shadowed sitecustomize ({f}) failed: {e}", file=sys.stderr, flush=True)

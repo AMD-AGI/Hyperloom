@@ -17,13 +17,23 @@ torch --process N` one rank (`python/ruppell/export/torch_profiler.py`):
   default of `export --format torch`) or its module path with layer indices
   folded (`--op-names path`, the default of `tracelens`), with `Input Dims`
   from the scope's shape and the module path in `args.ruppell_scope`; with
-  the CPU op tree ([cpu-ops.md](cpu-ops.md)), the recorded aten op;
+  the CPU op tree ([cpu-ops.md](cpu-ops.md)), the recorded aten op, whose
+  `External id` its kernels have;
+- each kernel names the module that launched it, by class and inside the one
+  around it, in `args.module` (`Qwen3MLP.RowParallelLinear`), the same for every
+  layer;
+- copies and fills are `gpu_memcpy` and `gpu_memset` events: the copies a
+  DMA engine ran, and what HIP ran as a kernel of its own (`__amd_rocclr_copyBuffer`);
 - each engine step becomes two ranges with one name and one `External id`,
   as `record_function` makes them: a CPU `user_annotation` over the step's
   host window, on the thread that launched its work (TraceLens finds steps
   there), and a `gpu_user_annotation` over its kernels (`args.ruppell_step`
-  is the step id). The name is the framework's own step annotation, computed
-  by the adapter the way the framework computes it: vLLM's detailed
+  is the step id). The `user_annotation` has the step's time on the GPU
+  (`args.gpu_us`) and, where the file leaves out the steps after it (a run
+  recorded with `RUPPELL_DETAIL=K/N`, or `--kind`), the time up to the next step
+  it holds (`args.unrecorded_us`), which is no idle time. The name is the
+  framework's own step annotation, computed by the adapter the way the framework
+  computes it: vLLM's detailed
   `execute_N_context_n(sq..sk..sqsq..sqsk..)_generation_n(...)`
   (`Worker.annotate_profile`), SGLang's `step[MODE bs=.. c_*/g_* ..]`
   (`build_step_span_name`). TraceLens reads the step's phase and its

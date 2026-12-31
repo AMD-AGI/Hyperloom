@@ -86,6 +86,7 @@ DRAFTER = "drafter"
 SPECULATOR = "speculator"
 
 TARGET = "vllm.v1.worker.gpu.model_runner"
+V1_RUNNER = "vllm.v1.worker.gpu_model_runner"
 WARMUP = "vllm.v1.worker.gpu.warmup"
 WORKER = "vllm.v1.worker.gpu_worker"
 NAMED_BASE = 1 << 40
@@ -125,7 +126,8 @@ def step_fields(so: Any) -> dict:
     for rid, n in zip(getattr(cached, "req_ids", []), getattr(cached, "num_computed_tokens", [])):
         computed[rid] = int(n)
     order = sorted(sched)
-    decoding = [sched[r] == 1 + spec.get(r, 0) for r in order]
+    new = {r.req_id for r in so.scheduled_new_reqs}  # may have one token left of its prompt, and decodes nothing
+    decoding = [r not in new and sched[r] == 1 + spec.get(r, 0) for r in order]
     if not order:
         kind = "empty"
     elif all(decoding):
@@ -546,7 +548,11 @@ def _log_compiled() -> None:
 def _begin_step(scheduler_output: Any) -> None:
     """Open the step of one execute_model call."""
     import ruppell
+    from ruppell.adapters import detail_rule
 
+    if not _state["warmup"] and detail_rule.closed(_state):
+        _state["step"] += 1
+        return
     fields = step_fields(scheduler_output)
     if _state["warmup"]:
         # vLLM's startup warmup drives execute_model with made-up batches:
@@ -668,6 +674,19 @@ def patch_runner(mod: Any) -> None:
     _log(f"patched {TARGET}.GPUModelRunner")
 
 
+def refuse_v1_runner(mod: Any) -> None:
+    """The v1 runner (vLLM up to 0.27) has no hooks here. Said when one is made: the v2 runner borrows its functions."""
+    init = mod.GPUModelRunner.__init__
+
+    def __init__(self, *args, **kwargs):
+        from ruppell.adapters import not_active
+
+        _log("vllm adapter NOT active in this process: " + not_active("vllm", ["the v1 model runner has no hooks"]))
+        init(self, *args, **kwargs)
+
+    mod.GPUModelRunner.__init__ = __init__
+
+
 def patch_warmup(mod: Any) -> None:
     """Flag vLLM's startup warmup (`_warmup_kernels`, which drives
     execute_model and sample_tokens with made-up batches), so its steps are
@@ -720,7 +739,7 @@ def patch_worker(mod: Any) -> None:
 
 # ---- installation ---------------------------------------------------------------------------------
 
-PATCHES = {TARGET: patch_runner, WARMUP: patch_warmup, WORKER: patch_worker}
+PATCHES = {TARGET: patch_runner, V1_RUNNER: refuse_v1_runner, WARMUP: patch_warmup, WORKER: patch_worker}
 
 
 def register() -> None:
@@ -728,8 +747,9 @@ def register() -> None:
     if os.environ.get("RUPPELL_VLLM") != "1" or _state["patched"]:
         return
     _state["patched"] = True
-    from ruppell.adapters import tuning
+    from ruppell.adapters import torch_profiler, tuning
 
+    torch_profiler.install(_state)
     if tuning.enabled():  # RUPPELL_TUNING: run-time tuning pinned across processes and servers
         PATCHES.update(tuning.PATCHES)
     from ruppell.adapters.vllm import collectives

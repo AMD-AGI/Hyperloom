@@ -24,6 +24,7 @@ from hyperloom.common.isolation import confinement
 from hyperloom.common.outside_facts import ENV_CONC, ENV_ISL, ENV_NUM_PROMPTS, ENV_NUM_WARMUPS, ENV_OSL
 from hyperloom.common.outside_facts.rule_pack import PACK_ENV, load_pack
 from hyperloom.contracts.measurement import FailureClass, TestResult, Validity
+from hyperloom.measure import ruppell_profile
 from hyperloom.measure.archive import DirResultArchive
 from hyperloom.measure.runner import tools as runner_tools
 from hyperloom.measure.framework.base import FRAMEWORK_BASE_FILE, SNAPSHOT_ENV, load_snapshot, take_snapshot
@@ -139,18 +140,21 @@ def test_the_host_hugging_face_settings_reach_the_runner_template(
     assert template.envs["HF_HUB_OFFLINE"] == "1"
 
 
-def test_a_measured_runner_pins_its_server_to_the_cpus_the_host_names(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("name", "value"), [(SERVER_CPUS_ENV, "32-47,96-111"), (ruppell_profile.PROFILER_ENV, "pytorch")]
+)
+def test_a_measured_runner_gets_the_cpus_and_the_profiler_the_host_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, value: str
 ) -> None:
-    """A local runner starts from an emptied environment, so the CPUs a round pins its server to come from the host."""
+    """A local runner starts from what the app was launched with, which holds nothing the app read from ``.env``."""
     session = LocalSession(tmp_path, "run-1", [0])
     template = _runner_template(session, LocalOptions(), {})
-    monkeypatch.setenv(SERVER_CPUS_ENV, "32-47,96-111")
+    monkeypatch.setenv(name, value)
 
-    assert _measured_template(session, template, LocalOptions(), {}).envs[SERVER_CPUS_ENV] == "32-47,96-111"
-    assert SERVER_CPUS_ENV not in template.envs, "a branch's own sandbox runs no measured server"
-    monkeypatch.delenv(SERVER_CPUS_ENV)
-    assert SERVER_CPUS_ENV not in _measured_template(session, template, LocalOptions(), {}).envs
+    assert _measured_template(session, template, LocalOptions(), {}).envs[name] == value
+    assert name not in template.envs, "a branch's own sandbox runs no measured server"
+    monkeypatch.delenv(name)
+    assert name not in _measured_template(session, template, LocalOptions(), {}).envs
 
 
 @pytest.mark.parametrize("custom", [True, False], ids=["checkout", "model-package"])
@@ -248,6 +252,7 @@ def test_the_runner_plan_names_what_a_runner_reads_and_never_the_session_whole(
         model,
         blobs,
         hf / "hub",
+        RUPPELL,
     )
     assert plan.app_only == (session,)
 
@@ -285,7 +290,7 @@ def test_a_model_entry_linking_out_of_the_hub_binds_what_it_links_to_and_never_t
     _app_environ(monkeypatch, {"HOME": str(home)})
     plan = runner_plan(tmp_path / "session", model, {}, "/usr/bin/python3")
 
-    linked = set(plan.readable) - {Path("/usr/bin/python3"), model}
+    linked = set(plan.readable) - {Path("/usr/bin/python3"), model, RUPPELL}
     assert linked == {home / "config.json", home / "tokdir", data / "weights"}, plan.readable
     assert plan.refused == ()
 
@@ -313,7 +318,9 @@ def test_a_runner_reads_what_the_operators_script_names_that_exists_a_hidden_ven
 
     plan = runner_plan(root / "session", None, {}, "/usr/bin/python3", reads)
 
-    assert plan.readable == (Path("/usr/bin/python3"), scripts, venv, hidden_venv, conda) and plan.refused == ()
+    assert (
+        plan.readable == (Path("/usr/bin/python3"), scripts, venv, hidden_venv, conda, RUPPELL) and plan.refused == ()
+    )
     with pytest.raises(OperatorReadRefused, match=f"--extra-env KEYS links to {home / '.ssh'}, in .*{_HIDDEN}"):
         runner_plan(root / "session", None, {}, "/usr/bin/python3", {**reads, str(home / ".ssh"): "--extra-env KEYS"})
     with pytest.raises(OperatorReadRefused, match="--extra-env BIN links to"):
@@ -337,7 +344,7 @@ def test_a_runner_reads_a_pinned_link_both_where_it_leads_and_by_the_name_the_sc
 
     plan = runner_plan(root / "session", None, {}, "/usr/bin/python3", {str(weights): "--extra-env WEIGHTS"})
 
-    assert plan.readable == (Path("/usr/bin/python3"), weights, blobs / "0123abcd")
+    assert plan.readable == (Path("/usr/bin/python3"), weights, blobs / "0123abcd", RUPPELL)
     with pytest.raises(OperatorReadRefused, match="--extra-env KEYS links to"):
         runner_plan(root / "session", None, {}, "/usr/bin/python3", {str(snapshot / "keys"): "--extra-env KEYS"})
 
@@ -361,7 +368,7 @@ def test_a_runner_hides_the_operators_checkout_beside_the_scripts_and_venv_and_r
 
     plan = hide_checkout(runner_plan(root / "session", None, {}, "/usr/bin/python3", reads), str(wp / "src" / "alias"))
 
-    assert plan.readable == (Path("/usr/bin/python3"), scripts, venv / "bin" / "python")
+    assert plan.readable == (Path("/usr/bin/python3"), scripts, venv / "bin" / "python", RUPPELL)
     assert plan.hidden == (wp / "src" / "alias", checkout)
     with pytest.raises(OperatorReadRefused, match=f"{checkout / 'models' / 'm'} lies in the checkout"):
         hide_checkout(
@@ -369,6 +376,8 @@ def test_a_runner_hides_the_operators_checkout_beside_the_scripts_and_venv_and_r
         )
 
 
+#: What every plan reads beside what its session names: ruppell, which a profile test builds.
+RUPPELL = ruppell_profile.source()
 _HIDDEN = "a hidden entry of a home where tools keep their logins"
 
 
@@ -408,7 +417,7 @@ def test_a_model_entry_linking_into_a_credential_location_binds_nothing_and_the_
     _app_environ(monkeypatch, named)
     plan = runner_plan(root / "session", model, {}, "/usr/bin/python3")
 
-    assert plan.readable == (Path("/usr/bin/python3"), model, home / "tokdir")
+    assert plan.readable == (Path("/usr/bin/python3"), model, home / "tokdir", RUPPELL)
     assert plan.refused == (
         f"{model / name} links to {root / target}, {why.format(root=root)}, which its bind would show unmasked",
     )
@@ -434,7 +443,7 @@ def test_a_model_in_the_hub_cache_below_the_home_binds_its_blobs_and_the_hub(
         plan = runner_plan(tmp_path / "session", model, {}, "/usr/bin/python3")
 
         assert plan.refused == ()
-        assert plan.readable == (Path("/usr/bin/python3"), model, blobs, hub)
+        assert plan.readable == (Path("/usr/bin/python3"), model, blobs, hub, RUPPELL)
 
 
 #: A hub cache that is the home's parent, which the plan reads whole, masking the home in it.

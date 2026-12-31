@@ -44,12 +44,13 @@ class Steps:
             # the rule, that the whole process's analysis gives it. The plan knows the steps' windows on the
             # GPU, and the slice reads their host times whole. A kernel that so lands in a step of another
             # slice is the caller's to refuse (ruppell.db.sliced.outside_its_slice).
-            st, en, sid = plan.step_start, plan.step_end, plan.step_ids
+            st, en, sid, queue = plan.step_start, plan.step_end, plan.step_ids, plan.step_queue
             host = [tuple(p.step_cpu.get(s) or (None, None)) for s in sid.tolist()]
         else:
             st = np.array([s["start"] for s in self.step_list], dtype=np.uint64)
             en = np.array([s["end"] for s in self.step_list], dtype=np.uint64)
             sid = np.array([s["step"] for s in self.step_list], dtype=np.int64)
+            queue = np.array([s["queue"] for s in self.step_list], dtype=np.uint64)
             host = [(s["cpu_begin"], s["cpu_end"]) for s in self.step_list]
         if not len(sid):
             return
@@ -57,15 +58,31 @@ class Steps:
         have_cpu = all(None not in h for h in host)
         self.cpu_rule = have_cpu
         self._among = (st, en, sid, host)
-        on_compute = np.isin(d["queue_id"], np.array(self.compute_queues, dtype=np.uint64))
-        gpu_placed = work & (on_compute | (not have_cpu))
-        self._place_by_gpu_time(gpu_placed)
+        start = self._starts_in_order()
+        k = np.searchsorted(st, start, side="right") - 1  # the last step to begin before the kernel
+        # a step's own queue is the one its begin marker ran on. Any other runs beside the step's markers, also
+        # one that carried another step's (start-up's, on the queue HIP later gives the copies of the results)
+        own = d["queue_id"] == queue[np.clip(k, 0, None)]
+        gpu_placed = work & (own | (not have_cpu))
+        self._place_by_gpu_time(gpu_placed, start, k)
 
         # CPU ownership for the other queues
         side = work & ~gpu_placed
         self._side = side
         if side.any():
             self._place_by_host_window(side)
+
+    def _starts_in_order(self) -> np.ndarray:
+        """Each dispatch's start, none before that of the one ahead of it on its queue. A queue runs its dispatches
+        in order, and their times can say otherwise: ROCr turns the GPU's clock into the host's by a pair of
+        readings it renews 16 times a second, which moves the times by up to a few microseconds."""
+        d = self.proc.d
+        start = d["start"].copy()
+        for q in self.compute_queues:
+            i = np.nonzero(d["queue_id"] == q)[0]
+            i = i[np.argsort(d["dispatch_id"][i], kind="stable")]
+            start[i] = np.maximum.accumulate(start[i])
+        return start
 
     def _marker_steps(self):
         """The steps the markers make: ``step_list``, by their starts, and the queues the markers ran on."""
@@ -95,6 +112,7 @@ class Steps:
             self.step_list.append(
                 {
                     "step": s,
+                    "queue": int(d["queue_id"][b]),
                     "start": int(d["start"][b]),
                     "end": int(d["end"][e]),
                     "cpu_begin": cpu[0],
@@ -105,25 +123,24 @@ class Steps:
         self.unpaired_markers = unpaired
         self.step_list.sort(key=lambda s: s["start"])
 
-    def _place_by_gpu_time(self, gpu_placed: np.ndarray):
+    def _place_by_gpu_time(self, gpu_placed: np.ndarray, start: np.ndarray, k: np.ndarray):
         """The kernels placed by their time on the GPU (``gpu_placed``), each in the step it runs inside."""
         d = self.proc.d
         st, en, sid, _host = self._among
         # GPU time: kernel inside [begin marker start, end marker end]; check the
         # step that starts last before it and the one before that (markers of
         # consecutive steps can overlap by a few hundred ns)
-        k = np.searchsorted(st, d["start"], side="right") - 1
         inside = np.zeros(len(d), dtype=np.int8)
         chosen = np.full(len(d), -1, dtype=np.int64)
         for back in (0, 1):
             kk = k - back
             ok = kk >= 0
             kc = np.clip(kk, 0, None)
-            hit = ok & (d["start"] >= st[kc]) & (d["end"] <= en[kc])
+            hit = ok & (start >= st[kc]) & (d["end"] <= en[kc])
             chosen = np.where(hit & (chosen < 0), kc, chosen)
             inside += hit.astype(np.int8)
         kc = np.clip(k, 0, None)
-        straddle = (k >= 0) & (inside == 0) & (d["start"] < en[kc])
+        straddle = (k >= 0) & (inside == 0) & (start < en[kc])
         self.step[gpu_placed & (chosen >= 0)] = sid[chosen[gpu_placed & (chosen >= 0)]]
         self.step[gpu_placed & straddle] = sid[kc[gpu_placed & straddle]]
         self.step_rule[gpu_placed & ((chosen >= 0) | straddle)] = 1

@@ -77,11 +77,13 @@ dims_of(std::string& out, c10::IntArrayRef sizes)
 // A tensor whose sizes live in Python (a __torch_dispatch__ subclass): asking
 // for them dispatches into Python from inside the callback, which PyTorch
 // asserts on while the subclass is being made (THPVariable_make_subclass calls
-// aten::detach; DeepSeek V4.1 on ROCm). Recorded without dims.
+// aten::detach; DeepSeek V4.1 on ROCm). Recorded without dims. So is one with
+// symbolic sizes (torch.compile tracing a dynamic shape): from PyTorch 2.14 on,
+// sizes() answers with a number and fixes the shape for the whole trace.
 bool
 python_sized(const at::Tensor& t)
 {
-    return t.key_set().has(c10::DispatchKey::Python);
+    return t.key_set().has(c10::DispatchKey::Python) || t.unsafeGetTensorImpl()->has_symbolic_sizes_strides();
 }
 
 void

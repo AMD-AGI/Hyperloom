@@ -12,7 +12,8 @@ branch, then the next), so the capture's order is not the replay's. Checks that:
   captured in, on both branches;
 - two branches running the same kernels are told apart by the order;
 - a runtime that keeps the capture's order is joined in it (the kernel check refuses depth-first);
-- replays in neither order are refused, not mislabeled;
+- a side branch captured whole and replayed level by level (HIP's classic executor) is joined in that order;
+- replays in none of these orders are refused, not mislabeled;
 - older records without streams still join in capture order;
 - a launch on a stream that never joined the capture is left out of the graph;
 - _depth_first on a nested fork.
@@ -152,7 +153,14 @@ def main():
         assert g["joined"] and g["order"] == "capture" and g["kernel_check"]["result"] == "match", g
         assert all(sc == right[k] for k, sc in labels), labels
 
-        # replays in neither order: refused, nothing labeled
+        # a side branch captured whole, both branches replayed level by level: neither other order fits
+        p = os.path.join(tmp, "level")
+        write(p, [INTER[i] for i in (0, 2, 4, 1, 3, 5)], [1, 3, 2, 5, 4, 6])
+        g, labels = joined(p)
+        assert g["joined"] and g["order"] == "by level" and g["kernel_check"]["positions"] == 6, g
+        assert all(sc == right[k] for k, sc in labels), labels
+
+        # replays in none of the orders: refused, nothing labeled
         p = os.path.join(tmp, "neither")
         write(p, INTER, [1, 3, 2, 5, 4, 6])
         g, labels = joined(p)

@@ -7,7 +7,8 @@ A launcher is the innermost ``nn.Module`` python frame (``nn.Module: RowParallel
 was launched and the module around it, without the instance numbers: in a layer of an ``Attention`` and an ``MLP``
 module, ``MLP.RowParallelLinear`` is the MLP's down projection and ``Attention.RowParallelLinear`` the attention's output
 projection, so a layer's four GEMMs, all ``kernel_gemm_0`` to the profiler, have four launchers. The host op is the
-``cpu_op`` the kernel's ``External id`` names, with the shapes and dtypes of its tensor inputs.
+``cpu_op`` the kernel's ``External id`` names, with the shapes and dtypes of its tensor inputs. A kernel that names its module
+itself (``args.module``, which the PyTorch profiler does not write) keeps it.
 
 **An eager kernel** has its launch call in the trace (a ``cuda_runtime`` event with the kernel's correlation id); the
 launcher is the module frames of the launching thread that span that call.
@@ -45,6 +46,8 @@ from .steps import Step, read_steps, step_index
 
 #: The host call that launches a captured graph; the kernels of one replay share its correlation id.
 GRAPH_LAUNCH = "hipGraphLaunch"
+#: The host op ruppell gives a replayed kernel whose launcher it does not know; the frames around the replay are no launcher.
+UNATTRIBUTED = "unattributed"
 _LAUNCH_CALL = re.compile(r"hip\w*LaunchKernel")
 _MODULE = re.compile(rf"^{re.escape(MODULE_FRAME)}(.+?)(?:_\d+)?$")
 #: A graph-capture trace of one batch size: ``..._bs_64[_variant]_rank0.json.gz`` (SGLang) or ``bs_64_q_1_rank0.json.gz``
@@ -177,7 +180,7 @@ def _host_ops(raw: list[Any]) -> dict[int, tuple[str, tuple[str, ...]]]:
     for event in raw:
         if isinstance(event, dict) and event.get("cat") == "cpu_op":
             external = _int_arg(event, "External id")
-            if external is not None:
+            if external is not None and event.get("name") != UNATTRIBUTED:
                 ops.setdefault(external, (str(event.get("name", "")), _inputs(event)))
     return ops
 
@@ -200,7 +203,9 @@ def _eager_labels(raw: list[Any], events: list[GpuEvent], calls: dict[int, dict[
     labelled = []
     for event in events:
         op, inputs = ops.get(event.external, ("", ())) if event.external is not None else ("", ())
-        labelled.append(replace(event, launcher=launcher.get(event.correlation, event.launcher), op=op, inputs=inputs))
+        labelled.append(
+            replace(event, launcher=event.launcher or launcher.get(event.correlation, ""), op=op, inputs=inputs)
+        )
     return labelled
 
 
@@ -214,7 +219,7 @@ def read_window(raw: list[Any]) -> TraceWindow:
     steps = read_steps(raw)
     starts = [step.start for step in steps]
     replays = tuple(Replay(c, _batch_size(steps, starts, calls[c])) for c in sorted(graphs))
-    eager = {c: call for c, call in calls.items() if c not in graphs}
+    eager = {c: call for c, call in calls.items() if not str(call.get("name")).startswith(GRAPH_LAUNCH)}
     return TraceWindow(_eager_labels(raw, events, eager), replays)
 
 

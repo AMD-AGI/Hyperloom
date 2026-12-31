@@ -70,7 +70,7 @@ ruppell records where the answers are:
 | Kernel | How it is attributed |
 | --- | --- |
 | Launched eagerly | The scope active on the launching thread is pushed as the external correlation id, which the collector stamps on the dispatch. |
-| Replayed from a graph | Capture runs the program's Python, so every launch made while capturing is recorded with its scope. A replay's dispatches are joined to those launches by position. The positions follow the order the runtime enqueues the graph in: the capture's on one stream, and depth-first across streams (a whole branch before the next), rebuilt from the streams and events recorded during capture. Each replayed kernel is checked against its captured launch by name, and a graph whose replays fit no order is refused, with the reason. |
+| Replayed from a graph | Capture runs the program's Python, so every launch made while capturing is recorded with its scope. A replay's dispatches are joined to those launches by position. The positions follow the order the runtime enqueues the graph in: the capture's on one stream, and across streams depth-first (a whole branch before the next) or, under HIP's classic executor, level by level, rebuilt from the streams and events recorded during capture. Each replayed kernel is checked against its captured launch by name, and a graph whose replays fit no order is refused, with the reason. |
 | Any | A step is the GPU time between two marker kernels (`step_begin`, `step_end`) on the program's stream. Kernels are assigned by GPU timestamps, so a CPU running ahead does not matter. |
 
 ### Three layers
@@ -108,7 +108,7 @@ As of 2026-10, from ruppell's measurements and the tools' documentation:
 | | ROCm |
 | --- | --- |
 | Records through | ROCm profiler SDK |
-| Tested on | MI350X, MI355X; ROCm 7.0.2 to 7.2.4, and 10.0.0 |
+| Tested on | MI300X, MI350X, MI355X; ROCm 7.0.2 to 7.2.4, 10.0.0 and 10.1.0 |
 | Outside it | the launch says so and asks first (`--allow-untested` or `RUPPELL_ALLOW_UNTESTED=1` skips the question); the tool does not register under another major version of the SDK |
 | Independent check | `rocprofv3`, in the same process |
 
@@ -137,6 +137,7 @@ run's `run.json` records it.
 | `RUPPELL_DETAIL` | `all` | `K/N`: kernel, copy and CPU-op records for K of every N engine steps, so a server runs near its untraced operating point; for serving, `5/1000` (`ruppell run` says so when a serving adapter runs at full detail). Each window of N step ids gets its first K steps that `RUPPELL_DETAIL_SKIP` does not skip. Startup, capture and warmup are always traced ([`docs/limitations.md`](docs/limitations.md)) |
 | `RUPPELL_DETAIL_SKIP` | `prefill,mixed,empty` | Step kinds a detail window never lands on. Prefill and mixed steps carry first tokens; detail costs such a step about +9 ms of host time (Qwen3-8B, MI350X), and every request queued behind it waits that long too. `none`: windows by step id alone, `id mod N < K`, as before 0.12.3 |
 | `RUPPELL_DETAIL_KINDS` | none | Per step kind, a detail rate of its own on top of `RUPPELL_DETAIL`'s sample (`mixed`, `prefill:1/2`); only with `RUPPELL_DETAIL=K/N` |
+| `RUPPELL_TORCH_PROFILER` | off | `1`: vLLM's and SGLang's own profile control (`/start_profile`, their step window) decides which engine steps are recorded, and the trace they write is ruppell's, in the PyTorch profiler's form; the PyTorch profiler does not run. Startup is always recorded; `RUPPELL_DETAIL` and `RUPPELL_DETAIL_KINDS` sample the window's steps. A server whose methods the adapter does not match ends at start-up ([`docs/hosts.md`](docs/hosts.md)) |
 | `RUPPELL_HIP_API` (ROCm) | the analysis's subset (launches, copies, syncs, graphs, allocations) | `all`: every HIP call, at about ten times the records |
 | `RUPPELL_COPIES` | on | `0` or `none`: no copy records (`copies.bin`) |
 | `RUPPELL_FLUSH_S` | `5` | Seconds between flushes of the record files and `meta.json`; a process killed before it finalizes loses at most that much. `0`: never |
@@ -169,7 +170,7 @@ run's `run.json` records it.
 | `RUPPELL_VLLM` | off | `1`: the vLLM adapter: engine steps, module scopes, graph keys ([`docs/adapting-frameworks.md`](docs/adapting-frameworks.md)) |
 | `RUPPELL_VLLM_COMPILED` | on | Scopes inside vLLM's compiled path (`-O2`); while on, it sets `VLLM_DISABLE_COMPILE_CACHE=1` unless set. `0`: off |
 | `RUPPELL_TUNING` | off | A JSON file: pins run-time autotuning to the choices it records, so traced and untraced servers, and every rank, run the same kernels (with `RUPPELL_VLLM=1`) |
-| `RUPPELL_SGLANG` | off | `1`: the SGLang adapter (v0.5.22) |
+| `RUPPELL_SGLANG` | off | `1`: the SGLang adapter (v0.5.22 to v1.0.1) |
 | `RUPPELL_SGLANG_SIGTERM_FLUSH` | on | Each traced SGLang scheduler handles a SIGTERM of its own (a host's SIGTERM to the server's process group): its last flush, marked complete, then the signal's own action. `0`: SIGTERM left to SGLang, whose scheduler then dies before its graceful exit and its records read incomplete |
 | `RUPPELL_FAIL_OPEN` | off | `1`: an adapter that finds no runtime loaded runs its process untraced, said once on stderr, instead of failing it; for a host that would rather profile without ruppell than fail (`ruppell.init` returns `off`) |
 | `RUPPELL_ALLOW_UNTESTED` | off | `1`: `ruppell run` and `ruppell env` trace on a platform version ruppell has not been run on without asking, as `--allow-untested` does; for a host that launches from a job and cannot change the command line ([`docs/hosts.md`](docs/hosts.md)) |

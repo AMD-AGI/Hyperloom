@@ -161,6 +161,16 @@ it.
 
 ### Changed
 
+- **vLLM and SGLang are profiled with ruppell.** **Breaking** for a package that declares a tracer under the
+  entry-point group `hyperloom.measure.second_tracers`, which is no longer asked, and for a reader of
+  `module_shares_path` or `tracer_*` in the `trace` tool's result, which are gone. A profile test of either framework,
+  AgentX included, now runs its server under ruppell, which names the module of a kernel of a graph replay
+  too. Where ruppell cannot be used, the profile is taken with the PyTorch profiler as before, and the result's
+  warnings say why; `HYPERLOOM_PROFILER=pytorch` asks for that profiler. The default profile of an AgentX replay is a
+  sample over a longer window, and its digest gives no timeline and its coverage phase by phase. Under the
+  PyTorch profiler a replayed kernel no longer gets the module of an eager kernel of its name. See
+  [Upgrade](reference/upgrade.md#required-a-second-tracer-declared-as-an-entry-point-is-no-longer-asked).
+
 - **The validated vLLM stack is 0.36.0 (ROCm 10.1 docker image and source build).** The recommended image is
   `docker.io/vllm/vllm-openai-rocm:v0.36.0-rocm101` (docs, examples and the installer hint), and the bare-metal
   defaults are `VLLM_VERSION=0.36.0` with `VLLM_SOURCE_REF` at the `v0.36.0` release commit. vLLM 0.36.0 publishes
