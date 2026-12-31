@@ -6,7 +6,7 @@
 
 A host decides whether to trace at all.
 Checks that:
-- versions.supported reads the platform table: ROCm 7.0.2 to 7.2.4 and 10.0.0 yes, 6.4, 7.3, 9.0 and 10.2 no,
+- versions.supported reads the platform table: ROCm 7.0.2 to 7.2.4 and 10.0.0 and 10.1.0 yes, 6.4, 7.3, 9.0 and 10.2 no,
   an unknown version unknown;
 - `ruppell env` and `ruppell workarounds --json` print it, and run.json records it;
 - on a version ruppell has not been run on, the launch always says so; with no terminal it refuses in one
@@ -73,13 +73,14 @@ def main():
     check(versions.supported(rocm("6.4.1"), "rocm")["supported"] is False, "ROCm 6.4.1: not run on")
     check(versions.supported(rocm("7.3.0"), "rocm")["supported"] is False, "ROCm 7.3.0: not run on")
     check(versions.supported(rocm("10.0.0"), "rocm")["supported"] is True, "ROCm 10.0.0: run on")
+    check(versions.supported(rocm("10.1.0"), "rocm")["supported"] is True, "ROCm 10.1.0: run on")
     check(versions.supported(rocm("9.0.0"), "rocm")["supported"] is False, "ROCm 9.0.0, between the ranges: not run on")
     check(
         versions.supported(rocm("10.0.1"), "rocm")["supported"] is False
         and versions.supported(rocm("10.2.0"), "rocm")["supported"] is False,
         "ROCm 10.0.1 and 10.2.0: not run on",
     )
-    check(versions.span(versions.RUN_ON["rocm"]) == "7.0.2 to 7.2.4, 10.0.0", "the ranges in words")
+    check(versions.span(versions.RUN_ON["rocm"]) == "7.0.2 to 7.2.4, 10.0.0, 10.1.0", "the ranges in words")
     check(versions.supported(rocm(None), "rocm")["supported"] is None, "an unknown ROCm: unknown")
 
     base = {
@@ -105,7 +106,7 @@ def main():
                 timeout=120,
                 stdin=subprocess.DEVNULL,
             )
-            said = "is not a version ruppell has been run on (7.0.2 to 7.2.4, 10.0.0)"
+            said = "is not a version ruppell has been run on (7.0.2 to 7.2.4, 10.0.0, 10.1.0)"
             check(
                 (said in p.stderr) is (not want),
                 f"ROCm {v}: {'nothing said' if want else 'said, with the versions run on'}",

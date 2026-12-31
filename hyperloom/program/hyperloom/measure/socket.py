@@ -197,10 +197,11 @@ class TestOutcome:
 
 
 class MeasurementTimeout(subprocess.TimeoutExpired):
-    """A test that ran out of time, with the phases it went through before it did."""
+    """A test that ran out of time, with the phases it went through before it did and the notes of its result."""
 
     def __init__(
-        self, cmd: str, timeout: float, output: str | None = None, phases: tuple[PhaseTiming, ...] = ()
+        self, cmd: str, timeout: float, phases: tuple[PhaseTiming, ...] = (), notes: tuple[str, ...] = ()
     ) -> None:
-        super().__init__(cmd, timeout, output=output)
+        super().__init__(cmd, timeout)
         self.phases = phases
+        self.notes = notes

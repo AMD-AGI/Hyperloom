@@ -10,7 +10,7 @@ engines per step, issued by a hipMemcpyAsync under scope "side" inside the
 step's CPU window, and one copy issued by a graph launch.
 Then checks each copy's scope, attribution and step, the report, the witness
 comparison (rocprofv3's memory-copy trace in the same process), birdeye's
-timeline and tables, and the Chrome trace.
+timeline and tables, the Chrome trace and the PyTorch profiler's form.
 """
 
 import json
@@ -130,6 +130,23 @@ def rocm(tmp):
     got = [(ln["step"], ln["copies"], ln["copy_ns"], ln["copy_bytes"]) for ln in lines]
     want = [(s, 2 if i == 0 else 1, 500 if i == 0 else 400, 4096 + (64 if i == 0 else 0)) for i, s in enumerate(steps)]
     check(got == want, f"rocm census: copies per step {got}")
+
+    # the PyTorch profiler's form: the DMA engines' copies with their calls, and the copies HIP ran as kernels
+    kernels = Path(run, "kernels.tsv")
+    kernels.write_text(kernels.read_text().replace("k_side", "__amd_rocclr_copyBuffer"))
+    from ruppell.export import torch_profiler
+
+    evs = torch_profiler.build(os.path.dirname(run))["traceEvents"]
+    calls = {e["args"]["correlation"]: e["name"] for e in evs if e.get("cat") == "cuda_runtime"}
+    got = [(e["name"], calls[e["args"]["correlation"]]) for e in evs if e.get("cat") == "gpu_memcpy"]
+    want = [("__amd_rocclr_copyBuffer", "hipLaunchKernel")] * n + [("Memcpy HtoD", "hipMemcpyAsync")] * n
+    check(got == [*want, ("Memcpy DtoD", "hipGraphLaunch")], f"torch form: every copy and what launched it {got}")
+    append(run, "copies.bin", [CP.pack(77777, 0, s0["start"] + 800, s0["start"] + 900, 64, 0, 7, 7, 0, 11, 0, 1, 2, 0)])
+    evs = torch_profiler.build(os.path.dirname(run))["traceEvents"]
+    left = {e["args"]["correlation"] for e in evs if e.get("cat") == "gpu_memcpy"} - {
+        e["args"]["correlation"] for e in evs if e.get("cat") == "cuda_runtime"
+    }
+    check(len(left) == 1, f"torch form: a copy whose call was not recorded is written without one {left}")
 
 
 def main():

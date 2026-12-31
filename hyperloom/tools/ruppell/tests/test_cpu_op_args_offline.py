@@ -94,6 +94,10 @@ def main():
 
             with profile(activities=[ProfilerActivity.CPU], record_shapes=True) as prof:
                 ops()
+            # a dynamic shape stays dynamic with the recorder on (a torch from 2.14 raises ConstraintViolationError if not)
+            tokens = torch.randn(64, 7)
+            torch._dynamo.mark_dynamic(tokens, 0)
+            torch.compile(torch.trunc, backend="aot_eager")(tokens)
         finally:
             lib.ruppell_cpu_ops_stop()
         trace = os.path.join(tmp, "torch.json")

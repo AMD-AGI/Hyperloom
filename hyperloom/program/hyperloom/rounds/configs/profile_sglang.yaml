@@ -2,10 +2,10 @@
 # writes a torch_trace dir the trace analysis and the kernel agent read. `benchmark.model` is a placeholder: the
 # executor replaces it with --model / $MODEL_PATH.
 #
-# The trace analysis needs per-batch-size graph-capture traces (--enable-profile-cuda-graph with
-# SGLANG_GRAPH_BATCH_CAPTURE=1, written to graph_capture_profile/), shape and callstack recording (SGLANG_PROFILE_*),
-# step annotations (detailed_annotations in the /start_profile body) and a steady-state window (its start_step and
-# num_steps).
+# The trace analysis needs step annotations (detailed_annotations in the /start_profile body) and a steady-state window
+# (its start_step and num_steps); of the PyTorch profiler, also per-batch-size graph-capture traces
+# (--enable-profile-cuda-graph with SGLANG_GRAPH_BATCH_CAPTURE=1, written to graph_capture_profile/) and shape and
+# callstack recording (SGLANG_PROFILE_*).
 
 benchmark:
   framework: sglang

@@ -18,7 +18,7 @@
 namespace sdk_version
 {
 // The SDK versions ruppell has been run on, as 100 * major + minor.
-constexpr uint32_t TESTED[] = {100, 101, 103};
+constexpr uint32_t TESTED[] = {100, 101, 103, 104};
 
 enum class verdict
 {

@@ -10,7 +10,6 @@ from __future__ import annotations
 import pytest
 
 from hyperloom.tests.session_fixtures import MI355X_CARD
-from hyperloom.trace_analysis.hl_trace.digest import _labelled_by_name
 from hyperloom.trace_analysis.hl_trace.kernel_shares import GpuEvent
 from hyperloom.trace_analysis.hl_trace.ops import category, gemm_roofline, not_rewritable, op_rows
 from hyperloom.trace_analysis.hl_trace.steps import DECODE, MIXED, PREFILL, read_steps, step_windows
@@ -74,24 +73,6 @@ def test_the_drafters_prefill_runs_in_prefill_and_its_draft_extend_after_a_verif
         (DECODE, True),
     ]
     assert (windows.steps[PREFILL], windows.tokens[PREFILL]) == (1, 512)
-
-
-def test_a_replayed_kernel_is_labelled_by_name_only_when_its_eager_launches_ran_under_one_module_and_op() -> None:
-    def kernel(name: str, op: str = "", module: str = "", correlation: int = 1) -> GpuEvent:
-        return GpuEvent(("0", "7"), 0.0, 1.0, name, correlation=correlation, op=op, launcher=module)
-
-    replay = 9
-    known = [
-        kernel("rms_norm_kernel", "vllm::rms_norm", "RMSNorm"),
-        kernel(_TENSILE, "aten::mm", "QKVParallelLinear"),
-        kernel(_TENSILE, "aten::mm", "RowParallelLinear"),
-        kernel("fused_moe_kernel", "vllm::fused_moe", "FusedMoE", correlation=replay),
-    ]
-    unlabelled = [kernel(name, correlation=replay) for name in ("rms_norm_kernel", _TENSILE, "fused_moe_kernel")]
-
-    labelled = _labelled_by_name([*known, *unlabelled], {replay})[len(known) :]
-
-    assert [(e.op, e.launcher) for e in labelled] == [("vllm::rms_norm", "RMSNorm"), ("", ""), ("", "")]
 
 
 def test_an_op_row_gets_its_category_rewritability_and_a_roofline_only_when_its_kernel_computes_a_gemm() -> None:

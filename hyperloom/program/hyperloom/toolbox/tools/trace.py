@@ -24,8 +24,6 @@ summed device time, with no phases, op shares or rooflines. The result names the
 from __future__ import annotations
 
 import asyncio
-import csv
-import json
 import math
 import shutil
 import tempfile
@@ -36,9 +34,6 @@ from pathlib import Path
 from typing import Any
 
 from hyperloom.common.outside_facts import ENV_CONC, ENV_ISL, ENV_OSL
-from hyperloom.measure.profile_traces import PROFILE_DIR
-from hyperloom.measure.second_tracer import CHECK_FILE, MODULE_SHARES_FILE, UNATTRIBUTED
-from hyperloom.measure.second_tracer import OUTPUT_DIR as TRACER_DIR
 from hyperloom.trace_analysis.hl_trace.digest import TraceInputError, analyse, write_digest
 from hyperloom.trace_analysis.hl_trace.kernel_shares import KERNEL_SHARES_FILE
 from hyperloom.trace_analysis.hl_trace.phase_mix import MEASURED_LENGTH_KEYS, Workload, mix_fields
@@ -46,15 +41,12 @@ from hyperloom_common.gpu_card import session_card
 from hyperloom_common.shared_storage import copy_shared_file, make_shared_dirs
 from hyperloom.toolbox.tools.base import InvalidRequest, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.dispatch_digest import dispatch_digest
-from hyperloom.toolbox.tools.op_shares import MODULE_SHARES_KEY, with_op_shares
+from hyperloom.toolbox.tools.op_shares import with_op_shares
 
 TRACE_TOOL = "trace"
 #: The workload the request carries: the request key and the benchmark environment variable of the profile test's own
 #: point it is read from (``toolbox/analysis.py``).
 WORKLOAD_HINTS = (("split_conc", ENV_CONC), ("split_isl", ENV_ISL), ("split_osl", ENV_OSL))
-#: How far above the trace input its ``profile`` directory may be (a trace file sits a level or two below it).
-_PROFILE_DEPTH = 3
-_ENCODING = "utf-8"
 _TIME_DIGITS = 3
 
 
@@ -90,40 +82,6 @@ def _workload(payload: Mapping[str, Any]) -> tuple[dict[str, str], Workload | No
     return {**hints, **measured}, Workload.from_hints({**hints, **measured})
 
 
-def tracer_fields(trace_input: Path) -> dict[str, Any]:
-    """What a second tracer kept of the profile whose traces are at ``trace_input`` (``<output>/profile`` or a file
-    below it): its module table, whether its own check passed, and the share of decode GPU time it attributed to a
-    module (:mod:`hyperloom.measure.second_tracer`).
-
-    Empty when no tracer traced the profile. ``tracer_status`` is ``ok``, ``check_failed`` or ``unchecked`` (no
-    readable check), and the decode share is ``None`` when the table has no decode step.
-    """
-    profile = next(
-        (path for path in (trace_input, *trace_input.parents[:_PROFILE_DEPTH]) if path.name == PROFILE_DIR), None
-    )
-    kept = profile.parent / TRACER_DIR if profile is not None else None
-    if kept is None or not (kept / MODULE_SHARES_FILE).is_file():
-        return {}
-    try:
-        verdict = json.loads((kept / CHECK_FILE).read_text(encoding=_ENCODING)).get("ok")
-    except (OSError, ValueError, AttributeError):
-        verdict = None
-    status = "unchecked" if verdict is None else "ok" if verdict is True else "check_failed"
-    try:
-        with (kept / MODULE_SHARES_FILE).open(encoding=_ENCODING, newline="") as handle:
-            decode = [row for row in csv.DictReader(handle) if row.get("kind") == "decode"]
-        total = sum(float(row.get("gpu_ms") or 0.0) for row in decode)
-        unattributed = sum(float(row.get("gpu_ms") or 0.0) for row in decode if row.get("module") == UNATTRIBUTED)
-    except (OSError, ValueError, csv.Error):
-        return {MODULE_SHARES_KEY: "", "tracer_status": "unreadable", "tracer_check_ok": verdict is True}
-    return {
-        MODULE_SHARES_KEY: str(kept / MODULE_SHARES_FILE),
-        "tracer_status": status,
-        "tracer_check_ok": verdict is True,
-        "tracer_decode_attributed_share": round(1.0 - unattributed / total, 6) if total > 0 else None,
-    }
-
-
 def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
     started = time.monotonic()
     trace_input = Path(str(payload["trace_input"])).expanduser().resolve()
@@ -141,10 +99,9 @@ def _digest(payload: Mapping[str, Any], session_dir: Path) -> dict[str, Any]:
             "digest_md_path": str(files.markdown),
             "ops_csv_path": str(files.ops),
             "trace_digest_path": str(files.summary),
-            "coverage": {name: round(value, 4) for name, value in vars(digest.coverage).items()},
+            "coverage": digest.coverage and {name: round(value, 4) for name, value in vars(digest.coverage).items()},
             "trace_health_warnings": [{"code": w.code, "message": w.message} for w in digest.warnings],
             **mix_fields(list(digest.wave), digest.mix, files.kernel_shares or out_dir / KERNEL_SHARES_FILE),
-            **tracer_fields(trace_input),
         }
     return {
         "status": "ok",
@@ -253,5 +210,4 @@ __all__ = [
     "split_hint",
     "trace_handler",
     "trace_tool",
-    "tracer_fields",
 ]

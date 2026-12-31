@@ -248,6 +248,7 @@ def plan_agrees(name, proc_dir):
         plan.step_ids.tolist() == [s["step"] for s in an.step_list]
         and plan.step_start.tolist() == [s["start"] for s in an.step_list]
         and plan.step_end.tolist() == [s["end"] for s in an.step_list]
+        and plan.step_queue.tolist() == [s["queue"] for s in an.step_list]
         and plan.compute_queues == getattr(an, "compute_queues", []),
         f"{name}: the plan's steps, their windows and the marker queues are the analysis's ({len(an.step_list)} "
         f"steps, {int((an.step >= 0).sum())} kernels and {int((an.copy_step >= 0).sum())} copies in a step, by rules "
@@ -288,7 +289,8 @@ def add_startup(proc_dir, n=4):
     new["corr"], new["ext"] = 900 + np.arange(n), 0
     new["start"] = 50000 + 1000 * np.arange(n)
     new["end"] = new["start"] + 500
-    new["dispatch_id"] = 10000 + np.arange(n)
+    new["dispatch_id"] = 1 + np.arange(n)
+    d["dispatch_id"] += n
     np.concatenate([new, d]).tofile(f)
     f = os.path.join(proc_dir, "api.bin")
     a = np.fromfile(f, dtype=API_DT)

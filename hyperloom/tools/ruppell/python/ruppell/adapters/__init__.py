@@ -31,7 +31,7 @@ def not_active(adapter: str, problems: List[str]) -> str:
     - **The cause:** a file in the run directory (NOT_ACTIVE), which `ruppell check` reports and fails on.
       A file, not a record: the tool may not be running yet to take one.
 
-    Returns what was done, for the adapter's own line on stderr. Never raises: the server must start."""
+    Returns what was done, for the adapter's own line on stderr. With RUPPELL_TORCH_PROFILER=1 it ends the process."""
     done = "its kernel records are switched off"
     try:
         from ruppell import _lib
@@ -64,6 +64,8 @@ def not_active(adapter: str, problems: List[str]) -> str:
                 )
         except OSError as e:
             done += f"; the run directory could not be told ({e})"
+    if os.environ.get("RUPPELL_TORCH_PROFILER") == "1":  # the server's profile would be taken by nobody
+        raise SystemExit(f"[ruppell] the {adapter} adapter does not match this {adapter}: {'; '.join(problems)}")
     return done
 
 

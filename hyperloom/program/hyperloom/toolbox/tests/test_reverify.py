@@ -295,14 +295,6 @@ async def test_warnings_added_to_a_run_that_had_none_are_named(tmp_path: Path, r
     )
 
 
-async def test_a_failed_result_that_records_warnings_is_named(tmp_path: Path, rig) -> None:
-    executor, result = await _accepted(tmp_path, rig, fake_warnings=WARNINGS)
-    failed = replace(result, validity=Validity.CANDIDATE_FAILED, rounds=(), accuracy=(), nonfatal_warnings=())
-    assert await executor.reverify(failed) is None
-    reason = await _reason(executor, replace(failed, nonfatal_warnings=("invented",)))
-    assert reason == "nonfatal_warnings: recorded ['invented'], the bundle has []"
-
-
 RUNNER_NOTES = [
     "jit cache: aiter_jit: 1 touched aiter modules come from their CPU build (module_rmsnorm_quant)",
     "ECC counts could not be read after the test; there is no ECC verdict",
@@ -320,6 +312,16 @@ async def test_the_runners_signed_notes_reach_the_result_after_the_rounds_warnin
     assert (
         difference is not None and "the bundle has ['warmup_round_seed:1', 'other', 'jit cache: aiter_jit" in difference
     )
+
+
+async def test_a_failed_result_keeps_its_runners_notes_and_reverifies(tmp_path: Path, rig) -> None:
+    """Such as why a profile's attempt under ruppell failed, when the one under the PyTorch profiler failed too."""
+    executor, result = await _accepted(tmp_path, rig, fake_mode="fail_test", fake_notes=json.dumps(RUNNER_NOTES))
+
+    assert result.validity is Validity.CANDIDATE_FAILED and result.nonfatal_warnings == tuple(RUNNER_NOTES)
+    assert await executor.reverify(result) is None
+    dropped = await _reason(executor, replace(result, nonfatal_warnings=()))
+    assert dropped.startswith("nonfatal_warnings: recorded []")
 
 
 FOREIGN_REASON = (

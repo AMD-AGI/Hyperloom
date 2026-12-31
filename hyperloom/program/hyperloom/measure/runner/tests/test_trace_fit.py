@@ -77,6 +77,45 @@ def test_traces_that_do_not_compress_keep_only_the_primary_ranks(tmp_path: Path)
     inventory(tmp_path, max_total_bytes=cap)
 
 
+@pytest.mark.parametrize(
+    ("primary", "secondary"),
+    [
+        (
+            "1798445032.14-TP-0-DP-0.trace.json.gz",
+            ["1798445032.14-TP-1-DP-0.trace.json.gz", "1798445032.14-TP-0-DP-1.trace.json.gz"],
+        ),
+        (
+            "graph_capture_profile/DecodeCudaGraphRunner_bs_64_rank0.json.gz",
+            ["1798445032.14-TP-1.trace.json.gz", "graph_capture_profile/DecodeCudaGraphRunner_bs_64_rank1.json.gz"],
+        ),
+        (
+            "dp0_pp0_tp0_pcp0_dcp0_ep0_rank0.1798441663.pt.trace.json.gz",
+            [
+                "dp0_pp0_tp1_pcp0_dcp0_ep1_rank1.1798441663.pt.trace.json.gz",
+                "dp1_pp0_tp0_pcp0_dcp0_ep2_rank0.1798441663.pt.trace.json.gz",
+            ],
+        ),
+        ("rank0.1798440024.pt.trace.json.gz", ["rank1.1798440024.pt.trace.json.gz"]),
+        (
+            "rank_0/Qwen3-8B_ts_20261228_101133_092.pt.trace.json.gz",
+            ["rank_1/Qwen3-8B_ts_20261228_101133_092.pt.trace.json.gz"],
+        ),
+    ],
+    ids=["sglang", "sglang-captures", "vllm", "vllm-one-group", "atom"],
+)
+def test_the_secondary_ranks_are_told_by_every_frameworks_names(
+    tmp_path: Path, primary: str, secondary: list[str]
+) -> None:
+    for name in (primary, *secondary):
+        path = tmp_path / "profile" / "torch_trace" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(os.urandom(1_000))
+
+    fit_traces(tmp_path, 1_500)
+
+    assert _names(tmp_path) == {f"torch_trace/{primary}"}
+
+
 def test_an_output_that_still_does_not_fit_is_left_for_the_inventory_to_refuse(tmp_path: Path) -> None:
     _traces(tmp_path, gzipped=True, size=100_000)
 

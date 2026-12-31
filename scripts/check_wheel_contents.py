@@ -6,7 +6,7 @@
 Complements ``test_packaging_lint.py``: that module lints the declarations
 against the source tree, this one opens the real artifact. Checks are derived
 from ``pyproject.toml`` rather than hardcoded, so the list cannot rot. One is
-of what no declaration names: the engine's folder, which is held to the files
+of what no declaration names: the copied folders, which are held to the files
 the checkout tracks.
 
 Usage: python scripts/check_wheel_contents.py dist/*.whl
@@ -201,11 +201,14 @@ def _check_inspector_page_is_self_contained(zf: zipfile.ZipFile, names: list[str
 #: The engine: the folder a session's engine branch is started from. It is no package, so no declaration above
 #: names it; the build copies it into the wheel at the path it has in the checkout (build_backend/engine_in_wheel.py).
 _ENGINE_DIR = "hyperloom/campaign/"
+#: ruppell in the checkout and where the build copies it to, and every folder the build copies.
+_RUPPELL_DIR, _PLACED = "hyperloom/tools/ruppell/", "hyperloom/measure/_ruppell/"
+_COPIED = (_ENGINE_DIR, _RUPPELL_DIR + "python/", _RUPPELL_DIR + "runtime/")
 _BYTECODE = (".pyc", ".pyo")
 
 
-def _engine_files() -> list[str]:
-    """The engine's files, each by its path from the checkout's root.
+def _copied_files() -> list[str]:
+    """The files of the folders the build copies, each by its path from the checkout's root.
 
     Where the checkout is a git repository (a clone, or a worktree of one, whose ``.git`` is a file) they are the
     files git tracks below the engine's folder: the build copies whatever lies in that folder, so a file somebody
@@ -215,7 +218,7 @@ def _engine_files() -> list[str]:
     such list, and they are the files the folder holds."""
     if (_REPO_ROOT / ".git").exists():
         listed = subprocess.run(
-            ["git", "ls-files", "-z", "--", _ENGINE_DIR.rstrip("/")],
+            ["git", "ls-files", "-z", "--", *_COPIED],
             cwd=_REPO_ROOT,
             capture_output=True,
             encoding=_ENCODING,
@@ -223,29 +226,30 @@ def _engine_files() -> list[str]:
             check=True,
         )
         return [name for name in listed.stdout.split("\0") if name]
-    return [path.relative_to(_REPO_ROOT).as_posix() for path in (_REPO_ROOT / _ENGINE_DIR).rglob("*") if path.is_file()]
+    held = (path for folder in _COPIED for path in (_REPO_ROOT / folder).rglob("*") if path.is_file())
+    return [path.relative_to(_REPO_ROOT).as_posix() for path in held]
 
 
-def _check_engine_is_whole(cfg: dict, names: list[str]) -> list[str]:
-    """The wheel carries the engine as the checkout has it tracked: every file git tracks below its folder (in a
+def _check_copied_folders_are_whole(cfg: dict, names: list[str]) -> list[str]:
+    """The wheel carries each copied folder as the checkout has it tracked: every file git tracks below it (in a
     tree that is no repository: every file of that folder) that is neither in a package packages.find excludes
     (its tests) nor Python's bytecode, and no other entry below that folder. An engine with a file missing fails
     in a session, long after the build; one with a file too many ships what a stale build tree held, or what was
     left untracked in the clone's folder."""
     patterns = _excluded_package_patterns(cfg)
     try:
-        found = _engine_files()
+        found = _copied_files()
     except (OSError, subprocess.CalledProcessError) as exc:
         why = (getattr(exc, "stderr", None) or str(exc)).strip()
-        return [f"git could not list the engine's tracked files, so the wheel's engine is not checked: {why}"]
+        return [f"git could not list the tracked files of the folders the build copies, so they are not checked: {why}"]
     expected = {name for name in found if not name.endswith(_BYTECODE) and not _in_excluded_package(name, patterns)}
-    shipped = {name for name in names if name.startswith(_ENGINE_DIR) and not name.endswith("/")}
+    shipped = {n.replace(_PLACED, _RUPPELL_DIR) for n in names if n.startswith((_ENGINE_DIR, _PLACED)) and n[-1] != "/"}
     errors = []
     if missing := sorted(expected - shipped):
-        errors.append(f"the wheel lacks {len(missing)} of the engine's files, e.g. {missing[:5]}")
+        errors.append(f"the wheel lacks {len(missing)} of the copied folders' files, e.g. {missing[:5]}")
     if extra := sorted(shipped - expected):
         errors.append(
-            f"the wheel has {len(extra)} entries below {_ENGINE_DIR} that are not the engine's, e.g. {extra[:5]}"
+            f"the wheel has {len(extra)} entries in the copied folders that the checkout has not, e.g. {extra[:5]}"
         )
     return errors
 
@@ -274,7 +278,7 @@ def main() -> int:
             *_check_data_files_are_present(cfg, names),
             *_check_resource_trees_are_populated(names),
             *_check_inspector_page_is_self_contained(zf, names),
-            *_check_engine_is_whole(cfg, names),
+            *_check_copied_folders_are_whole(cfg, names),
             *_check_license_metadata(zf, names),
         ]
 

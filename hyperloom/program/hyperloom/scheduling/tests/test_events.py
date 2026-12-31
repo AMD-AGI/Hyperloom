@@ -496,6 +496,38 @@ async def test_a_large_merge_profiles_the_integration_head_and_a_moved_bottlenec
     assert rows[1]["detail"]["request_id"] == request_id and rows[1]["detail"]["analysis"] == "succeeded"
 
 
+_UNNAMED = {"gemm": 66.0, "gemm [Qwen3]": 9.0, "attn": 6.0}
+_ATTENTION_FIRST = {"attn": 34.0, "gemm [MLP.Up]": 18.0, "gemm [MLP.Down]": 14.0, "gemm [Attn.In]": 14.0}
+
+
+@pytest.mark.parametrize(
+    ("root", "head", "moved"),
+    [
+        (_UNNAMED, {"gemm [MLP.Up]": 35.0, "gemm [MLP.Down]": 20.0, "gemm [Attn.Out]": 20.0, "attn": 6.0}, False),
+        (_UNNAMED, {"gemm [MLP.Up]": 15.0, "gemm [MLP.Down]": 20.0, "gemm [Attn.Out]": 20.0, "attn": 6.0}, True),
+        (_ATTENTION_FIRST, {"gemm [MLP.Up]": 25.0, "gemm [MLP.Down]": 21.0, "my_attn": 20.5}, True),
+        (_ATTENTION_FIRST, {"my_attn": 25.0, "attn": 9.0, "gemm [MLP.Up]": 24.0, "gemm [MLP.Down]": 21.0}, True),
+    ],
+    ids=["named_apart", "named_apart_and_faster", "replaced", "partly_replaced"],
+)
+async def test_modules_only_one_profile_names_move_no_bottleneck_and_a_replaced_kernel_does(
+    log: Path, root: dict[str, float], head: dict[str, float], moved: bool
+) -> None:
+    """The root's profiler may not name the modules of the matrix products it saw replayed, where the head's does."""
+    shares = _Shares({"c-root": _op_shares("c-root", root)})
+    toolbox = _AnalysingToolbox(shares)
+    events = _events(_Health(), log, toolbox, shares)
+    events.note_merges((_moved_onto("c-merged"),))
+    await events.detect()
+    events.hand_over()
+    await _until(lambda: toolbox.analyses)
+
+    toolbox.finish("c-merged", head)
+    await _until(lambda: not events.profiling)
+
+    assert await events.detect() is moved
+
+
 async def test_a_profile_whose_analysis_left_no_shares_is_not_a_profile_the_head_has(log: Path) -> None:
     shares = _Shares({"c-root": _op_shares("c-root", BEFORE)})
     toolbox = _AnalysingToolbox(shares)

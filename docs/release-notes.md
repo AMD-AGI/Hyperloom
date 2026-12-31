@@ -161,12 +161,15 @@ it.
 
 ### Changed
 
-- **The validated SGLang stack is 1.0.1.** The recommended images are `lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x` and
-  `-mi35x` (docs and the installer hint; these tags carry no date), and a bare-metal install defaults to `SGLANG_REF`
-  at the `v1.0.1` release commit with `SGLANG_PRETEND_VERSION=1.0.1`. Upgrade note: move from
-  `v1.0.0-rocm10-*-20261206` to `v1.0.1-rocm10-*`. 1.0.1 removed no SGLang server argument; it deprecates
-  `--max-loaded-loras`, `--max-loras-per-batch`, `--lora-eviction-policy` and `--kda-dwdp-size` for
-  `--max-host-loras`, `--max-device-loras`, `--device-lora-eviction-policy` and `--dense-dwdp-size`.
+- **vLLM and SGLang are profiled with ruppell.** **Breaking** for a package that declares a tracer under the
+  entry-point group `hyperloom.measure.second_tracers`, which is no longer asked, and for a reader of
+  `module_shares_path` or `tracer_*` in the `trace` tool's result, which are gone. A profile test of either framework,
+  AgentX included, now runs its server under ruppell, which names the module of a kernel of a graph replay
+  too. Where ruppell cannot be used, the profile is taken with the PyTorch profiler as before, and the result's
+  warnings say why; `HYPERLOOM_PROFILER=pytorch` asks for that profiler. The default profile of an AgentX replay is a
+  sample over a longer window, and its digest gives no timeline and its coverage phase by phase. Under the
+  PyTorch profiler a replayed kernel no longer gets the module of an eager kernel of its name. See
+  [Upgrade](reference/upgrade.md#required-a-second-tracer-declared-as-an-entry-point-is-no-longer-asked).
 
 - **The validated vLLM stack is 0.36.0 (ROCm 10.1 docker image and source build).** The recommended image is
   `docker.io/vllm/vllm-openai-rocm:v0.36.0-rocm101` (docs, examples and the installer hint), and the bare-metal
@@ -174,6 +177,13 @@ it.
   only a ROCm 10.1 wheel, so the ROCm 7.2.x wheel route still stops before any change. The bare-metal source route now
   stops on Python 3.10, which vLLM no longer supports. Upgrade note: move from `v0.35.0-rocm101` to
   `v0.36.0-rocm101`, and use Python >= 3.11, < 3.15 for a source build. 0.36.0 removed no vLLM server argument.
+
+- **The validated SGLang stack is 1.0.1.** The recommended images are `lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x` and
+  `-mi35x` (docs and the installer hint; these tags carry no date), and a bare-metal install defaults to `SGLANG_REF`
+  at the `v1.0.1` release commit with `SGLANG_PRETEND_VERSION=1.0.1`. Upgrade note: move from
+  `v1.0.0-rocm10-*-20261206` to `v1.0.1-rocm10-*`. 1.0.1 removed no SGLang server argument; it deprecates
+  `--max-loaded-loras`, `--max-loras-per-batch`, `--lora-eviction-policy` and `--kda-dwdp-size` for
+  `--max-host-loras`, `--max-device-loras`, `--device-lora-eviction-policy` and `--dense-dwdp-size`.
 
 - **An AgentX session tests accuracy, in PRELUDE and in FINAL.** It judged correctness by the request error rate alone,
   so a change that made the model answer wrongly could be handed on, and its report said accuracy had passed. GSM8K
