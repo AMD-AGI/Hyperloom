@@ -193,7 +193,7 @@ patches now fails at boot on the images that needed it:
 
 Run `hyperloom enablement` for the model and image first and pass its `base_launch.json` as `--reference-script`, or
 put the setting in your launch file. The rules keyed on the GPU architecture (`SGLANG_USE_AITER_FP8_PER_TOKEN` for an
-SGLang FP8 per-channel checkpoint on gfx942, `--disable-overlap-schedule` for a Qwen3.5 hybrid on gfx1100/gfx1201)
+SGLang FP8 per-channel checkpoint on gfx942, `--disable-overlap-schedule` for a Qwen3.5 hybrid on gfx1100/gfx1151/gfx1201)
 and the Kimi K2.5 remote-code check stay.
 
 ### Required: the long-context check is removed

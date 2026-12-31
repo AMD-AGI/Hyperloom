@@ -89,6 +89,8 @@ def _checkpoint(tmp_path, architecture: str) -> str:
         ("r9700", "gfx1201", "Qwen3_5ForConditionalGeneration"),
         ("r9600d", "gfx1201", "Qwen3_5MoeForConditionalGeneration"),
         ("w7900", "gfx1100", "Qwen3_5ForConditionalGeneration"),
+        ("radeon8060s", "gfx1151", "Qwen3_5ForConditionalGeneration"),
+        ("radeon8060s", "gfx1151", "Qwen3_5MoeForConditionalGeneration"),
     ],
 )
 def test_rdna_sglang_takes_the_qwen35_hybrid_override(tmp_path, fetched, monkeypatch, board, gfx, architecture):
@@ -106,6 +108,8 @@ def test_rdna_sglang_takes_the_qwen35_hybrid_override(tmp_path, fetched, monkeyp
     ("gfx", "architecture", "reference"),
     [
         ("gfx1201", "Qwen3ForCausalLM", False),
+        ("gfx1151", "Qwen3ForCausalLM", False),
+        ("gfx1151", "Qwen3_5ForConditionalGeneration", True),
         ("gfx942", "Qwen3_5ForConditionalGeneration", False),
         ("gfx1201", "Qwen3_5ForConditionalGeneration", True),
     ],
