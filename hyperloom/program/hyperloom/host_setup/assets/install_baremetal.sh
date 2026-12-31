@@ -54,8 +54,8 @@ SGLANG_REPO="${SGLANG_REPO:-https://github.com/sgl-project/sglang.git}"
 # below 2.11 and so cannot resolve against a ROCm 10 stack at all; 0.5.19 moved
 # that dependency into runtime_common unpinned, which leaves the installer's
 # ROCm torch constraint as the version pip solves for.
-# vLLM 0.35.0 is built from source on a ROCm 10 host. wheels.vllm.ai publishes
-# 0.35.0 for ROCm 10.1 only (rocm101), so the ROCm 7.2.x wheel route has nothing to
+# vLLM 0.36.0 is built from source on a ROCm 10 host. wheels.vllm.ai publishes
+# 0.36.0 for ROCm 10.1 only (rocm101), so the ROCm 7.2.x wheel route has nothing to
 # install and stops before any change; 0.33.0 still has a rocm72 wheel. The docker
 # route uses the ROCm 10.1 vllm/vllm-openai-rocm image. AITER_REF
 # can pin ROCm/aiter to a released tag; when unset, the installer selects the
@@ -72,12 +72,12 @@ SGLANG_ROCM_EXTRA="${SGLANG_ROCM_EXTRA:-}"
 SGLANG_ROCM_PYPI_VERSION="${SGLANG_ROCM_PYPI_VERSION:-}"
 AITER_REPO="${AITER_REPO:-https://github.com/ROCm/aiter.git}"
 AITER_REF="${AITER_REF:-}"
-VLLM_VERSION="${VLLM_VERSION:-0.35.0}"
+VLLM_VERSION="${VLLM_VERSION:-0.36.0}"
 VLLM_ROCM_VARIANT="${VLLM_ROCM_VARIANT:-rocm72}"
 VLLM_ROCM_INDEX="${VLLM_ROCM_INDEX:-https://wheels.vllm.ai/rocm/${VLLM_VERSION}/${VLLM_ROCM_VARIANT}}"
 VLLM_INSTALL_METHOD="${VLLM_INSTALL_METHOD:-auto}"
 VLLM_REPO="${VLLM_REPO:-https://github.com/vllm-project/vllm.git}"
-VLLM_SOURCE_REF="${VLLM_SOURCE_REF:-4cc0dd4cb95e7cbe783e2532778520cfda95b914}"
+VLLM_SOURCE_REF="${VLLM_SOURCE_REF:-770a0d5eab903ce8c34f7fd24334cb190dabae94}"
 # The source checkout is a depth-1 fetch of a commit SHA and carries no tags, so
 # setuptools_scm would otherwise stamp the build 0.1.dev1 instead of the release.
 VLLM_PRETEND_VERSION="${VLLM_PRETEND_VERSION:-${VLLM_VERSION}}"
@@ -194,7 +194,7 @@ die() { echo "[install-baremetal ERROR] $*" >&2; exit 1; }
 
 IMAGE_HINT="Provision the ROCm framework base first (SGLang: lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x|mi35x; \
 vLLM bare-metal: Ubuntu 24.04+ host with ROCm torch, or use docker mode with \
-vllm/vllm-openai-rocm:v0.35.0-rocm101), then re-run."
+vllm/vllm-openai-rocm:v0.36.0-rocm101), then re-run."
 
 is_interactive() { [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; }
 
@@ -1140,7 +1140,7 @@ PY
   case "$status" in
     200) ;;
     404)
-      die "no vLLM ROCm wheel at ${url}: vllm==${VLLM_VERSION}+${VLLM_ROCM_VARIANT} is not published (this ROCm 7.2.x host takes the wheel route, and upstream ships vLLM 0.35.0 for ROCm 10.1 only). Use docker mode, a ROCm 10 host (vLLM is built from source there), or set VLLM_VERSION=0.33.0 and VLLM_ROCM_VARIANT=rocm72 before running setup."
+      die "no vLLM ROCm wheel at ${url}: vllm==${VLLM_VERSION}+${VLLM_ROCM_VARIANT} is not published (this ROCm 7.2.x host takes the wheel route, and upstream ships vLLM 0.36.0 for ROCm 10.1 only). Use docker mode, a ROCm 10 host (vLLM is built from source there), or set VLLM_VERSION=0.33.0 and VLLM_ROCM_VARIANT=rocm72 before running setup."
       ;;
     *) warn "could not check ${url} (status ${status}); the install reports a missing wheel itself" ;;
   esac
@@ -1239,9 +1239,9 @@ route_vllm_install_method() {
 }
 
 check_vllm_source_python() {
-  "$1" - <<'PY' || die "vLLM source install requires Python >=3.10,<3.15"
+  "$1" - <<'PY' || die "vLLM source install requires Python >=3.11,<3.15"
 import sys
-raise SystemExit(0 if (3, 10) <= sys.version_info < (3, 15) else 1)
+raise SystemExit(0 if (3, 11) <= sys.version_info < (3, 15) else 1)
 PY
 }
 

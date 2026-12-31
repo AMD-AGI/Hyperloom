@@ -13,7 +13,8 @@ logs, so the reason is where it reads that line. The classes drive different fol
   (:data:`CANDIDATE_CODE_ERROR`), the server or the suite refused its own command line, it did not become ready
   within its boot limit, or it stayed up and reports it could not prepare the model (``server_model_failed``, when no
   signature in the logs names another cause); record a negative result;
-* ``unclear``: non-zero with no known signature, a stalled server, or a timeout; rerun once in a fresh sandbox. The
+* ``unclear``: non-zero with no known signature, a stalled server, a boot a GPU fault ended (the card's or the
+  candidate's: ``server_gpu_fault``), or a timeout; rerun once in a fresh sandbox. The
   reason still names what the log says (a refused evaluation request, a Python exception) when it says anything. A
   profile's server that stalled with its profile window open is no candidate's doing: :data:`PROFILER_HUNG`, ``infra``;
   nor is one that left the window's close unanswered while its replay client failed: :data:`PROFILER_STOP_TIMED_OUT`,
@@ -277,6 +278,10 @@ PORT_IN_USE_REASON = "port_in_use"
 SERVER_BOOT_TIMEOUT_REASON = "server_boot_timeout"
 #: The server went quiet while serving (``FailedStep.SERVER_STALLED``): a hang or a slow candidate end alike.
 SERVER_STALLED_REASON = "server_stalled"
+#: A GPU fault ended the server's boot (``FailedStep.SERVER_GPU_FAULT``): a faulty card and a candidate's kernel end
+#: alike, and only a rerun on another node tells them apart. The reason is ``<this>: <the round's failure detail>``,
+#: which quotes the line that reports the fault.
+SERVER_GPU_FAULT_REASON = FailedStep.SERVER_GPU_FAULT.value
 #: The server stayed up and reports it could not prepare the candidate's model (``FailedStep.SERVER_MODEL_FAILED``).
 SERVER_MODEL_FAILED_REASON = FailedStep.SERVER_MODEL_FAILED.value
 #: The serving interpreter could not report its framework (``FailedStep.FRAMEWORK_VERSION_UNKNOWN``) in a test that
@@ -295,6 +300,7 @@ _FAILED_STEP_VERDICTS: dict[FailedStep, tuple[FailureClass, str]] = {
     FailedStep.GPUS_UNAVAILABLE: (FailureClass.INFRA, HOST_GPUS_UNAVAILABLE),
     FailedStep.SERVER_SILENT_BEFORE_READY: (FailureClass.INFRA, HUNG_BEFORE_READY),
     FailedStep.TEARDOWN_INCOMPLETE: (FailureClass.INFRA, FailedStep.TEARDOWN_INCOMPLETE.value),
+    FailedStep.SERVER_GPU_FAULT: (FailureClass.UNCLEAR, SERVER_GPU_FAULT_REASON),
     FailedStep.SERVER_STALLED: (FailureClass.UNCLEAR, SERVER_STALLED_REASON),
     FailedStep.PROFILE_REFUSED: (FailureClass.INFRA, PROFILE_REFUSED),
 }
@@ -304,6 +310,7 @@ _DETAILED_STEPS = frozenset(
         FailedStep.FLAG_UNKNOWN,
         FailedStep.GOLDEN_OWNED_TOUCHED,
         FailedStep.PINNED_ARG_CHANGED,
+        FailedStep.SERVER_GPU_FAULT,
         FailedStep.PROFILE_REFUSED,
     }
 )
@@ -336,6 +343,7 @@ _DECISIVE_REASONS = frozenset(
         LM_EVAL_BAD_REQUEST_REASON,
         PYTHON_EXCEPTION_REASON,
         SERVER_BOOT_TIMEOUT_REASON,
+        SERVER_GPU_FAULT_REASON,
         AGENTX_CONTEXT_OVERFLOW,
         CANDIDATE_CODE_ERROR,
         FailedStep.PINNED_ARG_CHANGED.value,

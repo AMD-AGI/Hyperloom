@@ -107,7 +107,7 @@ Requirements:
   ``VLLM_VERSION=0.27.1 VLLM_ROCM_VARIANT=rocm723``) or use Docker mode instead.
 - ROCm runtime and ROCm torch are already installed. ROCm 7.2.x and ROCm 10.0
   are the validated stacks; on ROCm 10.0, bare-metal vLLM is built from source.
-  vLLM 0.35.0 publishes no ROCm 7.2 wheel, so on ROCm 7.2.x the vLLM install
+  vLLM 0.36.0 publishes no ROCm 7.2 wheel, so on ROCm 7.2.x the vLLM install
   stops before any change: use Docker mode or a ROCm 10.0 host, or install 0.33.0
   with ``VLLM_VERSION=0.33.0 VLLM_ROCM_VARIANT=rocm72``. See {doc}`Compatibility </compatibility>` for the combination the release is
   tested against. Other ROCm versions are not validated.
@@ -118,7 +118,7 @@ Requirements:
   - Python 3.10+ for SGLang and general operation.
   - Exactly Python 3.12 when setup installs vLLM from the ROCm 7.2.x wheel,
     which is built for 3.12 only; the ROCm 10.0 source build accepts Python
-    >= 3.10, < 3.15. vLLM defaults to an isolated framework venv, but that venv
+    >= 3.11, < 3.15. vLLM defaults to an isolated framework venv, but that venv
     is created from the base interpreter and inherits its version; isolated mode
     does not relax the requirement.
 
@@ -455,7 +455,7 @@ It is recommended that you use a ROCm image that already ships the serving
 framework, so nothing needs to be installed inside the container beyond
 Hyperloom's runtime deps. The following images are recommended:
 
-- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101`
+- `vllm`: `docker.io/vllm/vllm-openai-rocm:v0.36.0-rocm101`
 - `sglang` MI300X: `docker.io/lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x`
 - `sglang` MI355X: `docker.io/lmsysorg/sglang-rocm:v1.0.1-rocm10-mi35x`
 
@@ -463,7 +463,7 @@ Start a long-running container from the repo root, mounting it at the same path
 so `.env`, logs, and session artifacts stay valid:
 
 ```bash
-export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.35.0-rocm101
+export HYPERLOOM_IMAGE=docker.io/vllm/vllm-openai-rocm:v0.36.0-rocm101
 export REPO_ROOT="$(pwd -P)"
 HOST_CA_BUNDLE=""
 for f in "${SSL_CERT_FILE:-}" /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do

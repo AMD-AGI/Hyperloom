@@ -36,8 +36,9 @@ MISSING_MODEL_ARCH = "missing_model_arch"
 UNSUPPORTED_DTYPE = "unsupported_dtype"
 HIP_KERNEL_MISSING = "hip_kernel_missing"
 # A HIP or HSA call that failed while the program ran: a kernel faulted on an out-of-bounds address (the ROCr queue abort
-# with an ``HSA_STATUS_ERROR_*`` status), a graph capture was invalidated, a launch failed. The kernel was there and ran, so there is nothing to build; the line the log prints names
-# the fault. Distinct from HIP_KERNEL_MISSING, whose evidence is a binary or a symbol that is absent.
+# with an ``HSA_STATUS_ERROR_*`` status, or its abort for a memory fault), a graph capture was invalidated, a
+# launch failed. The kernel was there and ran, so there is nothing to build; the line the log prints names the fault.
+# Distinct from HIP_KERNEL_MISSING, whose evidence is a binary or a symbol that is absent.
 HIP_RUNTIME_ERROR = "hip_runtime_error"
 IMPORT_ERROR = "import_error"
 SHAPE_MISMATCH = "shape_mismatch"
@@ -73,6 +74,9 @@ ENGINE_CAPACITY_LINE = re.compile(
     r"|No available memory for the cache blocks"
     r"|is larger than the maximum number of tokens that can be stored in KV cache"
 )
+
+#: What ROCr prints before it aborts a process for a GPU memory fault.
+GPU_MEMORY_FAULT_LINE = re.compile(r"Memory access fault by GPU node")
 
 # --- Result model ----------------------------------------------------------
 
@@ -183,6 +187,7 @@ _RULES: tuple[_Rule, ...] = (
         patterns=(
             re.compile(HIP_ERROR_PREFIX + r"[A-Za-z]*"),
             re.compile(r"(" + HSA_STATUS_ERROR + r"[A-Z_]*)"),
+            GPU_MEMORY_FAULT_LINE,
         ),
     ),
     _Rule(
@@ -380,6 +385,7 @@ __all__ = [
     "UNKNOWN",
     "UNSUPPORTED_DTYPE",
     "FailureSignature",
+    "GPU_MEMORY_FAULT_LINE",
     "argparse_refusal",
     "classify_failure",
     "framework_unimportable_line",
