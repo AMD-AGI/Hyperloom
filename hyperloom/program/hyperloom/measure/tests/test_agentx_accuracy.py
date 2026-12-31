@@ -9,7 +9,6 @@ The point, the grid and the suite config are the real ones; only the round itsel
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,7 +43,6 @@ def staged(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     cache.mkdir()
     (cache / "staging_manifest.json").write_text("{}")
     monkeypatch.setenv(suite_rounds.TOOL_CACHE_ENV, str(cache))
-    monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: sys.executable)
     monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
 
 

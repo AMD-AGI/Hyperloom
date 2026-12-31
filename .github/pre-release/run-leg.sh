@@ -291,13 +291,13 @@ DEMO_RESUME_NUDGE='Your previous turn ended without leaving a running hyperloom 
 # installer did not finish; nothing until it prints the line, which may come
 # wrapped in backticks or asterisks. A sentence quoting the line ("not reporting
 # `setup complete: ...`") is not a report. The installer
-# has finished when .env holds HYPERLOOM_FRAMEWORK_ENV: only write_runtime_dotenv
+# has finished when .env holds HYPERLOOM_SETUP_COMPLETE: only write_runtime_dotenv
 # in install_baremetal.sh writes that key, as the last step of a successful
 # install (--install-framework none included), and write_dotenv only keeps it from
 # an earlier start, so its FRAMEWORK line cannot stand in for a setup that failed.
 setup_state() {
   grep -qiE "^[[:space:]]*[\`*]*setup complete: (baremetal|docker)/${BACKEND}[\`*]*[[:space:]]*\$" "$AGENT_LOG" || return 0
-  if grep -q '^HYPERLOOM_FRAMEWORK_ENV=' "$ENV_FILE"; then echo complete; else echo unfinished; fi
+  if grep -q '^HYPERLOOM_SETUP_COMPLETE=' "$ENV_FILE"; then echo complete; else echo unfinished; fi
 }
 
 # Setup: resume one session until setup_state is complete, bounded by an overall
@@ -321,7 +321,7 @@ run_setup() {
     case "$(setup_state)" in
       complete) log "setup reported complete on turn $turn"; return 0 ;;
       unfinished)
-        log "ERROR: the agent reported setup complete but install_baremetal.sh never finished (no HYPERLOOM_FRAMEWORK_ENV in .env)"
+        log "ERROR: the agent reported setup complete but install_baremetal.sh never finished (no HYPERLOOM_SETUP_COMPLETE in .env)"
         return 1 ;;
     esac
     now="$(date +%s)"; idle="$(leg_idle_s "$LEG_T0" "$now")"

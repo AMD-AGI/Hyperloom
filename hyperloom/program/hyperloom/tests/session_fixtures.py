@@ -53,7 +53,7 @@ def _isolate_session_layout_env(monkeypatch, tmp_path_factory):
     )
     monkeypatch.delitem(sys.modules, "aiter", raising=False)
     monkeypatch.syspath_prepend(str(aiter_sandbox))
-    for name in ("AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR", "VLLM_VENV_ROOT"):
+    for name in ("AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR"):
         monkeypatch.delenv(name, raising=False)
     # Not imported here: that would pull the executors (and their third-party deps) into every test, including the
     # packaging lint that runs on bare pytest. A test that reaches the module has imported it by collection time, and

@@ -594,7 +594,7 @@ runtime_env_write_kernel_agent_credentials() {
 # is_lent_not_private_dotenv_assignment.
 RUNTIME_ENV_DOTENV_NOT_PRIVATE_LENT="FRAMEWORK=atom,custom,llamacpp,loom,sglang,vllm,xdit HF_DATASETS_OFFLINE=0,1 HF_HUB_OFFLINE=0,1 \
 HYPERLOOM_DOTENV_CREDENTIALS=kernel-agent-env \
-HYPERLOOM_FRAMEWORK_ENV=isolated,shared HYPERLOOM_RUN_MODE=baremetal,docker"
+HYPERLOOM_RUN_MODE=baremetal,docker HYPERLOOM_SETUP_COMPLETE=1"
 
 # Status 0 when a .env another account can write lends the variable named $1 (any case, as preflight compares it) with
 # the value $2, compared whole. The match and the fold run in the C locale: under a UTF-8 locale ${1^^} turns a long s
@@ -621,8 +621,8 @@ runtime_env_dotenv_lent() {
 # the credentials come from the shell or this container's kernel-agent env file alone. A .env another account can write
 # lends, besides, only the names and values runtime_env_dotenv_lent allows: every other line is skipped, its name (never
 # its value) in DOTENV_REFUSED_KEYS and in one warning on stderr, so another account's LD_PRELOAD, NODE_OPTIONS,
-# PYTHONPATH, HTTPS_PROXY, VLLM_REPO or OPENAI_BASE_URL never reaches this account's shell. A private .env is read as before: install_agent_tools.sh and
-# install_baremetal.sh themselves keep names there (PYTHONPATH, VLLM_PYTHON)
+# PYTHONPATH, HTTPS_PROXY, VLLM_REPO or OPENAI_BASE_URL never reaches this account's shell. A private .env is read as before: install_agent_tools.sh
+# itself keeps a name there (PYTHONPATH)
 # that preflight's list does not carry and the documented shell flows read back. Preflight's copy of both skips is in
 # load_dotenv in common/preflight/preflight_env.py.
 load_dotenv_no_clobber() {

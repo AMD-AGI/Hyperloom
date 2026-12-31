@@ -819,62 +819,6 @@ def test_baremetal_setup_accepts_oauth_alongside_bare_openai_key(tmp_path: Path)
     assert proc.returncode == 0, f"oauth + official OpenAI key rejected: {proc.stderr}"
 
 
-def test_baremetal_runtime_deps_probe_vllm_venv_for_isolated_vllm(tmp_path: Path):
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
-    script_text = install_script.read_text(encoding="utf-8")
-    loop_start = script_text.index("  local m", script_text.index('  if [ "$any_fw" -eq 0 ]; then'))
-    loop_end = script_text.index('\n\n  [ "$rc" -ne 0 ]', loop_start)
-    runtime_dep_loop = script_text[loop_start:loop_end]
-
-    host_py = tmp_path / "host-python"
-    vllm_root = tmp_path / "vllm-venv"
-    vllm_py = vllm_root / "bin" / "python"
-    host_py.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-    vllm_py.parent.mkdir(parents=True)
-    vllm_py.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
-    host_py.chmod(0o755)
-    vllm_py.chmod(0o755)
-
-    runner = tmp_path / "runtime-deps.sh"
-    runner.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                "set -euo pipefail",
-                f"py={host_py}",
-                f"VLLM_VENV_ROOT={vllm_root}",
-                "FRAMEWORK_ENV=isolated",
-                "FRAMEWORKS=sglang,vllm",
-                # sgl_kernel is only probed once SGLang itself imported.
-                "sglang_ok=1",
-                "INSTALL_FRAMEWORK=none",
-                "log() { :; }",
-                "warn() { :; }",
-                '_py_has() { printf "probe %s %s\\n" "$1" "$2"; return 0; }',
-                "run_probe() {",
-                runtime_dep_loop,
-                "}",
-                "run_probe",
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-
-    out = subprocess.run(
-        ["bash", str(runner)],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-    ).stdout.splitlines()
-
-    assert out == [
-        f"probe {vllm_py} triton",
-        f"probe {vllm_py} aiter",
-        f"probe {host_py} sgl_kernel",
-    ]
-
-
 def _runtime_dep_loop(install_script: Path) -> str:
     script_text = install_script.read_text(encoding="utf-8")
     loop_start = script_text.index("  local m", script_text.index('  if [ "$any_fw" -eq 0 ]; then'))
@@ -897,8 +841,6 @@ def test_baremetal_runtime_deps_skip_sgl_kernel_without_sglang(tmp_path: Path):
                 "#!/usr/bin/env bash",
                 "set -euo pipefail",
                 f"py={host_py}",
-                f"VLLM_VENV_ROOT={tmp_path}/absent",
-                "FRAMEWORK_ENV=shared",
                 "FRAMEWORKS=sglang,vllm,atom",
                 "sglang_ok=0",
                 "INSTALL_FRAMEWORK=none",
@@ -1032,6 +974,7 @@ def _fake_python(tmp_path: Path, importable: set[str], hip: str = "7.2.0") -> Pa
                 'case "$*" in',
                 cases,
                 "  *find_spec*) exit 1 ;;",
+                f"  '- vllm') exit {0 if 'vllm' in importable else 1} ;;",
                 f"  -) printf '{hip}\\n'; exit 0 ;;",
                 "esac",
                 "exit 0",
@@ -1066,7 +1009,6 @@ def _drive_installer(
                 f'DOTENV="{dotenv.as_posix()}"',
                 f'USER_DATA_PATH="{tmp_path.as_posix()}/data"',
                 f'INSTALL_FRAMEWORK="{install_framework}"',
-                "FRAMEWORK_ENV=shared",
                 f'VLLM_VENV_ROOT="{tmp_path.as_posix()}/absent"',
                 "DRY_RUN=0",
                 "CHECK_ONLY=0",
@@ -1185,7 +1127,6 @@ def _drive_atom_installer(tmp_path: Path, python: Path, body: str) -> subprocess
                 f'source "{lib.as_posix()}"',
                 f'REPO_ROOT="{tmp_path.as_posix()}"',
                 "INSTALL_FRAMEWORK=atom",
-                "FRAMEWORK_ENV=shared",
                 f'VLLM_VENV_ROOT="{tmp_path.as_posix()}/absent"',
                 "DRY_RUN=0",
                 "CHECK_ONLY=0",
@@ -1360,22 +1301,30 @@ def test_atom_source_install_fetches_the_pinned_commit_under_rocm_torch_constrai
     assert " -e " in f" {atom_install[0]} "
 
 
-def test_source_builds_default_into_the_image_beside_vllm(tmp_path: Path):
+def test_source_builds_default_into_the_image(tmp_path: Path):
     """A multi-branch session lays its patches over a framework only where the image holds it, so a source build
-    defaults under /opt beside VLLM_ROOT, never into the workspace cache (HYPERLOOM_CACHE_DIR)."""
+    defaults under /opt, never into the workspace cache (HYPERLOOM_CACHE_DIR)."""
     lib = _sourceable_installer(Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh", tmp_path)
-    env = {key: value for key, value in os.environ.items() if key not in {"SGLANG_ROOT", "AITER_ROOT", "ATOM_ROOT"}}
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"SGLANG_ROOT", "AITER_ROOT", "ATOM_ROOT", "VLLM_ROOT"}
+    }
     env["HYPERLOOM_CACHE_DIR"] = f"{tmp_path.as_posix()}/deps"
 
     res = subprocess.run(
-        ["bash", "-c", f'source "{lib.as_posix()}"; printf "%s\\n" "$SGLANG_ROOT" "$AITER_ROOT" "$ATOM_ROOT"'],
+        [
+            "bash",
+            "-c",
+            f'source "{lib.as_posix()}"; printf "%s\\n" "$SGLANG_ROOT" "$AITER_ROOT" "$ATOM_ROOT" "$VLLM_ROOT"',
+        ],
         text=True,
         capture_output=True,
         env=env,
     )
 
     assert res.returncode == 0, res.stderr
-    assert res.stdout.split() == ["/opt/hyperloom/sglang", "/opt/hyperloom/aiter", "/opt/hyperloom/atom"]
+    assert res.stdout.split() == [f"/opt/hyperloom/{name}" for name in ("sglang", "aiter", "atom", "vllm")]
 
 
 def test_atom_install_records_framework_atom_when_frameworks_omits_it(tmp_path: Path):
@@ -1394,152 +1343,51 @@ def test_atom_install_records_framework_atom_when_frameworks_omits_it(tmp_path: 
     assert "FRAMEWORK=atom" in _dotenv_lines(dotenv)
 
 
-def test_atom_install_rejects_an_isolated_framework_env(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
-
-    res = subprocess.run(
-        [
-            "bash",
-            install_script.as_posix(),
-            "--install-framework",
-            "atom",
-            "--framework-env",
-            "isolated",
-            "--dry-run",
-            "--yes",
-        ],
-        text=True,
-        capture_output=True,
-    )
-
-    assert res.returncode != 0
-    assert "isolated is currently supported for vLLM only" in res.stderr
-
-
-def _vllm_venv(tmp_path: Path, *, system_site_packages: bool) -> Path:
-    """A VLLM_VENV_ROOT whose python imports vllm; an overlay also sees the base site-packages."""
-    root = tmp_path / "vllm-venv"
-    (root / "bin").mkdir(parents=True)
-    _fake_python(root / "bin", {"vllm"}).rename(root / "bin" / "python")
-    (root / "pyvenv.cfg").write_text(
-        f"include-system-site-packages = {'true' if system_site_packages else 'false'}\n", encoding="utf-8"
-    )
-    return root
-
-
 _ATOM_INSTALL_STEPS = (
     "ensure_aiter_for_python() { echo STEP aiter; }\ninstall_atom_from_source() { echo STEP atom-source; }\n"
 )
 
 
-@pytest.mark.parametrize("engine", ["sglang", "vllm"])
-def test_atom_install_refuses_a_python_that_serves_vllm_or_sglang(tmp_path: Path, engine: str):
-    """vLLM and SGLang load ATOM's entry-point plugins by default, so a shared Python would serve ATOM code."""
-    res = _drive_installer(
-        tmp_path,
-        importable={engine},
-        dotenv=tmp_path / ".env",
-        install_framework="atom",
-        body=f"DRY_RUN=1\n{_ATOM_INSTALL_STEPS}install_atom_framework",
-    )
-
-    assert res.returncode != 0
-    assert "would install" not in res.stdout
-    assert f"ATOM cannot share {tmp_path.as_posix()}/fake-python with {engine}" in res.stderr
-
-
-def test_atom_install_refuses_a_base_python_under_a_vllm_overlay(tmp_path: Path):
-    """The ROCm 10 vLLM overlay imports the base site-packages, and with them ATOM's plugins."""
-    overlay = _vllm_venv(tmp_path, system_site_packages=True)
-
-    res = _drive_installer(
-        tmp_path,
-        importable=set(),
-        dotenv=tmp_path / ".env",
-        install_framework="atom",
-        body=f'VLLM_VENV_ROOT="{overlay.as_posix()}"\n{_ATOM_INSTALL_STEPS}install_atom_framework',
-    )
-
-    assert res.returncode != 0
-    assert "STEP" not in res.stdout
-    assert f"ATOM cannot share {overlay.as_posix()}/bin/python with vllm" in res.stderr
-
-
-def test_atom_install_proceeds_beside_a_self_contained_vllm_venv(tmp_path: Path):
-    venv = _vllm_venv(tmp_path, system_site_packages=False)
-
-    res = _drive_installer(
-        tmp_path,
-        importable=set(),
-        dotenv=tmp_path / ".env",
-        install_framework="atom",
-        body=f'VLLM_VENV_ROOT="{venv.as_posix()}"\n{_ATOM_INSTALL_STEPS}install_atom_framework',
-    )
-
-    assert res.returncode == 0, res.stderr
-    assert [line for line in res.stdout.splitlines() if line.startswith("STEP ")] == ["STEP aiter", "STEP atom-source"]
-
-
-_VLLM_ROUTE_STUBS = (
-    "assert_vllm_glibc_compatible() { :; }\nassert_vllm_wheel_published() { :; }\nensure_openmpi_runtime() { :; }\n"
-)
-
-
 @pytest.mark.parametrize(
-    ("installer", "framework"),
-    [
-        pytest.param("install_sglang_framework", "sglang", id="sglang"),
-        pytest.param(
-            f"{_VLLM_ROUTE_STUBS}route_vllm_install_method() {{ VLLM_INSTALL_METHOD=wheel; }}\ninstall_vllm_framework",
-            "vllm",
-            id="vllm-shared",
-        ),
-        pytest.param(
-            "FRAMEWORK_ENV=isolated\n"
-            f"{_VLLM_ROUTE_STUBS}route_vllm_install_method() {{ VLLM_INSTALL_METHOD=source; }}\ninstall_vllm_framework",
-            "vllm",
-            id="vllm-source-overlay",
-        ),
-    ],
+    ("incoming", "present"),
+    [("atom", "sglang"), ("atom", "vllm"), ("sglang", "atom"), ("sglang", "vllm")],
 )
-def test_engine_install_refuses_a_python_that_imports_atom(tmp_path: Path, installer: str, framework: str):
-    """ATOM installed first must not end up inside the interpreter a later vLLM/SGLang serves from."""
+def test_a_framework_is_not_added_to_a_python_that_serves_another(tmp_path: Path, incoming: str, present: str):
+    """vLLM and SGLang load ATOM's entry-point plugins by default, and those two pin different releases of the same
+    packages; vLLM as the incoming one is in test_install_baremetal_vllm_target.py."""
     res = _drive_installer(
         tmp_path,
-        importable={"atom"},
+        importable={present},
         dotenv=tmp_path / ".env",
-        install_framework=framework,
-        body=f"DRY_RUN=1\n{installer}",
+        install_framework=incoming,
+        body=f"DRY_RUN=1\n{_ATOM_INSTALL_STEPS}install_{incoming}_framework",
     )
 
     assert res.returncode != 0
     assert "would " not in res.stdout
-    assert f"ATOM cannot share {tmp_path.as_posix()}/fake-python with {framework}" in res.stderr
+    assert f"{incoming} cannot share {tmp_path.as_posix()}/fake-python with {present}" in res.stderr
 
 
-def test_isolated_vllm_wheel_install_proceeds_on_an_atom_host(tmp_path: Path):
-    """The wheel venv is created without the system site-packages, so it never sees ATOM."""
+@pytest.mark.parametrize("incoming", ["sglang", "vllm"])
+def test_an_image_that_ships_both_sglang_and_vllm_keeps_both(tmp_path: Path, incoming: str):
     res = _drive_installer(
         tmp_path,
-        importable={"atom"},
+        importable={"sglang", "sgl_kernel", "vllm"},
         dotenv=tmp_path / ".env",
-        install_framework="vllm",
-        body="DRY_RUN=1\nFRAMEWORK_ENV=isolated\n"
-        f"{_VLLM_ROUTE_STUBS}route_vllm_install_method() {{ VLLM_INSTALL_METHOD=wheel; }}\ninstall_vllm_framework",
+        install_framework=incoming,
+        body=f"ensure_aiter_for_python() {{ :; }}\ninstall_{incoming}_framework",
     )
 
     assert res.returncode == 0, res.stderr
-    assert "would create/update isolated vLLM venv" in res.stdout
+    assert "skipping" in res.stdout
 
 
-# vllm/vllm-openai-rocm:v0.36.0-rocm101 ships vLLM on a ROCm 10.1 / torch HIP 7.16 stack no install route covers.
-_UNROUTABLE_VLLM_STACK = 'detect_vllm_stack() { echo "10.1|7.16.0"; }\n'
+# A stack no install route covers.
+_UNROUTABLE_VLLM_STACK = 'detect_vllm_stack() { echo "10.2|7.17.0"; }\n'
 _MAIN_ONLY_INSTALLS = "base_preflight() { :; }\nresolve_credentials() { :; }\n"
 
 
-def test_vllm_install_keeps_the_image_vllm_and_records_a_shared_env(tmp_path: Path, monkeypatch):
-    """No isolated venv is made for a vLLM the image already ships, so .env must not point at one."""
+def test_vllm_install_keeps_the_image_vllm(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
     monkeypatch.delenv("FRAMEWORKS", raising=False)
     dotenv = tmp_path / ".env"
@@ -1549,20 +1397,19 @@ def test_vllm_install_keeps_the_image_vllm_and_records_a_shared_env(tmp_path: Pa
         importable={"vllm"},
         dotenv=dotenv,
         install_framework="vllm",
-        body=f"FRAMEWORK_ENV=isolated\n{_UNROUTABLE_VLLM_STACK}{_MAIN_ONLY_INSTALLS}main",
+        body=f"{_UNROUTABLE_VLLM_STACK}{_MAIN_ONLY_INSTALLS}main",
     )
 
     assert res.returncode == 0, res.stderr
-    assert "vllm already importable; skipping vLLM install" in res.stdout
+    assert "skipping vLLM install" in res.stdout
     assert "vLLM install route" not in res.stdout
     lines = _dotenv_lines(dotenv)
     assert "FRAMEWORK=vllm" in lines
-    assert "HYPERLOOM_FRAMEWORK_ENV=shared" in lines
     assert "VLLM_ROCM_USE_AITER=1" in lines
-    assert [line for line in lines if line.startswith(("VLLM_VENV_ROOT=", "VLLM_PYTHON=", "VLLM_ROOT="))] == []
+    assert not [line for line in lines if line.startswith("PYTHON=")]
 
 
-@pytest.mark.parametrize(("mode", "expected"), [("DRY_RUN", "skipping vLLM install"), ("CHECK_ONLY", "vllm import OK")])
+@pytest.mark.parametrize(("mode", "expected"), [("DRY_RUN", "skipping vLLM install"), ("CHECK_ONLY", "vllm OK")])
 def test_vllm_non_mutating_modes_keep_the_image_vllm(tmp_path: Path, monkeypatch, mode: str, expected: str):
     monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
 
@@ -1571,7 +1418,7 @@ def test_vllm_non_mutating_modes_keep_the_image_vllm(tmp_path: Path, monkeypatch
         importable={"vllm"},
         dotenv=tmp_path / ".env",
         install_framework="vllm",
-        body=f"{mode}=1\nFRAMEWORK_ENV=isolated\n{_UNROUTABLE_VLLM_STACK}{_MAIN_ONLY_INSTALLS}main",
+        body=f"{mode}=1\n{_UNROUTABLE_VLLM_STACK}{_MAIN_ONLY_INSTALLS}main",
     )
 
     assert res.returncode == 0, res.stderr
@@ -1587,13 +1434,13 @@ def test_vllm_install_still_refuses_a_stack_it_cannot_route(tmp_path: Path, impo
         importable=importable,
         dotenv=tmp_path / ".env",
         install_framework="vllm",
-        body=f"FRAMEWORK_ENV=isolated\n{_UNROUTABLE_VLLM_STACK}install_vllm_framework",
+        body=f"{_UNROUTABLE_VLLM_STACK}install_vllm_framework",
     )
 
     assert res.returncode != 0
-    assert "unsupported or conflicting ROCm stack (release=10.1, torch HIP=7.16.0)" in res.stderr
+    assert "unsupported or conflicting ROCm stack (release=10.2, torch HIP=7.17.0)" in res.stderr
     assert "cannot route vLLM install safely" in res.stderr
-    assert "already importable" not in res.stdout
+    assert "skipping" not in res.stdout
 
 
 def test_baremetal_clears_stale_framework_when_none_importable(tmp_path: Path):
@@ -1618,89 +1465,6 @@ def test_baremetal_framework_resolution_keeps_sglang_precedence(tmp_path: Path):
     assert "FRAMEWORK=sglang" in _dotenv_lines(dotenv)
 
 
-def _run_restore_persisted_framework_env(
-    tmp_path: Path,
-    *,
-    dotenv_content: str | None = None,
-) -> subprocess.CompletedProcess:
-    install_script = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
-    lib = _sourceable_installer(install_script, tmp_path)
-    dotenv = tmp_path / ".env"
-    if dotenv_content is None:
-        dotenv.unlink(missing_ok=True)
-    else:
-        dotenv.write_text(dotenv_content, encoding="utf-8")
-
-    runner = tmp_path / "runner.sh"
-    runner.write_text(
-        "\n".join(
-            [
-                "#!/usr/bin/env bash",
-                "set -euo pipefail",
-                f"source {lib}",
-                f'DOTENV="{dotenv}"',
-                "INSTALL_FRAMEWORK=none",
-                "restore_persisted_framework_env",
-                'echo "RESTORE_OK"',
-            ]
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    return subprocess.run(["bash", str(runner)], text=True, capture_output=True)
-
-
-@pytest.mark.parametrize(
-    ("dotenv_content", "expect_log"),
-    [
-        (None, None),
-        ("HYPERLOOM_FRAMEWORK_ENV=shared\n", "restored framework env from .env (shared)"),
-    ],
-)
-def test_restore_persisted_framework_env_without_vllm_venv_root(
-    tmp_path: Path,
-    dotenv_content: str | None,
-    expect_log: str | None,
-) -> None:
-    """main() calls restore under set -e; missing VLLM_VENV_ROOT must not abort setup."""
-    res = _run_restore_persisted_framework_env(tmp_path, dotenv_content=dotenv_content)
-
-    assert res.returncode == 0, res.stderr
-    assert "RESTORE_OK" in res.stdout
-    if expect_log:
-        assert expect_log in res.stdout
-
-
-def test_baremetal_rerun_finds_the_isolated_vllm_venv_named_in_dotenv(tmp_path: Path, monkeypatch):
-    """A re-run with --install-framework none reads the isolated vLLM venv back from .env and probes vLLM there."""
-    monkeypatch.setenv("REPO_ROOT", tmp_path.as_posix())
-    for name in ("FRAMEWORKS", "FRAMEWORK_ENV", "VLLM_VENV_ROOT"):
-        monkeypatch.delenv(name, raising=False)
-    venv = _vllm_venv(tmp_path, system_site_packages=False)
-    dotenv = tmp_path / ".env"
-    dotenv.write_text(
-        f"HYPERLOOM_FRAMEWORK_ENV=isolated\nVLLM_VENV_ROOT={venv.as_posix()}\n", encoding="utf-8", newline="\n"
-    )
-
-    res = _drive_installer(
-        tmp_path,
-        importable=set(),
-        dotenv=dotenv,
-        body="\n".join(
-            [
-                "base_preflight() { :; }",
-                "install_requested_framework() { :; }",
-                "resolve_credentials() { :; }",
-                "main",
-            ]
-        ),
-    )
-
-    assert res.returncode == 0, res.stderr
-    assert "restored framework env from .env (isolated)" in res.stdout
-    assert "FRAMEWORK=vllm" in _dotenv_lines(dotenv)
-
-
 def _drive_vllm_glibc_gate(
     tmp_path: Path,
     *,
@@ -1710,11 +1474,14 @@ def _drive_vllm_glibc_gate(
 ) -> subprocess.CompletedProcess:
     return _drive_installer(
         tmp_path,
-        importable=set(),
+        importable={"ensurepip"},
         dotenv=tmp_path / ".env",
         body="\n".join(
             [
                 f'host_glibc_version() {{ echo "{glibc}"; }}',
+                'detect_vllm_stack() { echo "7.2|7.2.4"; }',
+                "check_vllm_wheel_python() { :; }",
+                "assert_vllm_wheel_published() { :; }",
                 f'VLLM_VERSION="{vllm_version}"',
                 f"CHECK_ONLY={1 if check_only else 0}",
                 "install_vllm_framework",
@@ -1848,7 +1615,7 @@ def test_baremetal_sglang_installs_aiter_when_find_spec_succeeds_but_import_fail
     install_script = Path(setup.__file__).resolve().parent / "assets" / "install_baremetal.sh"
     script_text = install_script.read_text(encoding="utf-8")
     start = script_text.index("install_sglang_framework() {")
-    end = script_text.index("\n}\n\n# Verify that the installed vLLM package resolves", start) + 3
+    end = script_text.index("\n}\n\n# Verify that a session can serve vLLM", start) + 3
     install_sglang_framework = script_text[start:end]
     # The import probe that decides whether to install lives in this helper, shared with the vLLM route.
     aiter_start = script_text.index("ensure_aiter_for_python() {")
@@ -1862,7 +1629,7 @@ def test_baremetal_sglang_installs_aiter_when_find_spec_succeeds_but_import_fail
             [
                 "#!/usr/bin/env bash",
                 'printf "py args=%s\\n" "$*" >> "$CALLS_FILE"',
-                'if [ "$*" = "-c import aiter" ]; then',
+                'if [[ "$*" = "-c import aiter"* ]]; then',
                 f"  [ -f {import_flag} ] && exit 0 || exit 42",
                 "fi",
                 'if [ "$*" = "-c import sglang" ] || [ "$*" = "-c import sgl_kernel" ]; then exit 0; fi',
@@ -1896,7 +1663,7 @@ def test_baremetal_sglang_installs_aiter_when_find_spec_succeeds_but_import_fail
                 "warn() { :; }",
                 'die() { echo "$*" >&2; exit 99; }',
                 '_py_has() { [ "$2" = aiter ] && return 0; return 0; }',
-                "refuse_atom_beside_vllm_or_sglang() { :; }",
+                "refuse_second_framework() { :; }",
                 "install_sglang_from_wheel() { :; }",
                 "install_sglang_from_source() { :; }",
                 "sglang_rocm_extra_for_torch() { printf 'rocm724\\n'; }",

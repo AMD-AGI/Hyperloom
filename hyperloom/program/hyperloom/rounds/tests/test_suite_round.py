@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -59,7 +61,6 @@ def session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     cache.mkdir()
     (cache / "staging_manifest.json").write_bytes(_STAGED)
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
-    monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: f"/venv/{framework}/python")
     monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
     return session_dir
 
@@ -81,8 +82,19 @@ def test_a_point_of_a_session_with_a_frozen_base_runs_on_the_suite(session: Path
 
     assert route is not None
     assert route.base_path == session / "base_launch.json"
-    assert route.framework_python == "/venv/sglang/python"
     assert route.manifest_sha256 is not None
+
+
+def test_a_round_serves_on_the_python_hyperloom_runs_on(session: Path, tmp_path: Path, monkeypatch) -> None:
+    others = tmp_path / "others"
+    others.mkdir()
+    for name in ("vllm", "python", "python3"):
+        (others / name).touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(others), prepend=os.pathsep)
+
+    config = _round_config(session, _seeded_point(tmp_path / "slot" / "point.yaml"), monkeypatch)
+
+    assert config.server.framework_python == sys.executable
 
 
 @pytest.mark.parametrize("unfrozen", ["unfrozen", None], ids=["a session that froze no base", "no session"])

@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -86,7 +85,6 @@ def suite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setenv(TOOL_CACHE_ENV, str(cache))
     monkeypatch.setenv(_SCRUBBED_ENV, "1")
     monkeypatch.setattr(grid_runner, "session_dir", lambda: session)
-    monkeypatch.setattr(suite_rounds, "resolve_probe_python", lambda framework: sys.executable)
     monkeypatch.setattr(suite_rounds, "client_only_server_url", lambda: None)
     stopped: list[Path] = []
 

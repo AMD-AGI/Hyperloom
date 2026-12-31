@@ -45,7 +45,7 @@ LEGS = {
 # (an MB-report.json ending for STUB_STOP_REASON) and the launch-info.json naming it;
 # the knobs in session() shape that report. STUB_SETUP=never keeps setup from
 # completing, and a completed setup writes the subscription token into .env as
-# the installers do, and HYPERLOOM_FRAMEWORK_ENV as install_baremetal.sh does.
+# the installers do, and HYPERLOOM_SETUP_COMPLETE as install_baremetal.sh does.
 # STUB_SETUP=no-install reports completion without that installer line;
 # STUB_SETUP=quoted only quotes the completion line in a sentence declining to
 # report it; STUB_SETUP=backticked prints the line wrapped in backticks. STUB_OWN=none skips this run's session; STUB_FOREIGN=<stop_reason> also
@@ -95,7 +95,7 @@ case "$(printf '%s\n' "$prompt" | head -n1)" in
   *)
     [ "${STUB_SETUP:-}" = never ] && { echo "still installing"; exit 0; }
     echo "CLAUDE_CODE_OAUTH_TOKEN=stub-oauth-token" >> .env
-    [ "${STUB_SETUP:-}" = no-install ] || echo "HYPERLOOM_FRAMEWORK_ENV=shared" >> .env
+    [ "${STUB_SETUP:-}" = no-install ] || echo "HYPERLOOM_SETUP_COMPLETE=1" >> .env
     if [ -n "${STUB_VENV:-}" ]; then
       mkdir -p "$STUB_VENV/bin"; printf '#!/bin/sh\n' > "$STUB_VENV/bin/python3"; chmod +x "$STUB_VENV/bin/python3"
       echo "VIRTUAL_ENV=$STUB_VENV" >> .env
@@ -320,12 +320,12 @@ def test_a_completion_line_wrapped_in_backticks_is_a_report(leg_env: dict[str, s
 
 def test_a_completion_report_without_the_installer_finishing_fails_the_leg(leg_env: dict[str, str]) -> None:
     # The report is only the agent's word: an install that died leaves no
-    # HYPERLOOM_FRAMEWORK_ENV, and the leg fails at once instead of running the demo.
+    # HYPERLOOM_SETUP_COMPLETE, and the leg fails at once instead of running the demo.
     result = _run(["baremetal-vllm-12h"], {**leg_env, "STUB_SETUP": "no-install"})
     assert result.returncode == 1
     assert (
         "ERROR: the agent reported setup complete but install_baremetal.sh never finished"
-        " (no HYPERLOOM_FRAMEWORK_ENV in .env)" in result.stdout
+        " (no HYPERLOOM_SETUP_COMPLETE in .env)" in result.stdout
     ), result.stdout
     turns = Path(leg_env["LEG_WORK_DIR"]) / "attempt-1/baremetal-vllm-12h/turns.log"
     assert len(turns.read_text(encoding="utf-8").splitlines()) == 1
@@ -365,7 +365,7 @@ def test_a_restart_rewrites_the_runners_dotenv_keys_and_keeps_setups_lines(leg_e
     assert len(keys) == len(set(keys)), lines
     assert "CLAUDE_MODEL=test-model-2" in lines
     assert "CODEX_MODEL" not in keys
-    assert "HYPERLOOM_FRAMEWORK_ENV=shared" in lines
+    assert "HYPERLOOM_SETUP_COMPLETE=1" in lines
 
 
 def test_every_claude_turn_runs_without_background_tasks(leg_env: dict[str, str]) -> None:

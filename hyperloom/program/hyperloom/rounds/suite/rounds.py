@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -43,7 +44,6 @@ from inference_suite.contracts import (
 
 from hyperloom.common.deadline import cancel_scope_listener
 from ..workload.agentx_checkpoint import AgentxCheckpoint, SuiteRoundCheckpoint
-from ..benchmark_interpreter import resolve_probe_python
 from ..failed_step import failed_step_error_class
 from ..gpu.gpu_pin import session_cards_mask
 from ..gpu.gpu_power import round_gpu_telemetry
@@ -108,7 +108,6 @@ class SuiteRoute:
     base_path: Path
     tool_cache: Path
     manifest_sha256: str | None
-    framework_python: str
     server_url: str | None = None
     pins: ServerPins = ServerPins()
 
@@ -212,7 +211,6 @@ def session_route(session_dir: Path) -> SuiteRoute | None:
         base_path=frozen.path,
         tool_cache=tool_cache,
         manifest_sha256=manifest_sha256(tool_cache),
-        framework_python=resolve_probe_python(frozen.launch.framework),
         server_url=client_only_server_url(),
         pins=read_server_pins(session_dir),
     )
@@ -267,7 +265,7 @@ def _settings(
     return RoundSettings(
         base_path=str(route.base_path),
         paths=RunPaths(str(run_dir), str(route.tool_cache), route.manifest_sha256),
-        framework_python=route.framework_python,
+        framework_python=sys.executable,
         lifecycle=lifecycle,
         telemetry=Telemetry(round_gpu_telemetry(), kv=True),
         silence_sec=resolve_benchmark_timeouts()[0],

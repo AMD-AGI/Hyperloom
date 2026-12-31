@@ -195,6 +195,7 @@ _AGENTX_POINT = {
 def test_an_agentx_server_reads_its_launch_not_the_benchmark_envs() -> None:
     assert dict(server_environment(_AGENTX_POINT)) == {"A": "launch"}
     assert server_python(_AGENTX_POINT) == "/venv/python"
+    assert server_python({"benchmark": {"envs": {}}}) == sys.executable
     assert dict(server_environment({"benchmark": {"envs": {"A": "benchmark"}}})) == {"A": "benchmark"}
 
 

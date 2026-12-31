@@ -142,8 +142,8 @@ def test_extras_install_can_see_the_target_dir(tmp_path: Path, above: bool) -> N
 
 
 def test_a_preexisting_pythonpath_is_preserved(tmp_path: Path) -> None:
-    # An isolated framework venv puts its own entries here; dropping them would
-    # shadow that venv's torch, so the folders are prepended rather than replacing.
+    # A caller's own entries may be what makes its framework importable, so the
+    # folders are prepended rather than replacing them.
     proc, target_root, piplog = _run(tmp_path, pythonpath="/opt/pre-existing")
     assert proc.returncode == 0, proc.stdout
     seen_pythonpath, _ = _extras_call(piplog)

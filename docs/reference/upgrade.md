@@ -355,6 +355,7 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 | `ENABLEMENT_*` constants and `build_enablement_ladder_book` of `hyperloom.enablement.bringup.mandate`; `build_mandate(source_context=...)` | removed; the methodology ships as `mandate.md` |
 | `AUTO_RECOVER`, `AUTO_FAIL`, `ASK`, `ASK_RETRYABLE`, `MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT`, `classify_attempt`, `classify_unfinished_attempt`, `derive_status`, `runner.attempt_ended` (`hyperloom.agents.quantization`) | removed |
 | `RunSettings.judge_interval_seconds`, `RunSettings.playbook`, `PlaybookMode` | removed |
+| `hyperloom.rounds.benchmark_interpreter`, `SuiteRoute.framework_python` | removed; a round serves on the Python Hyperloom runs on |
 | `env` of `hyperloom_common.env.env_int` and `env_float` | removed; both read `os.environ` |
 | `ids` of `hyperloom.blackboard.learning_search.first_shown` | removed; it reads the past sessions' ids (`PAST`). A call without `ids`, which read this session's ids (`HERE`) in 1.3.0, now reads the past ones, with no error |
 | `what` of `hyperloom.blackboard.rsi.lessons.published_records` | removed; a record that cannot be read is skipped with a warning that names it a lesson record |
@@ -425,6 +426,37 @@ in it, and build the page again (`npm run build` in `frontend/inspector`): it is
 
 Do not run `pip install --upgrade --target .` at the root of a checkout: the wheel's `hyperloom/` replaces the
 checkout's folder of that name, and its sources are deleted. Install the wheel in a directory of its own.
+
+### Required: bare-metal vLLM is installed where a session runs
+
+`hyperloom setup -- --install-framework vllm` on bare metal put vLLM into a virtual environment that `hyperloom run` did
+not use. It now goes where a session runs: the base Python on ROCm 10.0 and 10.1, and on ROCm 7.2.x
+`/opt/hyperloom/vllm-venv`, whose Python setup records in `.env` (`PYTHON` with `HYPERLOOM_FORCE_PYTHON=1`) for
+`install.sh` and the `hyperloom-run` skill.
+
+* Drop `--framework-env` and `--vllm-venv-root`, which are unknown options (exit 2), and `FRAMEWORK_ENV`,
+  `VLLM_INSTALL_METHOD` and `VLLM_PRETEND_VERSION`, which are not read. `VLLM_VENV_ROOT` still places the ROCm 7.2
+  environment, but is read from the shell alone and no longer from `.env`: export it for each setup that installs vLLM.
+  `HYPERLOOM_FRAMEWORK_ENV`, `VLLM_PYTHON`, `VLLM_VENV_ROOT`, `VLLM_ROOT`, `FRAMEWORK_REPO_PATH` and
+  `VLLM_TARGET_DEVICE` lines an earlier setup left in `.env` can go.
+* **ROCm 10.0:** run setup again. It builds vLLM 0.34.0 into the base Python and moves packages vLLM pins
+  there (setuptools, numpy, transformers, grpcio and others), never torch or Triton. `/opt/hyperloom/vllm-venv` is no
+  longer used and can be deleted. Unset `VLLM_VERSION`: it names a ROCm 7.2 wheel and is refused here. vLLM needs torch
+  2.12 from 0.35.0 on, and the ROCm 10.0 PyTorch image has 2.11: a `VLLM_SOURCE_REF` of such a release installs there,
+  and its server does not start.
+* **ROCm 10.0 with SGLang in the base Python and vLLM in the virtual environment:** setup now refuses to add vLLM
+  beside SGLang, because the two pin different releases of the same packages. Serve one of them from a container, or
+  give vLLM a Python of its own that has the ROCm torch: `PYTHON=<that python> HYPERLOOM_FORCE_PYTHON=1`.
+* **ROCm 7.2.x:** run setup again; without `VLLM_VERSION` it installs vLLM 0.33.0. Then run `install.sh`, which
+  puts Hyperloom and its dependencies into the new environment, and only then `hyperloom` commands typed by hand, on
+  `/opt/hyperloom/vllm-venv/bin/python`. SGLang or ATOM in the base Python is not affected.
+* Outside docker mode setup removes a `PYTHON` line of `.env` that it did not go by, one written by hand included, so
+  that a launch uses the Python just set up. Add `HYPERLOOM_FORCE_PYTHON=1` to pin one; an install of SGLang or ATOM
+  goes by the shell's `PYTHON` or the active environment and removes the pin too.
+* Setup keeps a vLLM that is installed, also when a new release of Hyperloom pins another one. To change it, run
+  `<the Python setup named> -m pip uninstall vllm`, with `--break-system-packages` where pip answers
+  `externally-managed-environment`, and run setup again.
+* A tool that read `HYPERLOOM_FRAMEWORK_ENV` from `.env` to tell a finished setup reads `HYPERLOOM_SETUP_COMPLETE`.
 
 ### Required: a launcher that tells a session its job's end handles exit code 75
 

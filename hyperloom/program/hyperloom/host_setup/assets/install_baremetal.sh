@@ -24,6 +24,10 @@ _script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${_script_dir}/runtime_env.sh"
 REPO_ROOT="$(runtime_env_repo_root)"
 
+# The base Python may be the distribution's own, which it can mark externally managed; a pip that predates the mark
+# ignores this.
+export PIP_BREAK_SYSTEM_PACKAGES=1
+
 ENV_TEMPLATE="${REPO_ROOT}/.env.template"
 DOTENV="${REPO_ROOT}/.env"
 # Set in main, before .env is first read or written: why another account can write .env
@@ -41,11 +45,6 @@ OPENAI_API_KEY_PLACEHOLDER="ak-your-api-key-here"
 # preflight on those alone made every `--framework atom` host fail setup.
 FRAMEWORKS="${FRAMEWORKS:-sglang,vllm,atom}"
 INSTALL_FRAMEWORK="none"
-# Track whether the operator explicitly picked a framework env (via $FRAMEWORK_ENV
-# or --framework-env). When unset, vLLM defaults to isolated (its wheel pins a
-# torch that would clash with the host stack); others default to shared.
-_FRAMEWORK_ENV_WAS_SET="${FRAMEWORK_ENV+x}"
-FRAMEWORK_ENV="${FRAMEWORK_ENV:-shared}"
 SGLANG_REPO="${SGLANG_REPO:-https://github.com/sgl-project/sglang.git}"
 # Framework versions track docs/compatibility.rst (SGLang 1.0.1, ROCm 10 docker).
 # SGLANG_REF is the v1.0.1 release commit (peeled from the tag, not the tag
@@ -54,12 +53,11 @@ SGLANG_REPO="${SGLANG_REPO:-https://github.com/sgl-project/sglang.git}"
 # below 2.11 and so cannot resolve against a ROCm 10 stack at all; 0.5.19 moved
 # that dependency into runtime_common unpinned, which leaves the installer's
 # ROCm torch constraint as the version pip solves for.
-# vLLM 0.36.0 is built from source on a ROCm 10 host. wheels.vllm.ai publishes
-# 0.36.0 for ROCm 10.1 only (rocm101), so the ROCm 7.2.x wheel route has nothing to
-# install and stops before any change; 0.33.0 still has a rocm72 wheel. The docker
-# route uses the ROCm 10.1 vllm/vllm-openai-rocm image. AITER_REF
-# can pin ROCm/aiter to a released tag; when unset, the installer selects the
-# newest tag compatible with the already-installed ROCm torch/triton stack.
+# vLLM has two routes, told apart by the detected stack. On ROCm 10.0 and 10.1 it is built from VLLM_SOURCE_REF, by
+# default the commit vllm_route_for_stack gives for the stack, into the base Python. On ROCm 7.2 it is the wheel VLLM_VERSION names (default 0.33.0, the last
+# release with a ROCm 7.2 wheel), which pins a torch of its own and so gets a venv, VLLM_VENV_ROOT. AITER_REF can pin
+# ROCm/aiter to a released tag; when unset, the installer selects the newest tag compatible with the installed ROCm
+# torch/triton stack.
 SGLANG_REF="${SGLANG_REF:-48602b700b00aab999a28a1925c8012bec4c604a}"
 # The pin is a commit SHA (not the annotated tag object), so setuptools_scm and
 # shallow git fetch behave predictably. Declare the point release for source installs.
@@ -72,15 +70,9 @@ SGLANG_ROCM_EXTRA="${SGLANG_ROCM_EXTRA:-}"
 SGLANG_ROCM_PYPI_VERSION="${SGLANG_ROCM_PYPI_VERSION:-}"
 AITER_REPO="${AITER_REPO:-https://github.com/ROCm/aiter.git}"
 AITER_REF="${AITER_REF:-}"
-VLLM_VERSION="${VLLM_VERSION:-0.36.0}"
 VLLM_ROCM_VARIANT="${VLLM_ROCM_VARIANT:-rocm72}"
-VLLM_ROCM_INDEX="${VLLM_ROCM_INDEX:-https://wheels.vllm.ai/rocm/${VLLM_VERSION}/${VLLM_ROCM_VARIANT}}"
-VLLM_INSTALL_METHOD="${VLLM_INSTALL_METHOD:-auto}"
 VLLM_REPO="${VLLM_REPO:-https://github.com/vllm-project/vllm.git}"
-VLLM_SOURCE_REF="${VLLM_SOURCE_REF:-770a0d5eab903ce8c34f7fd24334cb190dabae94}"
-# The source checkout is a depth-1 fetch of a commit SHA and carries no tags, so
-# setuptools_scm would otherwise stamp the build 0.1.dev1 instead of the release.
-VLLM_PRETEND_VERSION="${VLLM_PRETEND_VERSION:-${VLLM_VERSION}}"
+VLLM_SOURCE_REF="${VLLM_SOURCE_REF:-}"
 # ATOM publishes no release tags. ATOM_REF is the ATOM_COMMIT build argument of
 # rocm/atom-dev:v0.1.7-rc0, the only ATOM stack docs/compatibility.rst records.
 ATOM_REPO="${ATOM_REPO:-https://github.com/ROCm/ATOM.git}"
@@ -94,7 +86,6 @@ ATOM_ROOT="${ATOM_ROOT:-/opt/hyperloom/atom}"
 # Index publishing the TheRock ROCm SDK wheels these images are built from;
 # rocm-sdk-devel is pulled from here to supply source-build headers.
 ROCM_SDK_INDEX_URL="${ROCM_SDK_INDEX_URL:-https://stable.repo.amd.com/rocm/whl-next}"
-_VLLM_VENV_ROOT_WAS_SET="${VLLM_VENV_ROOT+x}"
 VLLM_VENV_ROOT="${VLLM_VENV_ROOT:-/opt/hyperloom/vllm-venv}"
 REQUIRE_FRAMEWORKS=0
 SKIP_BASE_CHECK=0
@@ -118,12 +109,6 @@ Options:
                          entry imports.
   --install-framework FW Install a missing bare-metal framework layer.
                          Supported: none, sglang, vllm, atom. Default: none.
-  --framework-env MODE   Install target for framework packages: shared or
-                         isolated. Default: shared, except vLLM which defaults
-                         to isolated so it never replaces the shared ROCm
-                         torch stack.
-  --vllm-venv-root PATH  Isolated vLLM venv path (default:
-                         /opt/hyperloom/vllm-venv).
   --require-frameworks   Treat a missing requested framework as fatal
   --skip-base-check      Skip Phase 1 base preflight
   --check-only           Verify only; do not clone/install/mutate
@@ -143,8 +128,7 @@ PYTHON, HYPERLOOM_FORCE_PYTHON,
 SGLANG_REPO, SGLANG_REF, SGLANG_ROOT, SGLANG_ROCM_PYPI_VERSION,
 SGLANG_ROCM_EXTRA, SGLANG_BUILD_RUST_EXTS, AITER_REPO, AITER_REF, AITER_ROOT, ROCM_PATH, HIP_PATH,
 LD_LIBRARY_PATH, ROCM_SDK_INDEX_URL, VLLM_VERSION, VLLM_ROCM_VARIANT, VLLM_ROCM_INDEX,
-VLLM_INSTALL_METHOD, VLLM_REPO, VLLM_SOURCE_REF, VLLM_ROOT, VLLM_VENV_ROOT,
-ATOM_REPO, ATOM_REF, ATOM_ROOT.
+VLLM_VENV_ROOT, VLLM_REPO, VLLM_SOURCE_REF, VLLM_ROOT, ATOM_REPO, ATOM_REF, ATOM_ROOT.
 EOF
 }
 
@@ -160,22 +144,6 @@ while [ "$#" -gt 0 ]; do
         none|sglang|vllm|atom) ;;
         *) echo "[install-baremetal] ERROR: --install-framework must be one of: none, sglang, vllm, atom" >&2; exit 2 ;;
       esac
-      ;;
-    --framework-env)
-      [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --framework-env requires a value" >&2; exit 2; }
-      shift
-      FRAMEWORK_ENV="${1:-}"
-      _FRAMEWORK_ENV_WAS_SET="x"
-      case "$FRAMEWORK_ENV" in
-        shared|isolated) ;;
-        *) echo "[install-baremetal] ERROR: --framework-env must be one of: shared, isolated" >&2; exit 2 ;;
-      esac
-      ;;
-    --vllm-venv-root)
-      [ "$#" -ge 2 ] || { echo "[install-baremetal] ERROR: --vllm-venv-root requires a value" >&2; exit 2; }
-      shift
-      VLLM_VENV_ROOT="${1:-}"
-      _VLLM_VENV_ROOT_WAS_SET="x"
       ;;
     --require-frameworks) REQUIRE_FRAMEWORKS=1 ;;
     --skip-base-check)  SKIP_BASE_CHECK=1 ;;
@@ -193,7 +161,7 @@ warn() { echo "[install-baremetal WARN] $*" >&2; }
 die() { echo "[install-baremetal ERROR] $*" >&2; exit 1; }
 
 IMAGE_HINT="Provision the ROCm framework base first (SGLang: lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x|mi35x; \
-vLLM bare-metal: Ubuntu 24.04+ host with ROCm torch, or use docker mode with \
+vLLM bare-metal: ROCm 10.0, 10.1 or 7.2.x host with ROCm torch, or use docker mode with \
 vllm/vllm-openai-rocm:v0.36.0-rocm101), then re-run."
 
 is_interactive() { [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && [ -t 1 ]; }
@@ -210,36 +178,28 @@ resolve_python() {
   return 1
 }
 
+_has_pip() { "$1" -m pip --version >/dev/null 2>&1; }
+
 # Import-probe a module. `import importlib.util` (not `import importlib`): a bare
 # interpreter does not auto-load the util submodule.
 _py_has() { "$1" -c "import importlib.util,sys; sys.exit(0 if importlib.util.find_spec('$2') else 1)" 2>/dev/null; }
 
-# The interpreter that owns a given framework. vLLM lives in its own venv under
-# FRAMEWORK_ENV=isolated; every other engine uses the shared interpreter. Every
-# framework probe goes through here so preflight and framework resolution can
-# never disagree about where an engine is installed.
-framework_probe_python() {
-  local fw="$1" default_py="$2"
-  if [ "$fw" = "vllm" ] && [ "$FRAMEWORK_ENV" = "isolated" ] && [ -x "${VLLM_VENV_ROOT}/bin/python" ]; then
-    printf '%s' "${VLLM_VENV_ROOT}/bin/python"
-  else
-    printf '%s' "$default_py"
-  fi
-}
-
-# ATOM registers vllm.platform_plugins, vllm.general_plugins and sglang.srt.plugins
-# entry points, and both engines load every registered plugin unless told
-# otherwise, so a vLLM or SGLang that can import ATOM serves through ATOM's
-# platform, model classes and loader patches. Die before `incoming` would put
-# ATOM and either engine into the interpreter `py`.
-refuse_atom_beside_vllm_or_sglang() {
-  local py="$1" incoming="$2" engines="" fw
-  for fw in sglang vllm; do
-    if [ "$incoming" = "$fw" ] || _py_has "$py" "$fw"; then engines="${engines:+${engines}, }${fw}"; fi
+# Die before a framework is added to an interpreter that already serves another. ATOM registers
+# vllm.platform_plugins, vllm.general_plugins and sglang.srt.plugins entry points, which vLLM and SGLang load by
+# default, so either would serve through ATOM's platform, model classes and loader patches. SGLang and vLLM pin
+# different releases of the same packages, so installing one breaks the other; where both are already there, an image
+# made them fit and both are kept.
+refuse_second_framework() {
+  local py="$1" incoming="$2" present="" fw
+  for fw in sglang vllm atom; do
+    if [ "$fw" != "$incoming" ] && _py_has "$py" "$fw"; then present="${present:+${present}, }${fw}"; fi
   done
-  [ -n "$engines" ] || return 0
-  [ "$incoming" = atom ] || _py_has "$py" atom || return 0
-  die "ATOM cannot share ${py} with ${engines}: those engines load ATOM's plugins by default, which replace their platform, model classes and loader code. Install ATOM in a separate container, or in a Python that imports neither vLLM nor SGLang (pin it with PYTHON and HYPERLOOM_FORCE_PYTHON=1)."
+  [ -n "$present" ] || return 0
+  case "${incoming} ${present}" in
+    *atom*) ;;
+    *) ! _py_has "$py" "$incoming" || return 0 ;;
+  esac
+  die "${incoming} cannot share ${py} with ${present}: vLLM and SGLang load ATOM's plugins by default, which replace their platform, model classes and loader code, and SGLang and vLLM pin different releases of the same packages. Install ${incoming} in a separate container, or in a Python that serves no other framework (pin it with PYTHON and HYPERLOOM_FORCE_PYTHON=1)."
 }
 
 # Print the serving framework to record for downstream skills, or nothing when
@@ -249,13 +209,12 @@ resolve_installed_framework() {
   case "$INSTALL_FRAMEWORK" in
     sglang|vllm|atom) printf '%s' "$INSTALL_FRAMEWORK"; return 0 ;;
   esac
-  local py fw probe_py _rif_arr
+  local py fw _rif_arr
   py="$(resolve_python)" || return 0
   IFS=',' read -r -a _rif_arr <<< "$FRAMEWORKS"
   for fw in "${_rif_arr[@]}"; do
     fw="$(echo "$fw" | tr -d '[:space:]')"; [ -z "$fw" ] && continue
-    probe_py="$(framework_probe_python "$fw" "$py")"
-    if _py_has "$probe_py" "$fw"; then printf '%s' "$fw"; return 0; fi
+    if _py_has "$py" "$fw"; then printf '%s' "$fw"; return 0; fi
   done
   return 0
 }
@@ -533,16 +492,15 @@ PY
   IFS=',' read -r -a _fw_arr <<< "$FRAMEWORKS"
   for fw in "${_fw_arr[@]}"; do
     fw="$(echo "$fw" | tr -d '[:space:]')"; [ -z "$fw" ] && continue
-    local probe_py; probe_py="$(framework_probe_python "$fw" "$py")"
-    if _py_has "$probe_py" "$fw"; then
+    if _py_has "$py" "$fw"; then
       if [ "$fw" = "atom" ] && [ "$REQUIRE_FRAMEWORKS" -eq 1 ]; then
-        if ! "$probe_py" -B -c 'import atom'; then
+        if ! "$py" -B -c 'import atom'; then
           warn "framework atom: import failed (required)"; rc=1; continue
         fi
         # Build the server's own parser instead of running --help: argparse
         # renders help through %-formatting, so a release whose help text
         # carries a literal % fails there while the engine itself runs.
-        if ! "$probe_py" -B -c 'import argparse
+        if ! "$py" -B -c 'import argparse
 try:
     from atom.utils.arg_parser import FlexibleArgumentParser as parser_cls
 except ModuleNotFoundError as exc:
@@ -556,11 +514,7 @@ parser.parse_args([])'; then
           warn "framework atom: server argument parser failed (required)"; rc=1; continue
         fi
       fi
-      if [ "$probe_py" != "$py" ]; then
-        log "framework ${fw}: OK (isolated: ${probe_py})"
-      else
-        log "framework ${fw}: OK"
-      fi
+      log "framework ${fw}: OK"
       any_fw=1
       [ "$fw" = "sglang" ] && sglang_ok=1
     elif [ "$REQUIRE_FRAMEWORKS" -eq 1 ]; then
@@ -578,21 +532,14 @@ parser.parse_args([])'; then
     fi
   fi
 
-  # vLLM's ROCm stack owns triton/aiter in isolated mode; SGLang owns sgl_kernel,
-  # so only look for it once SGLang is the engine actually in play — an atom or
+  # SGLang owns sgl_kernel, so only look for it once SGLang is the engine actually in play — an atom or
   # vLLM host has no use for it and should not be told a dependency is missing.
-  local m dep_py deps="triton aiter"
+  local m deps="triton aiter"
   if [ "$sglang_ok" -eq 1 ] || [ "$INSTALL_FRAMEWORK" = "sglang" ]; then
     deps="$deps sgl_kernel"
   fi
   for m in $deps; do
-    dep_py="$py"
-    if [ "$m" != "sgl_kernel" ] && [ "$FRAMEWORK_ENV" = "isolated" ] \
-       && [ -x "${VLLM_VENV_ROOT}/bin/python" ] \
-       && printf '%s' ",${FRAMEWORKS}," | grep -q ",vllm,"; then
-      dep_py="${VLLM_VENV_ROOT}/bin/python"
-    fi
-    _py_has "$dep_py" "$m" && log "runtime dep ${m}: OK" || warn "runtime dep ${m}: missing (some phases may degrade)"
+    _py_has "$py" "$m" && log "runtime dep ${m}: OK" || warn "runtime dep ${m}: missing (some phases may degrade)"
   done
 
   [ "$rc" -ne 0 ] && die "base preflight failed. Fix the items above, or pass --skip-base-check to override."
@@ -774,8 +721,10 @@ install_aiter_ref_with_constraints() {
 # fusion validation runs vLLM with VLLM_ROCM_USE_AITER=1.
 ensure_aiter_for_python() {
   local py="$1" aiter_root="$2"
-  if "$py" -c "import aiter" >/dev/null 2>&1; then
-    log "aiter already importable; skipping AITER source install"
+  # A session asks for the distribution, which an interrupted install does not leave.
+  if "$py" -c "import aiter, importlib.metadata as m; raise SystemExit('aiter' not in m.packages_distributions())" \
+    >/dev/null 2>&1; then
+    log "aiter already installed; skipping AITER source install"
     return 0
   fi
   ensure_rocm_devel_headers "$py"
@@ -825,7 +774,7 @@ sglang_pypi_version_for_extra() {
 }
 
 # amd-sglang wheel extra matching the installed ROCm torch. Prints nothing when
-# no published extra targets it, as with TheRock ROCm 10 (HIP 7.15) wheels.
+# no published extra targets it, as with TheRock ROCm 10 (HIP 7.15 and 7.16) wheels.
 sglang_rocm_extra_for_torch() {
   local py="$1" hip
   hip="$("$py" - <<'PY' 2>/dev/null
@@ -859,7 +808,7 @@ install_sglang_from_wheel() {
 install_sglang_framework() {
   local py aiter_root py_mm
   py="$(resolve_python)" || die "no usable Python found for SGLang install"
-  refuse_atom_beside_vllm_or_sglang "$py" sglang
+  refuse_second_framework "$py" sglang
   aiter_root="$AITER_ROOT"
   py_mm="$("$py" - <<'PY'
 import sys
@@ -986,10 +935,7 @@ install_atom_framework() {
   local py aiter_root
   py="$(resolve_python)" || die "no usable Python found for ATOM install"
   aiter_root="$AITER_ROOT"
-  refuse_atom_beside_vllm_or_sglang "$py" atom
-  if vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
-    refuse_atom_beside_vllm_or_sglang "${VLLM_VENV_ROOT}/bin/python" atom
-  fi
+  refuse_second_framework "$py" atom
 
   log "Phase 2: installing ATOM framework layer"
   log "framework python: ${py}"
@@ -1032,61 +978,41 @@ install_atom_framework() {
   log "ATOM framework install complete"
 }
 
-# Verify that the installed vLLM package resolves to a ROCm runtime.
-verify_vllm_rocm() {
-  local py="$1"
-  "$py" - <<'PY'
+# Verify that a session can serve vLLM from the interpreter $1: vLLM and its torch are ROCm builds, and what
+# `hyperloom run` asks of its interpreter at the start holds. That wants installed distributions, so a package that
+# merely imports does not pass.
+verify_vllm() {
+  PYTHONPATH="$(runtime_env_common_dir)${PYTHONPATH:+:${PYTHONPATH}}" "$1" - <<'PY'
+import os
 import sys
+from pathlib import Path
 
 import torch
 
 if not getattr(torch.version, "hip", None):
-    print("torch is not a ROCm build", file=sys.stderr)
-    raise SystemExit(1)
+    raise SystemExit("torch is not a ROCm build")
 
-import vllm  # noqa: F401
+import vllm._rocm_C  # noqa: F401
+from vllm.platforms import current_platform
+
+checker = getattr(current_platform, "is_rocm", None)
+if not ((callable(checker) and checker()) or "rocm" in repr(current_platform).lower()):
+    raise SystemExit(f"vLLM did not select its ROCm platform (it selected {current_platform!r})")
+
+import hyperloom_common
+from hyperloom_common.checkout import import_roots
+
+sys.path[1:1] = map(str, import_roots(Path(hyperloom_common.__file__).parent))
+from hyperloom.measure.compile import COMPONENT_LAYOUTS, UnsupportedComponentError, locate_installed_package
+from hyperloom.measure.pins import ImagePinError, pin_session_image
 
 try:
-    from vllm.platforms import current_platform
-except Exception as exc:
-    print(f"could not import vllm platform detector: {type(exc).__name__}: {exc}", file=sys.stderr)
-    raise SystemExit(1)
-
-is_rocm = False
-checker = getattr(current_platform, "is_rocm", None)
-if callable(checker):
-    try:
-        is_rocm = bool(checker())
-    except Exception:
-        is_rocm = False
-platform_text = f"{current_platform!r} {current_platform.__class__.__name__}".lower()
-if "rocm" in platform_text:
-    is_rocm = True
-
-print(f"vllm platform: {current_platform!r}")
-if not is_rocm:
-    print("vLLM is importable but did not report a ROCm platform", file=sys.stderr)
-    raise SystemExit(1)
+    pin_session_image("vllm", dict(os.environ))
+    for component in ("vllm", "aiter"):
+        locate_installed_package(COMPONENT_LAYOUTS[component])
+except (ImagePinError, UnsupportedComponentError) as exc:
+    raise SystemExit(str(exc)) from None
 PY
-}
-
-# Symlink the isolated-venv `vllm` console script into the shared venv's bin
-# dir. A bare `vllm serve` under a PATH that only lists the shared bin must
-# find it; the symlink's target shebang still pins the isolated python, so the
-# shared env stays uncontaminated. Idempotent; non-fatal on failure.
-link_vllm_into_shared_bin() {
-  local base_py="$1" iso_py="$2" shared_bin iso_vllm
-  shared_bin="$(cd "$(dirname "$base_py")" 2>/dev/null && pwd)" || { warn "cannot resolve shared venv bin dir; skipping vllm symlink"; return 0; }
-  iso_vllm="${VLLM_VENV_ROOT}/bin/vllm"
-  [ -x "$iso_vllm" ] || { warn "isolated vllm not found at ${iso_vllm}; skipping symlink"; return 0; }
-  if [ "$shared_bin" = "$(cd "$(dirname "$iso_py")" 2>/dev/null && pwd)" ]; then
-    return 0
-  fi
-  if ln -sfnT "$iso_vllm" "${shared_bin}/vllm" 2>/dev/null || ln -sfn "$iso_vllm" "${shared_bin}/vllm" 2>/dev/null; then
-    log "linked isolated vllm into shared bin: ${shared_bin}/vllm -> ${iso_vllm}"
-  else
-    warn "failed to symlink ${iso_vllm} into ${shared_bin}; a bare 'vllm serve' may not find it"
-  fi
 }
 
 host_glibc_version() {
@@ -1111,7 +1037,7 @@ assert_vllm_glibc_compatible() {
   vllm_version_requires_glibc_239 || return 0
   local glibc="${1:-$(host_glibc_version)}"
   if [ -z "$glibc" ]; then
-    die "cannot detect host glibc; vLLM ${VLLM_VERSION} requires glibc >= 2.39. Use docker mode or set VLLM_VERSION=0.27.1 and VLLM_ROCM_VARIANT=rocm723 on older hosts."
+    die "cannot detect host glibc; vLLM ${VLLM_VERSION} requires glibc >= 2.39. Use docker mode or set VLLM_VERSION=0.27.1 and VLLM_ROCM_VARIANT=rocm723."
   fi
   if ! _version_ge "$glibc" "2.39"; then
     die "vLLM ${VLLM_VERSION} requires glibc >= 2.39 (host has ${glibc}). Use docker mode or set VLLM_VERSION=0.27.1 and VLLM_ROCM_VARIANT=rocm723 before running setup."
@@ -1140,13 +1066,12 @@ PY
   case "$status" in
     200) ;;
     404)
-      die "no vLLM ROCm wheel at ${url}: vllm==${VLLM_VERSION}+${VLLM_ROCM_VARIANT} is not published (this ROCm 7.2.x host takes the wheel route, and upstream ships vLLM 0.36.0 for ROCm 10.1 only). Use docker mode, a ROCm 10 host (vLLM is built from source there), or set VLLM_VERSION=0.33.0 and VLLM_ROCM_VARIANT=rocm72 before running setup."
+      die "no vLLM ROCm wheel at ${url}: vllm==${VLLM_VERSION}+${VLLM_ROCM_VARIANT} is not published. The ROCm 7.2 wheels are 0.33.0, the default, with VLLM_ROCM_VARIANT=rocm72, and earlier releases with the variant https://wheels.vllm.ai/rocm/<version>/ lists, such as 0.32.0 with VLLM_ROCM_VARIANT=rocm723. A newer vLLM needs ROCm 10: use docker mode or a ROCm 10.0 or 10.1 host."
       ;;
     *) warn "could not check ${url} (status ${status}); the install reports a missing wheel itself" ;;
   esac
 }
 
-# Install vLLM from the official ROCm wheel index without replacing ROCm torch.
 # vLLM's ROCm torch build links against system OpenMPI (libmpi.so.40 /
 # libmpi_cxx.so.40), which most container base images do not ship. Debian
 # and Ubuntu <24.04 package this as libopenmpi3; Ubuntu 24.04's 64-bit
@@ -1154,7 +1079,7 @@ PY
 # both names are tried for compatibility across base images. Best-effort:
 # skips silently if apt is unavailable, if not running as root, or if the
 # library is already resolvable; a failed install here just falls through
-# to the existing verify_vllm_rocm gate.
+# to the verify_vllm gate.
 ensure_openmpi_runtime() {
   command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -q 'libmpi\.so\.40' && return 0
   command -v apt-get >/dev/null 2>&1 || return 0
@@ -1170,28 +1095,19 @@ ensure_openmpi_runtime() {
   warn "could not install an OpenMPI runtime package (tried libopenmpi3t64, libopenmpi3); vLLM's torch import may fail on libmpi.so.40"
 }
 
-vllm_install_method_for_stack() {
-  local release="$1" hip="$2" detected=""
-  case "${release}:${hip}" in
-    10:7.15|10:7.15.*|10.*:7.15|10.*:7.15.*) detected=source ;;
-    7.2:7.2|7.2:7.2.*|7.2.*:7.2|7.2.*:7.2.*) detected=wheel ;;
-    :7.2|:7.2.*) detected=wheel ;;
-  esac
-  if [ -z "$detected" ]; then
-    echo "unsupported or conflicting ROCm stack (release=${release:-unknown}, torch HIP=${hip:-unknown})" >&2
-    return 1
-  fi
-  case "$VLLM_INSTALL_METHOD" in
-    auto) ;;
-    source|wheel)
-      if [ "$VLLM_INSTALL_METHOD" != "$detected" ]; then
-        echo "VLLM_INSTALL_METHOD=${VLLM_INSTALL_METHOD} conflicts with detected ${detected} route" >&2
-        return 1
-      fi
+# How vLLM is installed on ROCm release $1 (major.minor, or empty when only torch tells) with torch HIP $2: "wheel", or
+# "source" and the commit built unless VLLM_SOURCE_REF names another. ROCm 10.0 gets v0.34.0, since its PyTorch image
+# has torch 2.11 and vLLM needs torch 2.12 from 0.35.0 on; ROCm 10.1 gets v0.36.0.
+vllm_route_for_stack() {
+  case "$1:$2" in
+    10.0:7.15|10.0:7.15.*) echo source 62d4bc3c7e33b1b6c906e233e6af2d3506c482ca ;;
+    10.1:7.16|10.1:7.16.*) echo source 770a0d5eab903ce8c34f7fd24334cb190dabae94 ;;
+    7.2:7.2|7.2:7.2.*|:7.2|:7.2.*) echo wheel ;;
+    *)
+      echo "unsupported or conflicting ROCm stack (release=${1:-unknown}, torch HIP=${2:-unknown}); vLLM installs on ROCm 10.0, 10.1 and 7.2.x" >&2
+      return 1
       ;;
-    *) echo "VLLM_INSTALL_METHOD must be one of: auto, source, wheel" >&2; return 1 ;;
   esac
-  printf '%s\n' "$detected"
 }
 
 detect_vllm_stack() {
@@ -1228,16 +1144,6 @@ print(f"{next(iter(releases), '')}|{hip}")
 PY
 }
 
-route_vllm_install_method() {
-  local stack release hip selected
-  stack="$(detect_vllm_stack "$1")" || die "failed to detect a consistent ROCm stack for vLLM"
-  release="${stack%%|*}"; hip="${stack#*|}"
-  selected="$(vllm_install_method_for_stack "$release" "$hip")" || die "cannot route vLLM install safely"
-  VLLM_INSTALL_METHOD="$selected"
-  export VLLM_INSTALL_METHOD
-  log "vLLM install route: ${selected} (release=${release:-none}, torch HIP=${hip:-unknown})"
-}
-
 check_vllm_source_python() {
   "$1" - <<'PY' || die "vLLM source install requires Python >=3.11,<3.15"
 import sys
@@ -1246,10 +1152,11 @@ PY
 }
 
 check_vllm_source_prereqs() {
-  local tool current required arch
+  local tool current required arch missing=""
   for tool in git gcc g++ cmake ninja hipcc; do
-    command -v "$tool" >/dev/null 2>&1 || die "${tool} is required for vLLM source install"
+    command -v "$tool" >/dev/null 2>&1 || missing="${missing:+${missing}, }${tool}"
   done
+  [ -z "$missing" ] || die "the vLLM source build needs tools this host does not have: ${missing}"
   for tool in gcc g++ cmake; do
     required=11.3
     [ "$tool" = cmake ] && required=3.26.1
@@ -1260,316 +1167,159 @@ check_vllm_source_prereqs() {
   [ -n "$arch" ] || die "cannot detect a gfx architecture for vLLM source install"
 }
 
-vllm_overlay_is_valid() {
-  [ -x "$1/bin/python" ] &&
-    grep -Eqi '^[[:space:]]*include-system-site-packages[[:space:]]*=[[:space:]]*true' "$1/pyvenv.cfg"
-}
-
-inherit_vllm_base_site_packages() {
-  local base_py="$1" py="$2" base_site overlay_site amdsmi_site
-  base_site="$("$base_py" - <<'PY'
-from pathlib import Path
-import torch
-print(Path(torch.__file__).resolve().parent.parent)
-PY
-)" || die "cannot resolve the base ROCm torch site-packages"
-  overlay_site="$("$py" - <<'PY'
-import site
-print(site.getsitepackages()[0])
-PY
-)" || die "cannot resolve the vLLM overlay site-packages"
-  [ -d "$base_site" ] && [ -d "$overlay_site" ] ||
-    die "base or overlay site-packages directory is missing"
-  amdsmi_site="${base_site}/_rocm_sdk_core/share/amd_smi"
-  {
-    printf '%s\n' "$base_site"
-    [ ! -d "$amdsmi_site" ] || printf '%s\n' "$amdsmi_site"
-  } > "${overlay_site}/hyperloom-base-venv.pth"
-}
-
-vllm_checkout_state() {
-  local root="$1" origin head
-  [ -e "$root" ] || { echo new; return 0; }
-  [ -d "$root/.git" ] || die "vLLM source root is an existing non-git directory: ${root}"
-  origin="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+# An existing VLLM_ROOT is taken over only as an unchanged checkout of VLLM_REPO.
+check_vllm_checkout() {
+  local origin
+  [ -e "$VLLM_ROOT" ] || return 0
+  [ -d "$VLLM_ROOT/.git" ] || die "vLLM source root is an existing non-git directory: ${VLLM_ROOT}"
+  origin="$(git -C "$VLLM_ROOT" remote get-url origin 2>/dev/null || true)"
   [ "$origin" = "$VLLM_REPO" ] || die "vLLM checkout origin mismatch: ${origin:-missing}"
-  git -C "$root" diff --quiet && git -C "$root" diff --cached --quiet ||
-    die "vLLM checkout has dirty tracked or index changes: ${root}"
-  head="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
-  [ "$head" = "$VLLM_SOURCE_REF" ] && echo exact || echo update
+  git -C "$VLLM_ROOT" diff --quiet && git -C "$VLLM_ROOT" diff --cached --quiet ||
+    die "vLLM checkout has dirty tracked or index changes: ${VLLM_ROOT}"
 }
 
-ensure_vllm_checkout() {
-  local root="$1" state
-  state="$(vllm_checkout_state "$root")" || return $?
-  [ "$state" = exact ] && { echo exact; return 0; }
-  check_vllm_source_prereqs
-  if [ "$state" = new ]; then
-    mkdir -p "$(dirname "$root")"
-    git init -q "$root"
-    git -C "$root" remote add origin "$VLLM_REPO"
+# Fetched into a ref of its own, the commit brings the release tag that points at it, which vLLM's build reads its
+# version from: the version always names the source that was built.
+checkout_vllm_source() {
+  if [ ! -d "$VLLM_ROOT/.git" ]; then
+    mkdir -p "$(dirname "$VLLM_ROOT")"
+    git init -q "$VLLM_ROOT"
+    git -C "$VLLM_ROOT" remote add origin "$VLLM_REPO"
   fi
-  git -C "$root" fetch --quiet --depth 1 origin "$VLLM_SOURCE_REF" ||
+  git -C "$VLLM_ROOT" fetch --quiet --depth 1 origin "+${VLLM_SOURCE_REF}:refs/remotes/origin/hyperloom" ||
     die "failed to fetch vLLM source ref ${VLLM_SOURCE_REF}"
-  git -C "$root" checkout --quiet --detach FETCH_HEAD
-  [ "$(git -C "$root" rev-parse HEAD)" = "$VLLM_SOURCE_REF" ] ||
-    die "vLLM checkout did not reach ${VLLM_SOURCE_REF}"
-  echo updated
+  git -C "$VLLM_ROOT" checkout --quiet --detach "$VLLM_SOURCE_REF"
 }
 
-verify_vllm_source() {
-  local base_py="$1" py="$2" base_info
-  base_info="$("$base_py" - <<'PY'
-import os, torch
-print("|".join((os.path.realpath(torch.__file__), torch.__version__, torch.version.hip or "")))
-PY
-)" || return 1
-  "$py" - "$base_info" <<'PY' || return 1
-import os, sys, torch
-actual = "|".join((os.path.realpath(torch.__file__), torch.__version__, torch.version.hip or ""))
-if actual != sys.argv[1]:
-    raise SystemExit(f"overlay torch differs from host torch: {actual} != {sys.argv[1]}")
-import vllm._rocm_C  # noqa: F401
-# The overlay inherits host site-packages, so `pip check` reports the host image's own conflicts; importing
-# what `vllm serve` imports is the check that matters.
-import vllm.entrypoints.openai.api_server  # noqa: F401
-from vllm.platforms import current_platform
-checker = getattr(current_platform, "is_rocm", None)
-if not ((callable(checker) and checker()) or "rocm" in repr(current_platform).lower()):
-    raise SystemExit("vLLM source overlay did not select ROCm")
-torch.empty(1, device="cuda")
+# vLLM finds a ROCm host through amdsmi, which ROCm's wheels keep off the import path. It is named by a path file and
+# not installed, since a copy no longer finds the libamd_smi.so beside it.
+expose_rocm_sdk_amdsmi() {
+  ! _py_has "$1" amdsmi || return 0
+  "$1" - <<'PY' || die "could not put ROCm's amdsmi on the import path of $1"
+import importlib.util
+import sysconfig
+from pathlib import Path
+
+spec = importlib.util.find_spec("_rocm_sdk_core")
+if spec and spec.origin:
+    amd_smi = Path(spec.origin).resolve().parent / "share" / "amd_smi"
+    if (amd_smi / "amdsmi").is_dir():
+        Path(sysconfig.get_path("purelib"), "hyperloom-amdsmi.pth").write_text(f"{amd_smi}\n", encoding="utf-8")
 PY
 }
 
 install_vllm_from_source() {
-  local base_py="$1" py="${VLLM_VENV_ROOT}/bin/python" state arch constraint_file aiter_root
-  export VLLM_TARGET_DEVICE=rocm
+  local py="$1" arch constraint_file script
+  [ -z "${VLLM_VERSION:-}" ] ||
+    die "VLLM_VERSION names the wheel a ROCm 7.2 host installs; this host builds vLLM from VLLM_SOURCE_REF=${VLLM_SOURCE_REF}. Unset VLLM_VERSION, and set VLLM_SOURCE_REF to the commit of another release to build that one."
   [[ "$VLLM_SOURCE_REF" =~ ^[0-9a-fA-F]{40}$ ]] || die "VLLM_SOURCE_REF must be a full 40-character commit SHA"
-  check_vllm_source_python "$base_py"
+  refuse_second_framework "$py" vllm
+  check_vllm_source_python "$py"
+  check_vllm_source_prereqs
+  check_vllm_checkout
   if [ "$CHECK_ONLY" -eq 1 ]; then
-    if [ -x "$py" ] && "$py" -c "import vllm" >/dev/null 2>&1; then
-      verify_vllm_source "$base_py" "$py" || die "installed vLLM source overlay failed runtime verification"
-    else
-      warn "vLLM source overlay is not installed (check-only)"
-    fi
+    warn "vllm missing (check-only; would build ${VLLM_REPO}@${VLLM_SOURCE_REF} into ${py})"
     return 0
   fi
   if [ "$DRY_RUN" -eq 1 ]; then
-    rocm_devel_headers_present "$base_py" ||
-      log "would ensure ROCm devel headers before the vLLM source build"
-    log "would prepare ${VLLM_ROOT} at ${VLLM_SOURCE_REF} and build into ${VLLM_VENV_ROOT}"
+    rocm_devel_headers_present "$py" || log "would ensure ROCm devel headers before the vLLM source build"
+    log "would check out ${VLLM_REPO}@${VLLM_SOURCE_REF} at ${VLLM_ROOT} and install it editable into ${py} with current torch/triton constraints"
     return 0
   fi
-  if [ -e "$VLLM_VENV_ROOT" ] && ! vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
-    die "existing VLLM_VENV_ROOT is not a system-site-packages venv: ${VLLM_VENV_ROOT}"
-  fi
-  aiter_root="$AITER_ROOT"
-  state="$(ensure_vllm_checkout "$VLLM_ROOT")" || return $?
-  if vllm_overlay_is_valid "$VLLM_VENV_ROOT"; then
-    inherit_vllm_base_site_packages "$base_py" "$py"
-  fi
-  if [ "$state" = exact ] && vllm_overlay_is_valid "$VLLM_VENV_ROOT" &&
-     verify_vllm_source "$base_py" "$py"; then
-    export VLLM_ROOT FRAMEWORK_REPO_PATH="$VLLM_ROOT"
-    ensure_aiter_for_python "$py" "$aiter_root"
-    link_vllm_into_shared_bin "$base_py" "$py"
-    log "reusing verified vLLM source overlay"
-    return 0
-  fi
-  [ "$state" != exact ] || check_vllm_source_prereqs
-  ensure_rocm_devel_headers "$base_py"
-  rocm_devel_headers_present "$base_py" || die "ROCm devel headers are required for vLLM source install"
-  arch="${PYTORCH_ROCM_ARCH:-$(detect_rocm_gfx_arch)}"
-  [ -n "$arch" ] || die "cannot detect a gfx architecture for vLLM source install"
-  if [ ! -e "$VLLM_VENV_ROOT" ]; then
-    "$base_py" -m venv --system-site-packages "$VLLM_VENV_ROOT"
-  fi
-  inherit_vllm_base_site_packages "$base_py" "$py"
-  [ -f "$VLLM_ROOT/requirements/rocm.txt" ] || die "vLLM requirements/rocm.txt is missing"
+
+  log "building vLLM from ${VLLM_REPO}@${VLLM_SOURCE_REF}"
   constraint_file="$(mktemp)"
-  write_rocm_torch_constraints "$base_py" "$constraint_file"
+  write_rocm_torch_constraints "$py" "$constraint_file"
+  ensure_rocm_devel_headers "$py"
+  rocm_devel_headers_present "$py" || die "ROCm devel headers are required for vLLM source install"
+  checkout_vllm_source
+  # Before vLLM itself, which a rerun takes for a finished install.
+  expose_rocm_sdk_amdsmi "$py"
+  # vLLM's build requirements pin a torch of their own, so it is built against the host's: no build isolation, and the
+  # runtime requirements first, which bring the build tools.
   "$py" -m pip install --no-build-isolation --constraint "$constraint_file" \
     --extra-index-url "$ROCM_SDK_INDEX_URL" \
     -r "$VLLM_ROOT/requirements/rocm.txt" ||
     { rm -f "$constraint_file"; die "failed to install vLLM ROCm source requirements"; }
-  # setup.py develop leaves the dist name unknown, and vcs-versioning only consults the
-  # per-distribution variable when it knows that name, so the generic one is the one that lands.
-  (cd "$VLLM_ROOT" && VLLM_TARGET_DEVICE=rocm PYTORCH_ROCM_ARCH="$arch" \
-    SETUPTOOLS_SCM_PRETEND_VERSION="$VLLM_PRETEND_VERSION" \
-    SETUPTOOLS_SCM_PRETEND_VERSION_FOR_VLLM="$VLLM_PRETEND_VERSION" \
-    PIP_CONSTRAINT="$constraint_file" "$py" setup.py develop --no-deps) ||
-    { rm -f "$constraint_file"; die "vLLM source build failed"; }
   rm -f "$constraint_file"
-  verify_vllm_source "$base_py" "$py" || die "vLLM source install failed runtime verification"
-  export VLLM_ROOT FRAMEWORK_REPO_PATH="$VLLM_ROOT"
-  ensure_aiter_for_python "$py" "$aiter_root"
-  link_vllm_into_shared_bin "$base_py" "$py"
-  log "vLLM source install complete (${VLLM_ROOT})"
+  # A release that kept vLLM in a venv linked its script here; pip cannot write through the link once the venv is gone.
+  script="$(dirname "$py")/vllm"
+  [ ! -L "$script" ] || rm -f "$script"
+  arch="${PYTORCH_ROCM_ARCH:-$(detect_rocm_gfx_arch)}"
+  # compat puts the checkout itself on the import path; the default finder is asked only after a folder named vllm in
+  # the current directory, which is what the checkout is to its parent.
+  VLLM_TARGET_DEVICE=rocm PYTORCH_ROCM_ARCH="$arch" "$py" -m pip install --no-build-isolation --no-deps \
+    --config-settings editable_mode=compat -e "$VLLM_ROOT" || die "vLLM source build failed"
+}
+
+# From here on this run, and through .env every later one, is on the venv's Python.
+use_vllm_venv() {
+  export PYTHON="${VLLM_VENV_ROOT}/bin/python" HYPERLOOM_FORCE_PYTHON=1
+  export_virtualenv_for_python "$PYTHON"
+}
+
+check_vllm_wheel_python() {
+  "$1" -c 'import sys; raise SystemExit(sys.version_info[:2] != (3, 12))' ||
+    die "vLLM ROCm wheels require Python 3.12; $1 is $("$1" --version 2>&1)"
+}
+
+install_vllm_from_wheel() {
+  local base_py="$1" venv_py="${VLLM_VENV_ROOT}/bin/python" package
+  if installed_dist_version "$venv_py" vllm >/dev/null 2>&1; then
+    log "vllm already installed in ${venv_py}; skipping vLLM install"
+    use_vllm_venv
+    return 0
+  fi
+  VLLM_VERSION="${VLLM_VERSION:-0.33.0}"
+  VLLM_ROCM_INDEX="${VLLM_ROCM_INDEX:-https://wheels.vllm.ai/rocm/${VLLM_VERSION}/${VLLM_ROCM_VARIANT}}"
+  package="vllm==${VLLM_VERSION}+${VLLM_ROCM_VARIANT}"
+  check_vllm_wheel_python "$base_py"
+  _has_pip "$venv_py" || _py_has "$base_py" ensurepip ||
+    die "${base_py} cannot create a virtual environment for vLLM: it has no ensurepip (Debian and Ubuntu: apt install python3-venv)"
+  assert_vllm_glibc_compatible
+  assert_vllm_wheel_published "$base_py"
+  if [ "$CHECK_ONLY" -eq 1 ]; then
+    warn "vllm missing (check-only; would install ${package} from ${VLLM_ROCM_INDEX} into ${VLLM_VENV_ROOT})"
+    return 0
+  fi
+  if [ "$DRY_RUN" -eq 1 ]; then
+    log "would install ${package} from ${VLLM_ROCM_INDEX} into the venv ${VLLM_VENV_ROOT} and run Hyperloom on its Python"
+    return 0
+  fi
+  ensure_openmpi_runtime
+  if ! _has_pip "$venv_py"; then
+    mkdir -p "$(dirname "$VLLM_VENV_ROOT")"
+    "$base_py" -m venv "$VLLM_VENV_ROOT" || die "could not create ${VLLM_VENV_ROOT}"
+  fi
+  # The wheel pins the exact ROCm torch it was built with, which only this index has.
+  "$venv_py" -m pip install --extra-index-url "$VLLM_ROCM_INDEX" "$package" ||
+    die "vLLM install failed. Try a VLLM_VERSION/VLLM_ROCM_VARIANT available from ${VLLM_ROCM_INDEX}."
+  use_vllm_venv
 }
 
 install_vllm_framework() {
-  local py base_py py_mm constraint_file package_spec rocm_torch_ver
-  base_py="$(resolve_python)" || die "no usable Python found for vLLM install"
-  # Keep a vLLM the image already ships, as an importable SGLang or ATOM is kept;
-  # its ROCm stack need not be one the routes below install for. It serves from
-  # the base Python, so no isolated venv is made. One that also imports ATOM is
-  # left to the routes below, which keep vLLM away from ATOM's plugins.
-  if _py_has "$base_py" vllm && ! _py_has "$base_py" atom; then
-    log "vllm already importable; skipping vLLM install"
-    if [ "$FRAMEWORK_ENV" = isolated ]; then
-      log "framework env: shared (vLLM is already installed in ${base_py}; the requested isolated venv is not used)"
-      FRAMEWORK_ENV=shared
-    fi
-    if [ "$CHECK_ONLY" -eq 1 ]; then
-      verify_vllm_rocm "$base_py" && log "vllm import OK (ROCm platform)"
-    elif [ "$DRY_RUN" -eq 0 ]; then
-      verify_vllm_rocm "$base_py" || die "vLLM in ${base_py} did not verify as a ROCm build"
-    fi
-    return 0
-  fi
-  route_vllm_install_method "$base_py" || return $?
-  # The source overlay imports the base site-packages; only the wheel venv is self-contained.
-  if [ "$FRAMEWORK_ENV" = shared ] || [ "$VLLM_INSTALL_METHOD" = source ]; then
-    refuse_atom_beside_vllm_or_sglang "$base_py" vllm
-  fi
-  if [ "$VLLM_INSTALL_METHOD" = source ]; then
-    if [ "$FRAMEWORK_ENV" != isolated ]; then
-      die "vLLM source install requires --framework-env isolated"
-      return 1
-    fi
-    install_vllm_from_source "$base_py"
-    return $?
-  fi
-  assert_vllm_wheel_published "$base_py"
-  if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
-    ensure_openmpi_runtime
-  fi
-  py="$base_py"
-  if [ "$FRAMEWORK_ENV" = "isolated" ]; then
-    py="${VLLM_VENV_ROOT}/bin/python"
-  fi
-  if [ "$FRAMEWORK_ENV" = "shared" ]; then
-    py_mm="$("$py" - <<'PY'
-import sys
-print(f"{sys.version_info.major}.{sys.version_info.minor}")
-PY
-)"
-  else
-    py_mm="$("$base_py" - <<'PY'
-import sys
-print(f"{sys.version_info.major}.{sys.version_info.minor}")
-PY
-)"
-  fi
-  case "$VLLM_VERSION" in
-    *+*) package_spec="vllm==${VLLM_VERSION}" ;;
-    *) package_spec="vllm==${VLLM_VERSION}+${VLLM_ROCM_VARIANT}" ;;
-  esac
-
+  local py stack route
+  py="$(resolve_python)" || die "no usable Python found for vLLM install"
   log "Phase 2: installing vLLM ROCm framework layer"
-  log "framework env: ${FRAMEWORK_ENV}"
-  log "framework python: ${py}"
-  [ "$FRAMEWORK_ENV" = "isolated" ] && log "VLLM_VENV_ROOT=${VLLM_VENV_ROOT}"
-  log "VLLM_VERSION=${VLLM_VERSION}"
-  log "VLLM_ROCM_VARIANT=${VLLM_ROCM_VARIANT}"
-  log "VLLM_ROCM_INDEX=${VLLM_ROCM_INDEX}"
-
-  assert_vllm_glibc_compatible
-
-  if [ "$CHECK_ONLY" -eq 1 ]; then
-    if [ "$FRAMEWORK_ENV" = "isolated" ] && [ ! -x "$py" ]; then
-      warn "vllm isolated env missing (check-only; would create ${VLLM_VENV_ROOT} and install ${package_spec})"
-    elif _py_has "$py" vllm; then
-      verify_vllm_rocm "$py" && log "vllm import OK (ROCm platform)"
-    else
-      warn "vllm missing (check-only; would install ${package_spec} from ${VLLM_ROCM_INDEX})"
-    fi
-    return 0
+  # Keep a vLLM this Python already has, whose ROCm stack need not be one the routes below install for. An install that
+  # was interrupted leaves a module and no distribution. One beside ATOM is left to the routes, which keep vLLM away
+  # from ATOM's plugins.
+  if installed_dist_version "$py" vllm >/dev/null 2>&1 && ! _py_has "$py" atom; then
+    log "vllm already installed in ${py}; skipping vLLM install"
+  else
+    stack="$(detect_vllm_stack "$py")" || die "failed to detect a consistent ROCm stack for vLLM"
+    route="$(vllm_route_for_stack "${stack%%|*}" "${stack#*|}")" || die "cannot route vLLM install safely"
+    log "vLLM install route: ${route%% *} (release=${stack%%|*}, torch HIP=${stack#*|})"
+    case "$route" in
+      source\ *)
+        VLLM_SOURCE_REF="${VLLM_SOURCE_REF:-${route#source }}"
+        install_vllm_from_source "$py"
+        ;;
+      wheel) install_vllm_from_wheel "$py" ;;
+    esac
   fi
-
-  if [ "$DRY_RUN" -eq 1 ]; then
-    if [ "$py_mm" != "3.12" ]; then
-      warn "vLLM ROCm wheels require Python 3.12; current Python is ${py_mm}"
-    fi
-    if [ "$FRAMEWORK_ENV" = "isolated" ]; then
-      log "would create/update isolated vLLM venv at ${VLLM_VENV_ROOT}"
-      log "would pin ROCm torch from ${VLLM_ROCM_INDEX}/torch/ before installing vLLM"
-      log "would run: ${py} -m pip install --upgrade --extra-index-url ${VLLM_ROCM_INDEX} ${package_spec}"
-    else
-      log "would write ROCm torch/triton constraints"
-      log "would run: ${py} -m pip install --upgrade --constraint <rocm-constraints> --extra-index-url ${VLLM_ROCM_INDEX} ${package_spec}"
-    fi
-    log "would verify vLLM reports a ROCm platform after install"
-    return 0
-  fi
-
-  [ "$py_mm" = "3.12" ] || die "vLLM ROCm wheels require Python 3.12; current Python is ${py_mm}"
-  if [ "$FRAMEWORK_ENV" = "isolated" ]; then
-    mkdir -p "$(dirname "$VLLM_VENV_ROOT")"
-    if [ ! -x "$py" ]; then
-      "$base_py" -m venv "$VLLM_VENV_ROOT"
-    fi
-    "$py" -m pip install --upgrade pip wheel setuptools
-    # Pin the ROCm torch first so the vLLM install below cannot fall back to a
-    # CUDA torch from PyPI. The snapshot torch carries a local version tag (e.g.
-    # +git<sha>) that PyPI lacks, so an exact pin forces the ROCm build; vLLM then
-    # reuses the already-satisfied torch.
-    rocm_torch_ver="$("$py" - "$VLLM_ROCM_INDEX" <<'PY'
-import re, sys, urllib.request, urllib.error
-
-base = sys.argv[1].rstrip("/") + "/torch/"
-try:
-    html = urllib.request.urlopen(base, timeout=30).read().decode()
-except urllib.error.HTTPError as e:
-    print("index unreachable: HTTP %s at %s" % (e.code, base), file=sys.stderr)
-    raise SystemExit(0)
-except Exception as e:
-    print("index unreachable: %s at %s" % (e, base), file=sys.stderr)
-    raise SystemExit(0)
-# Match the plain "+local" form (e.g. 2.10.0+git8514f05); URL-encoded %2B
-# anchors are skipped so the pinned spec stays pip-usable.
-matches = re.findall(r"torch-([0-9][0-9A-Za-z.]*\+[0-9A-Za-z.]+)-cp", html)
-if not matches:
-    print("index reachable but no torch wheel matched at %s" % base, file=sys.stderr)
-print(matches[-1] if matches else "")
-PY
-)"
-    if [ -n "$rocm_torch_ver" ]; then
-      log "pinning isolated ROCm torch==${rocm_torch_ver}"
-      "$py" -m pip install --upgrade --extra-index-url "$VLLM_ROCM_INDEX" "torch==${rocm_torch_ver}" \
-        || die "failed to install ROCm torch==${rocm_torch_ver} into ${VLLM_VENV_ROOT}"
-    else
-      die "could not resolve a ROCm torch version from ${VLLM_ROCM_INDEX}/torch/"
-    fi
-    if ! "$py" -m pip install --upgrade \
-      --extra-index-url "$VLLM_ROCM_INDEX" \
-      "$package_spec"; then
-      die "vLLM isolated install failed. Try a VLLM_VERSION/VLLM_ROCM_VARIANT available from ${VLLM_ROCM_INDEX}."
-    fi
-    verify_vllm_rocm "$py" || die "vLLM isolated install completed but did not verify as a ROCm build"
-    # Isolated venv holds `vllm` only under $VLLM_VENV_ROOT/bin, but a bare
-    # `vllm serve` under a PATH that lists the shared venv bin only must find it. Symlink the isolated vllm into the shared
-    # bin so `which vllm` resolves; its shebang keeps using the isolated python.
-    link_vllm_into_shared_bin "$base_py" "$py"
-    log "vLLM framework install complete (isolated: ${VLLM_VENV_ROOT})"
-    return 0
-  fi
-
-  constraint_file="$(mktemp)"
-  write_rocm_torch_constraints "$py" "$constraint_file"
-  if ! "$py" -m pip install --upgrade \
-    --constraint "$constraint_file" \
-    --extra-index-url "$VLLM_ROCM_INDEX" \
-    "$package_spec"; then
-    rm -f "$constraint_file"
-    die "vLLM install failed; ROCm torch/triton constraints prevented an unsafe dependency change. Try a VLLM_VERSION/VLLM_ROCM_VARIANT matching the installed ROCm torch, or install vLLM in a separate environment."
-  fi
-  rm -f "$constraint_file"
-  if ! verify_vllm_rocm "$py"; then
-    "$py" -m pip uninstall -y vllm >/dev/null 2>&1 || true
-    die "vLLM installed but did not verify as a ROCm build; removed vllm package"
-  fi
-  log "vLLM framework install complete"
+  if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then return 0; fi
+  ensure_aiter_for_python "$(resolve_python)" "$AITER_ROOT"
 }
 
 # Dispatch the optional bare-metal framework installer.
@@ -1582,28 +1332,18 @@ install_requested_framework() {
   esac
 }
 
-# Re-read framework env persisted by a prior setup run so re-runs with
-# --install-framework none probe and persist the same interpreter/venv.
-restore_persisted_framework_env() {
-  if [ -z "$_FRAMEWORK_ENV_WAS_SET" ]; then
-    local saved_fw
-    saved_fw="$(read_dotenv_var HYPERLOOM_FRAMEWORK_ENV)"
-    if [ -n "$saved_fw" ]; then
-      FRAMEWORK_ENV="$saved_fw"
-      log "restored framework env from .env (${FRAMEWORK_ENV})"
-    elif [ "$INSTALL_FRAMEWORK" = "vllm" ]; then
-      FRAMEWORK_ENV="isolated"
-      log "vLLM selected; defaulting to isolated framework env"
-    fi
-  fi
-  if [ -z "${_VLLM_VENV_ROOT_WAS_SET:-}" ]; then
-    local saved_root
-    saved_root="$(read_dotenv_var VLLM_VENV_ROOT)"
-    if [ -n "$saved_root" ]; then
-      VLLM_VENV_ROOT="$saved_root"
-    fi
-  fi
-  return 0
+dotenv_mode_is_docker() { [ "${HYPERLOOM_RUN_MODE:-$(read_dotenv_var HYPERLOOM_RUN_MODE)}" = docker ]; }
+
+# Go on with the interpreter .env pins, which is how an earlier setup left vLLM's venv. SGLang and ATOM do not go into
+# that venv, so installing one starts from the base Python.
+adopt_dotenv_python() {
+  local saved
+  case "$INSTALL_FRAMEWORK" in sglang|atom) return 0 ;; esac
+  [ -z "${PYTHON:-}" ] && [ "$(read_dotenv_var HYPERLOOM_FORCE_PYTHON)" = 1 ] || return 0
+  ! dotenv_mode_is_docker || return 0
+  saved="$(read_dotenv_var PYTHON)"
+  [ -x "$saved" ] || return 0
+  export PYTHON="$saved" HYPERLOOM_FORCE_PYTHON=1
 }
 
 read_dotenv_var() {
@@ -1898,14 +1638,10 @@ persist_credentials_elsewhere() {
 enable_vllm_aiter_when_available() {
   local framework="$1" py
   [ "$framework" = vllm ] || return 0
-  if [ "$FRAMEWORK_ENV" = "isolated" ] && [ -x "${VLLM_VENV_ROOT}/bin/python" ]; then
-    py="${VLLM_VENV_ROOT}/bin/python"
-  else
-    py="$(resolve_python 2>/dev/null)" || return 0
-  fi
+  py="$(resolve_python 2>/dev/null)" || return 0
   # Turning the gate on without a matching aiter fails at serve time, so a
   # missing module leaves vLLM on its built-in kernels instead.
-  if [ -z "$py" ] || ! "$py" -c "import aiter" >/dev/null 2>&1; then
+  if ! "$py" -c "import aiter" >/dev/null 2>&1; then
     warn "aiter is not importable for vLLM; leaving VLLM_ROCM_USE_AITER unset"
     return 0
   fi
@@ -1919,7 +1655,7 @@ write_runtime_dotenv() {
   # FRAMEWORK for downstream demo skills; empty when none is importable. A stale
   # value from an earlier install on a re-imaged host would point the skills at
   # an engine that is no longer there, so drop it rather than leave it behind.
-  local detected_framework; detected_framework="$(resolve_installed_framework)"
+  local detected_framework name; detected_framework="$(resolve_installed_framework)"
   if [ -n "$detected_framework" ]; then
     log "detected serving framework: ${detected_framework}"
     upsert_dotenv_var FRAMEWORK "$detected_framework"
@@ -1929,6 +1665,11 @@ write_runtime_dotenv() {
   fi
 
   upsert_dotenv_var USER_DATA_PATH "$USER_DATA_PATH"
+  # .env names the interpreter this run went by, or none: one an earlier run left would start the next session on
+  # another Python than the one just set up. In docker mode these lines are the host's, and a container reads none.
+  if ! dotenv_mode_is_docker; then
+    for name in PYTHON HYPERLOOM_FORCE_PYTHON VIRTUAL_ENV; do remove_dotenv_var "$name"; done
+  fi
   [ -n "${PYTHON:-}" ] && upsert_dotenv_var PYTHON "$PYTHON"
   [ -n "${HYPERLOOM_FORCE_PYTHON:-}" ] && upsert_dotenv_var HYPERLOOM_FORCE_PYTHON "$HYPERLOOM_FORCE_PYTHON"
   [ -n "${VIRTUAL_ENV:-}" ] && upsert_dotenv_var VIRTUAL_ENV "$VIRTUAL_ENV"
@@ -1939,16 +1680,8 @@ write_runtime_dotenv() {
   [ -n "${AITER_REF:-}" ] && upsert_dotenv_var AITER_REF "$AITER_REF"
   [ -n "${SGLANG_USE_AITER:-}" ] && upsert_dotenv_var SGLANG_USE_AITER "$SGLANG_USE_AITER"
   enable_vllm_aiter_when_available "$detected_framework"
-  upsert_dotenv_var HYPERLOOM_FRAMEWORK_ENV "$FRAMEWORK_ENV"
-  if [ "$FRAMEWORK_ENV" = "isolated" ] && [ "$INSTALL_FRAMEWORK" = "vllm" ]; then
-    upsert_dotenv_var VLLM_VENV_ROOT "$VLLM_VENV_ROOT"
-    upsert_dotenv_var VLLM_PYTHON "${VLLM_VENV_ROOT}/bin/python"
-    if [ "$VLLM_INSTALL_METHOD" = "source" ]; then
-      upsert_dotenv_var VLLM_ROOT "$VLLM_ROOT"
-      upsert_dotenv_var FRAMEWORK_REPO_PATH "$FRAMEWORK_REPO_PATH"
-      upsert_dotenv_var VLLM_TARGET_DEVICE "$VLLM_TARGET_DEVICE"
-    fi
-  fi
+  # Last: whoever drives setup unattended tells by it that this run got here.
+  upsert_dotenv_var HYPERLOOM_SETUP_COMPLETE 1
   log "updated ${DOTENV} with bare-metal runtime env"
 }
 
@@ -1960,14 +1693,7 @@ main() {
   elif [ "${HYPERLOOM_DOTENV_CREDENTIALS:-$(read_dotenv_var HYPERLOOM_DOTENV_CREDENTIALS)}" = kernel-agent-env ]; then
     DOTENV_CREDENTIALS_ELSEWHERE="it carries HYPERLOOM_DOTENV_CREDENTIALS=kernel-agent-env"
   fi
-  restore_persisted_framework_env
-  case "$FRAMEWORK_ENV" in
-    shared|isolated) ;;
-    *) die "FRAMEWORK_ENV must be one of: shared, isolated" ;;
-  esac
-  if [ "$FRAMEWORK_ENV" = "isolated" ] && { [ "$INSTALL_FRAMEWORK" = "sglang" ] || [ "$INSTALL_FRAMEWORK" = "atom" ]; }; then
-    die "--framework-env isolated is currently supported for vLLM only"
-  fi
+  adopt_dotenv_python
 
   local user_data dotenv_user_data root_declaration readonly_root=0
   # Precedence: --user-data-path > process env > .env > default. A readonly
@@ -2010,9 +1736,21 @@ main() {
     base_preflight
   fi
 
+  if [ "$CHECK_ONLY" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    remove_dotenv_var HYPERLOOM_SETUP_COMPLETE
+  fi
+
   install_requested_framework
   if [ "$INSTALL_FRAMEWORK" != "none" ] && [ "$SKIP_BASE_CHECK" -eq 0 ]; then
     base_preflight
+  fi
+  if [ "$INSTALL_FRAMEWORK" = vllm ] && [ "$DRY_RUN" -eq 0 ]; then
+    py_for_env="$(resolve_python)"
+    # A check-only run has said it when vLLM is missing.
+    if [ "$CHECK_ONLY" -eq 0 ] || installed_dist_version "$py_for_env" vllm >/dev/null 2>&1; then
+      verify_vllm "$py_for_env" || die "a session cannot run vLLM on ${py_for_env}, for the reason above"
+      log "vllm OK: a session can run it on ${py_for_env}"
+    fi
   fi
 
   resolve_credentials
@@ -2023,6 +1761,9 @@ main() {
   if [ "$CHECK_ONLY" -eq 1 ]; then log "done (check-only: verification pass complete)"; return 0; fi
 
   log "install complete"
+  if py_for_env="$(resolve_python 2>/dev/null)"; then
+    log "next, run ${_script_dir}/install.sh, which installs what a session needs into ${py_for_env}; then run every hyperloom command on that Python: ${py_for_env} -m hyperloom run --model <model directory>"
+  fi
 }
 
 main "$@"

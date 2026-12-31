@@ -447,7 +447,7 @@ def test_the_launch_preflights_build_runs_in_this_process_with_its_report_as_a_m
 
     report = prewarm.preflight_build(package, ["AITER_CONFIG_GEMM_A8W8"], GFX, 256)
 
-    assert seen == {"gfx": GFX, "python": "python3", "cu": "256"}
+    assert seen == {"gfx": GFX, "python": sys.executable, "cu": "256"}
     assert report["built"] == ("module_gemm_a8w8",) and report["failure"] == ""
     assert read_prewarm_manifest(package / "jit")["module_gemm_a8w8"]["cu_num"] == 256
 

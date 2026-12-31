@@ -147,7 +147,6 @@ def detect_framework_version(framework_name: str) -> str:
     module_name = _FRAMEWORK_VERSION_MODULES.get(fw_slug)
     if not module_name:
         return DEFAULT_FRAMEWORK_VERSION_SLUG
-    # An isolated framework venv is not importable from this interpreter.
     served = framework_distribution_version(fw_slug)
     if served:
         return _slug(served, DEFAULT_FRAMEWORK_VERSION_SLUG)

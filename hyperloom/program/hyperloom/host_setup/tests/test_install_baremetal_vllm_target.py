@@ -1,24 +1,31 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Behavior tests for bare-metal vLLM source and wheel routing."""
+"""How bare-metal setup installs vLLM: which route a stack takes, what each refuses, and that a session can run on the
+interpreter setup leaves."""
 
 from __future__ import annotations
 
 import contextlib
 import http.server
-import os
+import shutil
 import socket
 import subprocess
 import sys
 import threading
+import zipfile
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 
+import packaging
 import pytest
+import yaml
 
 _INSTALL_SH = Path(__file__).resolve().parents[1] / "assets" / "install_baremetal.sh"
-_REF = "98dff2a81d747d1dba01a47f939f48c3526d4206"
+#: The release commits of vLLM.
+_V0_34_0 = "62d4bc3c7e33b1b6c906e233e6af2d3506c482ca"
+_V0_36_0 = "770a0d5eab903ce8c34f7fd24334cb190dabae94"
 
 
 def _functions(*names: str) -> str:
@@ -42,63 +49,22 @@ def _bash(functions: tuple[str, ...], body: str, env: dict[str, str] | None = No
 
 
 @pytest.mark.parametrize(
-    ("release", "hip", "configured", "expected", "ok"),
+    ("release", "hip", "route"),
     [
-        ("10.0", "7.15.0", "auto", "source", True),
-        ("7.2", "7.2.4", "auto", "wheel", True),
-        ("", "7.2", "auto", "wheel", True),
-        ("", "7.2.4", "wheel", "wheel", True),
-        ("10.0", "7.15.0", "wheel", "", False),
-        ("", "7.15.0", "auto", "", False),
-        ("10.0", "7.2.4", "auto", "", False),
-        ("", "", "auto", "", False),
+        ("10.0", "7.15.26333", f"source {_V0_34_0}"),
+        ("10.1", "7.16.0", f"source {_V0_36_0}"),
+        ("7.2", "7.2.4", "wheel"),
+        ("", "7.2.4", "wheel"),
+        ("10.2", "7.17.0", None),
+        ("10.0", "7.2.4", None),
+        ("", "7.15.0", None),
+        ("", "", None),
     ],
 )
-def test_route_matrix(release: str, hip: str, configured: str, expected: str, ok: bool) -> None:
-    result = _bash(
-        ("vllm_install_method_for_stack",),
-        f'VLLM_INSTALL_METHOD="{configured}"; vllm_install_method_for_stack "{release}" "{hip}"',
-    )
-    assert (result.returncode == 0) is ok
-    assert result.stdout.strip() == expected
-
-
-def test_unknown_stack_fails_before_mutation(tmp_path: Path) -> None:
-    fake_py = tmp_path / "python"
-    fake_py.write_text("#!/bin/sh\ncat >/dev/null; echo 3.12\n")
-    fake_py.chmod(0o755)
-    body = f"""
-log() {{ :; }}; warn() {{ :; }}; die() {{ echo "$*" >&2; return 1; }}
-resolve_python() {{ echo "{fake_py}"; }}
-route_vllm_install_method() {{ die "unsupported stack"; }}
-ensure_openmpi_runtime() {{ echo MUTATION; }}
-FRAMEWORK_ENV=isolated; VLLM_VENV_ROOT="{tmp_path}/venv"; CHECK_ONLY=0; DRY_RUN=0
-VLLM_VERSION=0.29.0; VLLM_ROCM_VARIANT=rocm723; VLLM_ROCM_INDEX=https://example.invalid
-install_vllm_framework
-"""
-    result = _bash(("install_vllm_framework",), body)
-    assert result.returncode != 0
-    assert "MUTATION" not in result.stdout
-
-
-@pytest.mark.parametrize("mode", ["dry", "check"])
-def test_source_non_mutating_modes(tmp_path: Path, mode: str) -> None:
-    dry, check = (1, 0) if mode == "dry" else (0, 1)
-    body = f"""
-log() {{ echo "$*"; }}; warn() {{ echo "$*" >&2; }}; die() {{ echo "$*" >&2; return 1; }}
-rocm_devel_headers_present() {{ return 1; }}
-ensure_rocm_devel_headers() {{ echo MUTATION; }}
-check_vllm_source_prereqs() {{ echo MUTATION; }}
-ensure_vllm_checkout() {{ echo MUTATION; }}
-verify_vllm_source() {{ return 1; }}
-DRY_RUN={dry}; CHECK_ONLY={check}; VLLM_SOURCE_REF={_REF}
-VLLM_ROOT="{tmp_path}/src"; VLLM_VENV_ROOT="{tmp_path}/venv"
-install_vllm_from_source /usr/bin/python3
-"""
-    result = _bash(("install_vllm_from_source",), body)
-    assert result.returncode == 0, result.stderr
-    assert "MUTATION" not in result.stdout
-    assert ("would ensure ROCm devel headers" if mode == "dry" else "not installed") in (result.stdout + result.stderr)
+def test_the_route_follows_the_stack_and_an_unknown_one_is_refused(release: str, hip: str, route: str | None) -> None:
+    result = _bash(("vllm_route_for_stack",), f'vllm_route_for_stack "{release}" "{hip}"')
+    assert (result.returncode == 0) is (route is not None)
+    assert result.stdout.strip() == (route or "")
 
 
 @pytest.mark.parametrize("case", ["dirty", "origin"])
@@ -118,148 +84,22 @@ def test_checkout_rejects_unsafe_existing_tree(tmp_path: Path, case: str) -> Non
         repo = "https://other.invalid/vllm.git"
     body = f"""
 die() {{ echo "$*" >&2; exit 1; }}
-VLLM_REPO="{repo}"; VLLM_SOURCE_REF={_REF}
-ensure_vllm_checkout "{root}"
+VLLM_REPO="{repo}"; VLLM_ROOT="{root}"
+check_vllm_checkout
 """
-    result = _bash(("vllm_checkout_state", "ensure_vllm_checkout"), body)
+    result = _bash(("check_vllm_checkout",), body)
     assert result.returncode != 0
     assert case in result.stderr.lower()
 
 
-def _source_stubs(tmp_path: Path, checkout: str) -> str:
-    venv = tmp_path / "venv"
-    (venv / "bin").mkdir(parents=True)
-    fake_py = venv / "bin" / "python"
-    fake_py.write_text(
-        '#!/bin/sh\necho "PY:$* CONSTRAINT=${PIP_CONSTRAINT:-}'
-        " TARGET=${VLLM_TARGET_DEVICE:-}"
-        " SCM=${SETUPTOOLS_SCM_PRETEND_VERSION_FOR_VLLM:-}"
-        ' SCMGEN=${SETUPTOOLS_SCM_PRETEND_VERSION:-}" >> "$CALLS"\n'
-    )
-    fake_py.chmod(0o755)
-    (venv / "pyvenv.cfg").write_text("include-system-site-packages = true\n")
-    return f"""
-log() {{ echo "$*"; }}; warn() {{ echo "$*" >&2; }}; die() {{ echo "$*" >&2; return 1; }}
-ensure_vllm_checkout() {{ echo {checkout}; }}
-vllm_overlay_is_valid() {{ return 0; }}
-verify_vllm_source() {{ return 0; }}
-check_vllm_source_prereqs() {{ echo PREREQS >> "$CALLS"; }}
-check_vllm_source_python() {{ :; }}
-rocm_devel_headers_present() {{ return 0; }}
-ensure_rocm_devel_headers() {{ echo HEADERS >> "$CALLS"; }}
-detect_rocm_gfx_arch() {{ echo gfx950; }}
-write_rocm_torch_constraints() {{ echo torch==2.12.0 > "$2"; echo triton==3.6.0 >> "$2"; }}
-inherit_vllm_base_site_packages() {{ echo BASE_SITE >> "$CALLS"; }}
-link_vllm_into_shared_bin() {{ echo LINK >> "$CALLS"; }}
-AITER_ROOT="{tmp_path}/deps/aiter"
-ensure_aiter_for_python() {{ echo "AITER:$2" >> "$CALLS"; }}
-export CALLS="{tmp_path}/calls"; DRY_RUN=0; CHECK_ONLY=0; VLLM_SOURCE_REF={_REF}
-VLLM_ROOT="{tmp_path}/src"; VLLM_VENV_ROOT="{venv}"; VLLM_REPO=https://example.invalid/vllm.git
-ROCM_SDK_INDEX_URL=https://stable.repo.amd.com/rocm/whl-next
-VLLM_PRETEND_VERSION=0.29.0
-mkdir -p "$VLLM_ROOT/requirements"; : > "$VLLM_ROOT/requirements/rocm.txt"
-"""
-
-
-def test_source_exact_checkout_fast_path_skips_build(tmp_path: Path) -> None:
-    result = _bash(
-        ("install_vllm_from_source",),
-        _source_stubs(tmp_path, "exact") + f'\ninstall_vllm_from_source "{tmp_path}/venv/bin/python"\n',
-        env={**os.environ},
-    )
-    assert result.returncode == 0, result.stderr
-    assert (tmp_path / "calls").read_text() == f"BASE_SITE\nAITER:{tmp_path}/deps/aiter\nLINK\n"
-
-
-def test_source_build_preserves_constraint_for_develop(tmp_path: Path) -> None:
-    result = _bash(
-        ("install_vllm_from_source",),
-        _source_stubs(tmp_path, "updated") + f'\ninstall_vllm_from_source "{tmp_path}/venv/bin/python"\n',
-        env={**os.environ},
-    )
-    assert result.returncode == 0, result.stderr
-    calls = (tmp_path / "calls").read_text()
-    assert calls.index("BASE_SITE") < calls.index("pip install")
-    assert "pip install --no-build-isolation --constraint" in calls
-    assert "--extra-index-url https://stable.repo.amd.com/rocm/whl-next" in calls
-    assert "setup.py develop --no-deps CONSTRAINT=/tmp/" in calls
-    assert "TARGET=rocm" in calls
-    # A depth-1 checkout has no tags, so the build must be told its version or
-    # setuptools_scm stamps it 0.1.dev1. setup.py develop leaves the dist name
-    # unknown, so only the generic variable is consulted.
-    assert "SCM=0.29.0" in calls
-    assert "SCMGEN=0.29.0" in calls
-    assert f"AITER:{tmp_path}/deps/aiter" in calls
-
-
-def test_source_route_requires_isolated_framework_env(tmp_path: Path) -> None:
-    fake_py = tmp_path / "python"
-    fake_py.write_text("#!/bin/sh\nexit 0\n")
-    fake_py.chmod(0o755)
-    body = f"""
-die() {{ echo "$*" >&2; return 1; }}
-resolve_python() {{ echo "{fake_py}"; }}
-route_vllm_install_method() {{ VLLM_INSTALL_METHOD=source; }}
-install_vllm_from_source() {{ echo MUTATION; }}
-FRAMEWORK_ENV=shared
-install_vllm_framework
-"""
-    result = _bash(("install_vllm_framework",), body)
-    assert result.returncode != 0
-    assert result.stdout == ""
-    assert "requires --framework-env isolated" in result.stderr
-
-
-def test_overlay_inherits_sdk_amdsmi_path(tmp_path: Path) -> None:
-    base_site = tmp_path / "base-site"
-    overlay_site = tmp_path / "overlay-site"
-    amdsmi = base_site / "_rocm_sdk_core" / "share" / "amd_smi"
-    amdsmi.mkdir(parents=True)
-    overlay_site.mkdir()
-    base_py = tmp_path / "base-python"
-    overlay_py = tmp_path / "overlay-python"
-    base_py.write_text(f"#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{base_site}'\n")
-    overlay_py.write_text(f"#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{overlay_site}'\n")
-    base_py.chmod(0o755)
-    overlay_py.chmod(0o755)
-    body = f"""
-die() {{ echo "$*" >&2; exit 1; }}
-inherit_vllm_base_site_packages "{base_py}" "{overlay_py}"
-"""
-    result = _bash(("inherit_vllm_base_site_packages",), body)
-    assert result.returncode == 0, result.stderr
-    inherited = (overlay_site / "hyperloom-base-venv.pth").read_text().splitlines()
-    assert inherited == [str(base_site), str(amdsmi)]
-
-
-def test_source_roots_are_persisted() -> None:
-    body = """
-resolve_installed_framework() { echo vllm; }; log() { :; }; warn() { :; }
-upsert_dotenv_var() { echo "$1=$2"; }; remove_dotenv_var() { :; }
-DRY_RUN=0; CHECK_ONLY=0; DOTENV=/tmp/.env; USER_DATA_PATH=/data; FRAMEWORK_ENV=isolated; INSTALL_FRAMEWORK=vllm
-VLLM_INSTALL_METHOD=source; VLLM_ROOT=/src/vllm; FRAMEWORK_REPO_PATH=/src/vllm; VLLM_VENV_ROOT=/venv
-VLLM_TARGET_DEVICE=rocm
-PYTHON=; HYPERLOOM_FORCE_PYTHON=; VIRTUAL_ENV=; ROCM_PATH=; HIP_PATH=
-SGLANG_ROCM_EXTRA=; SGLANG_ROCM_PYPI_VERSION=; AITER_REF=; SGLANG_USE_AITER=
-write_runtime_dotenv
-"""
-    result = _bash(("write_runtime_dotenv",), body)
-    assert "VLLM_ROOT=/src/vllm" in result.stdout
-    assert "FRAMEWORK_REPO_PATH=/src/vllm" in result.stdout
-    assert "VLLM_TARGET_DEVICE=rocm" in result.stdout
-
-
 def _aiter_gate_body(tmp_path: Path, framework: str, has_aiter: bool) -> str:
-    venv = tmp_path / "venv"
-    (venv / "bin").mkdir(parents=True)
-    py = venv / "bin" / "python"
+    py = tmp_path / "python"
     py.write_text(f"#!/bin/sh\nexit {0 if has_aiter else 1}\n")
     py.chmod(0o755)
     return f"""
 warn() {{ echo "$*" >&2; }}
 upsert_dotenv_var() {{ echo "$1=$2"; }}
 resolve_python() {{ echo "{py}"; }}
-FRAMEWORK_ENV=isolated; VLLM_VENV_ROOT="{venv}"
 enable_vllm_aiter_when_available "{framework}"
 """
 
@@ -281,26 +121,6 @@ def test_vllm_aiter_gate(tmp_path: Path, framework: str, has_aiter: bool, expect
     assert result.stdout.strip() == expected
     if framework == "vllm" and not has_aiter:
         assert "aiter is not importable" in result.stderr
-
-
-def test_wheel_torch_index_resolution_failure_is_fatal(tmp_path: Path) -> None:
-    venv = tmp_path / "venv"
-    (venv / "bin").mkdir(parents=True)
-    py = venv / "bin" / "python"
-    py.write_text('#!/bin/sh\nif [ "$1" = "-" ]; then cat >/dev/null; [ "$#" -eq 1 ] && echo 3.12; fi\n')
-    py.chmod(0o755)
-    body = f"""
-log() {{ :; }}; warn() {{ :; }}; die() {{ echo "$*" >&2; exit 1; }}
-resolve_python() {{ echo "{py}"; }}; route_vllm_install_method() {{ VLLM_INSTALL_METHOD=wheel; }}
-ensure_openmpi_runtime() {{ :; }}; assert_vllm_glibc_compatible() {{ :; }}; assert_vllm_wheel_published() {{ :; }}
-verify_vllm_rocm() {{ return 0; }}; link_vllm_into_shared_bin() {{ :; }}
-FRAMEWORK_ENV=isolated; VLLM_VENV_ROOT="{venv}"; CHECK_ONLY=0; DRY_RUN=0
-VLLM_VERSION=0.29.0; VLLM_ROCM_VARIANT=rocm723; VLLM_ROCM_INDEX=https://example.invalid
-install_vllm_framework
-"""
-    result = _bash(("install_vllm_framework",), body)
-    assert result.returncode != 0
-    assert "resolve" in result.stderr.lower()
 
 
 @pytest.mark.parametrize(
@@ -352,7 +172,7 @@ def test_wheel_gate_rejects_a_release_the_index_does_not_publish() -> None:
         result = _bash(("assert_vllm_wheel_published",), body)
     assert result.returncode != 0
     assert "vllm==0.36.0+rocm72 is not published" in result.stderr
-    assert "VLLM_VERSION=0.33.0" in result.stderr
+    assert "VLLM_ROCM_VARIANT=rocm723" in result.stderr
 
 
 def test_wheel_gate_accepts_a_published_release() -> None:
@@ -373,21 +193,324 @@ def test_wheel_gate_does_not_block_on_an_unreachable_index() -> None:
     assert "could not check" in result.stderr
 
 
-@pytest.mark.parametrize("mode", ["dry", "check", "install"])
-def test_unpublished_wheel_stops_before_any_change(tmp_path: Path, mode: str) -> None:
-    dry, check = (1, 0) if mode == "dry" else (0, 1) if mode == "check" else (0, 0)
-    venv = tmp_path / "venv"
-    with _wheel_index(404) as index:
-        body = f"""
-log() {{ :; }}; warn() {{ :; }}; die() {{ echo "$*" >&2; exit 1; }}
-resolve_python() {{ echo "{sys.executable}"; }}; route_vllm_install_method() {{ VLLM_INSTALL_METHOD=wheel; }}
-ensure_openmpi_runtime() {{ echo MUTATION; }}; assert_vllm_glibc_compatible() {{ :; }}
-FRAMEWORK_ENV=isolated; VLLM_VENV_ROOT="{venv}"; CHECK_ONLY={check}; DRY_RUN={dry}
-VLLM_VERSION=0.36.0; VLLM_ROCM_VARIANT=rocm72; VLLM_ROCM_INDEX={index}
-install_vllm_framework
+# --- main, with pip and git run for real ------------------------------------------------------------------------------
+
+# Builds a made checkout with nothing from an index: every package folder at its root, installed editable.
+_BACKEND = """
+import os, pathlib, subprocess, zipfile
+
+def build_editable(directory, config_settings=None, metadata_directory=None):
+    # The default mode loses to a folder named after the package in the current directory, and pip run on the
+    # distribution's own Python wants the variable.
+    assert config_settings == {"editable_mode": "compat"} and os.environ["PIP_BREAK_SYSTEM_PACKAGES"] == "1"
+    name = pathlib.Path("NAME").read_text().strip()
+    version = subprocess.check_output(["git", "describe", "--tags", "--exact-match"], text=True).strip()[1:]
+    info = f"{name.replace('-', '_')}-{version}.dist-info"
+    package = next(pathlib.Path().glob("*/__init__.py")).parent.name
+    wheel = f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(pathlib.Path(directory, wheel), "w") as made:
+        made.writestr(f"{package}.pth", f"{pathlib.Path().resolve()}\\n")
+        made.writestr(f"{info}/METADATA", f"Metadata-Version: 2.1\\nName: {name}\\nVersion: {version}\\n")
+        made.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n")
+        made.writestr(f"{info}/top_level.txt", f"{package}\\n")
+        made.writestr(f"{info}/entry_points.txt", f"[console_scripts]\\n{package} = {package}:main\\n")
+        made.writestr(f"{info}/RECORD", "")
+    return wheel
 """
-        result = _bash(("install_vllm_framework", "assert_vllm_wheel_published"), body)
-    assert result.returncode != 0
-    assert "is not published" in result.stderr
-    assert "MUTATION" not in result.stdout
-    assert not venv.exists()
+_VLLM = {
+    "vllm/__init__.py": "",
+    "vllm/_rocm_C.py": "",
+    "vllm/platforms/__init__.py": "import amdsmi\n\ncurrent_platform = 'RocmPlatform'\n",
+}
+_AITER = {"aiter/__init__.py": ""}
+
+
+def _files(root: Path, files: dict[str, str]) -> Path:
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text, encoding="utf-8")
+    return root
+
+
+def _upstream(root: Path, dist: str, version: str, files: dict[str, str]) -> str:
+    """A git repository at ``root`` tagged ``v<version>``, building ``dist``; its commit."""
+    build = '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
+    _files(root, {**files, "pyproject.toml": build, "backend.py": _BACKEND, "NAME": dist})
+    git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    for command in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "release"], ["tag", f"v{version}"]):
+        subprocess.run([*git, *command], check=True)
+    return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _wheel(folder: Path, dist: str, version: str, files: dict[str, str], requires: tuple[str, ...] = ()) -> None:
+    info = f"{dist.replace('-', '_')}-{version}.dist-info"
+    metadata = f"Metadata-Version: 2.1\nName: {dist}\nVersion: {version}\n"
+    files = {
+        **files,
+        f"{info}/METADATA": metadata + "".join(f"Requires-Dist: {requirement}\n" for requirement in requires),
+        f"{info}/WHEEL": "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        f"{info}/top_level.txt": "".join(f"{package}\n" for package in sorted({name.split("/")[0] for name in files})),
+    }
+    folder.mkdir(exist_ok=True)
+    with zipfile.ZipFile(folder / f"{info.removesuffix('.dist-info')}-py3-none-any.whl", "w") as made:
+        for name, text in files.items():
+            made.writestr(name, text)
+        made.writestr(f"{info}/RECORD", "")
+
+
+def _torch(version: str, hip: str) -> dict[str, str]:
+    return {
+        "torch/__init__.py": f"from . import version\n__version__ = {version!r}\n",
+        "torch/version.py": f"hip = {hip!r}\n",
+    }
+
+
+@dataclass(frozen=True)
+class _Host:
+    """A host whose base Python is a venv of the test's own, holding a ROCm torch and nothing that serves."""
+
+    root: Path
+    env: dict[str, str]
+
+    @property
+    def base(self) -> Path:
+        return self.root / "base" / "bin" / "python3"
+
+    @property
+    def venv(self) -> Path:
+        return self.root / "vllm-venv" / "bin" / "python"
+
+    @property
+    def dotenv(self) -> dict[str, str]:
+        lines = (self.root / "workspace" / ".env").read_text(encoding="utf-8").splitlines()
+        return dict(line.split("=", 1) for line in lines)
+
+    def setup(self, *args: str, stubs: str = "", **env: str) -> subprocess.CompletedProcess[str]:
+        """The installer's ``main``; stubbed only for the versions of this machine's own Python and glibc."""
+        text = _INSTALL_SH.read_text(encoding="utf-8")
+        here = '_script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"'
+        assert here in text and text.endswith('\nmain "$@"\n')
+        script = self.root / "installer.sh"
+        versions = (
+            "check_vllm_source_python() { :; }\ncheck_vllm_wheel_python() { :; }\nhost_glibc_version() { echo 2.39; }"
+        )
+        script.write_text(
+            text.replace(here, f'_script_dir="{_INSTALL_SH.parent}"').removesuffix('main "$@"\n')
+            + f'{versions}\n{stubs}\nmain "$@"\n',
+            encoding="utf-8",
+        )
+        command = ["bash", str(script), "--yes", *args]
+        return subprocess.run(
+            command, env={**self.env, **env}, cwd=self.root, capture_output=True, text=True, timeout=300
+        )
+
+    def ask(self, python: str | Path, code: str) -> str:
+        done = subprocess.run([str(python), "-c", code], cwd=self.root, capture_output=True, text=True, env=self.env)
+        assert done.returncode == 0, done.stderr
+        return done.stdout.strip()
+
+
+def _host(tmp_path: Path, *, rocm: str, hip: str) -> _Host:
+    # A session takes an editable tree only below the image's own roots, which a test cannot write, or in a folder of
+    # installed packages.
+    trees = tmp_path / "dist-packages"
+    tools = _files(
+        tmp_path / "rocm",
+        {
+            ".info/version": f"{rocm}.0\n",
+            "include/hip/hip_runtime_api.h": "hipDeviceAttributePciChipId\n",
+            "include/hipblas/hipblas.h": "",
+            "bin/hipcc": "#!/bin/sh\necho 'HIP version: 7'\n",
+            "bin/hipconfig": f"#!/bin/sh\necho '{tmp_path}/rocm'\n",
+            "bin/amd-smi": "#!/bin/sh\necho 'TARGET_GRAPHICS_VERSION: gfx942'\n",
+            **{f"bin/{tool}": "#!/bin/sh\necho 99.0\n" for tool in ("gcc", "g++", "cmake", "ninja")},
+        },
+    )
+    for tool in (tools / "bin").iterdir():
+        tool.chmod(0o755)
+    (tmp_path / "libs").mkdir()
+    for package in (yaml, packaging):
+        source = Path(package.__file__).parent
+        (tmp_path / "libs" / source.name).symlink_to(source)
+    subprocess.run([sys.executable, "-m", "venv", str(tmp_path / "base")], check=True)
+    wheels = tmp_path / "wheels"
+    _wheel(wheels, "torch", "2.11.0+host", _torch("2.11.0+host", hip), ("triton==3.8.0",))
+    _wheel(wheels, "triton", "3.8.0", {"triton/__init__.py": ""})
+    installed = ["torch==2.11.0+host"]
+    if rocm.startswith("10."):
+        sdk = {"_rocm_sdk_core/__init__.py": "", "_rocm_sdk_core/share/amd_smi/amdsmi/__init__.py": ""}
+        _wheel(wheels, "rocm-sdk-core", f"{rocm}.0", sdk)
+        installed.append("rocm-sdk-core")
+    # An earlier setup got to its end here, which says nothing of the next one.
+    _files(tmp_path / "workspace", {".env": "HYPERLOOM_SETUP_COMPLETE=1\n"})
+    env = {
+        "PATH": f"{tmp_path}/base/bin:{tools}/bin:/usr/bin:/bin",
+        "HOME": str(tmp_path),
+        "PYTHONPATH": str(tmp_path / "libs"),
+        "REPO_ROOT": str(tmp_path / "workspace"),
+        "USER_DATA_PATH": str(tmp_path / "data"),
+        "ANTHROPIC_API_KEY": "sk-test",
+        "ANTHROPIC_BASE_URL": "https://api.anthropic.com",
+        "ROCM_PATH": str(tools),
+        "PYTORCH_ROCM_ARCH": "gfx942",
+        "PIP_NO_INDEX": "1",
+        "PIP_FIND_LINKS": str(wheels),
+        "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+        "VLLM_REPO": str(tmp_path / "upstream-vllm"),
+        "VLLM_SOURCE_REF": _upstream(
+            tmp_path / "upstream-vllm", "vllm", "0.36.0", {**_VLLM, "requirements/rocm.txt": "triton\n"}
+        ),
+        "VLLM_ROOT": str(trees / "vllm"),
+        "VLLM_VENV_ROOT": str(tmp_path / "vllm-venv"),
+        "AITER_REPO": str(tmp_path / "upstream-aiter"),
+        "AITER_ROOT": str(trees / "aiter"),
+    }
+    _upstream(tmp_path / "upstream-aiter", "amd-aiter", "0.1.30", _AITER)
+    host = _Host(tmp_path, env)
+    subprocess.run([str(host.base), "-m", "pip", "install", "-q", *installed], check=True, env=env)
+    return host
+
+
+_WHERE = "import vllm, importlib.metadata as m; print(m.version('vllm'), vllm.__file__)"
+
+
+@pytest.mark.parametrize(
+    ("rocm", "hip", "left"),
+    [
+        # Named in an earlier setup and not pinned: this one goes by the Python active now, and so must a launch.
+        ("10.0", "7.15.26333", f"PYTHON={sys.executable}\n"),
+        ("10.1", "7.16.0", "PYTHON=/deleted/vllm-venv/bin/python\nHYPERLOOM_FORCE_PYTHON=1\n"),
+    ],
+)
+def test_rocm_10_builds_vllm_into_the_base_python_a_session_then_runs_on(
+    tmp_path: Path, rocm: str, hip: str, left: str
+) -> None:
+    host = _host(tmp_path, rocm=rocm, hip=hip)
+    # What a setup that kept vLLM in a venv left, the venv since deleted.
+    (host.base.parent / "vllm").symlink_to(host.venv.parent / "vllm")
+    stale = f"HYPERLOOM_FRAMEWORK_ENV=isolated\nVLLM_VENV_ROOT={host.venv.parents[1]}\nVLLM_PYTHON={host.venv}\n"
+    (tmp_path / "workspace" / ".env").write_text(stale + left, encoding="utf-8")
+
+    done = host.setup("--install-framework", "vllm")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"{host.base} -m hyperloom run" in done.stdout
+    assert "PYTHON" not in host.dotenv
+    assert f"building vLLM from {host.env['VLLM_REPO']}@{host.env['VLLM_SOURCE_REF']}" in done.stdout
+    assert "HYPERLOOM_FORCE_PYTHON" not in host.dotenv
+    assert host.dotenv["FRAMEWORK"] == "vllm"
+    assert host.dotenv["HYPERLOOM_SETUP_COMPLETE"] == "1"
+    assert host.ask(host.base, _WHERE) == f"0.36.0 {tmp_path}/dist-packages/vllm/vllm/__init__.py"
+    assert str(host.base) in (host.base.parent / "vllm").read_text(encoding="utf-8")
+    assert not host.venv.exists()
+
+
+def test_the_stack_names_the_source_built_unless_the_operator_does(rocm_10_host: _Host) -> None:
+    default = rocm_10_host.setup("--install-framework", "vllm", "--dry-run", VLLM_SOURCE_REF="")
+    named = rocm_10_host.setup("--install-framework", "vllm", "--dry-run", VLLM_SOURCE_REF=_V0_36_0)
+
+    assert f"@{_V0_34_0} at " in default.stdout, default.stderr
+    assert f"@{_V0_36_0} at " in named.stdout, named.stderr
+
+
+@pytest.mark.parametrize("killed", ["at amdsmi", "at aiter", "before pip recorded the installs"])
+def test_a_rerun_finishes_an_interrupted_install(tmp_path: Path, killed: str) -> None:
+    host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
+    if killed == "at amdsmi":
+        host.setup("--install-framework", "vllm", stubs="expose_rocm_sdk_amdsmi() { exit 1; }")
+    elif killed == "at aiter":
+        host.setup("--install-framework", "vllm", stubs="ensure_aiter_for_python() { exit 1; }")
+    else:
+        host.setup("--install-framework", "vllm")
+        for name in ("vllm", "amd_aiter"):
+            (info,) = host.base.parents[1].glob(f"lib/*/site-packages/{name}-*.dist-info")
+            shutil.rmtree(info)
+
+    done = host.setup("--install-framework", "vllm")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_setup_fails_on_an_install_a_session_would_refuse(tmp_path: Path) -> None:
+    """vLLM imports and serves from there, but a session takes no editable tree outside the image's own roots."""
+    host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
+
+    done = host.setup("--install-framework", "vllm", VLLM_ROOT=str(tmp_path / "elsewhere"))
+
+    assert done.returncode != 0
+    assert f"package vllm at {tmp_path}/elsewhere/vllm is neither installed in site-packages" in done.stderr
+    assert "HYPERLOOM_SETUP_COMPLETE" not in host.dotenv
+
+
+def test_rocm_7_2_installs_the_wheel_in_a_venv_and_every_later_step_runs_on_it(tmp_path: Path) -> None:
+    host = _host(tmp_path, rocm="7.2", hip="7.2.4")
+    # What an install killed in its first steps and one killed in its last leave: no pip, and a module of no distribution.
+    subprocess.run([str(host.base), "-m", "venv", "--without-pip", str(host.venv.parents[1])], check=True)
+    (site,) = host.venv.parents[1].glob("lib/*/site-packages")
+    _files(site, {"vllm/__init__.py": ""})
+    wheels = tmp_path / "wheels"
+    _wheel(wheels, "torch", "2.13.0+wheel", _torch("2.13.0+wheel", "7.2.4"))
+    _wheel(wheels, "amd-aiter", "0.1.26", _AITER)
+    vllm = {**_VLLM, "amdsmi/__init__.py": ""}
+    _wheel(wheels, "vllm", "0.33.0+rocm72", vllm, ("torch==2.13.0+wheel", "triton==3.8.0", "amd-aiter==0.1.26"))
+
+    with _wheel_index(200) as index:
+        done = host.setup("--install-framework", "vllm", VLLM_ROCM_INDEX=index)
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"{host.venv} -m hyperloom run" in done.stdout
+    pinned = {"PYTHON": str(host.venv), "HYPERLOOM_FORCE_PYTHON": "1", "VIRTUAL_ENV": str(host.venv.parents[1])}
+    assert {name: host.dotenv[name] for name in pinned} == pinned
+    assert host.ask(host.venv, _WHERE).startswith("0.33.0+rocm72 ")
+    assert host.ask(host.base, "import torch; print(torch.__version__)") == "2.11.0+host"
+
+    again = host.setup("--install-framework", "none")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert {name: host.dotenv[name] for name in pinned} == pinned
+
+    # A container that shares the workspace runs on its own Python and leaves the host's alone.
+    inside = host.setup("--skip-base-check", HYPERLOOM_RUN_MODE="docker")
+    assert inside.returncode == 0, inside.stdout + inside.stderr
+    assert (host.dotenv["PYTHON"], host.dotenv["HYPERLOOM_FORCE_PYTHON"]) == (str(host.venv), "1")
+
+    # The venv serves vLLM alone: another framework goes to the base Python, wherever the venv was put.
+    other = host.setup("--install-framework", "sglang", "--dry-run", VLLM_VENV_ROOT="")
+    assert other.returncode == 0, other.stdout + other.stderr
+    assert f"framework python: {host.base}" in other.stdout
+
+
+_REFUSALS = {
+    "unknown-stack": ({}, "detect_vllm_stack() { echo '10.2|7.17.0'; }", "unsupported or conflicting ROCm stack"),
+    "wheel-version-on-the-source-route": ({"VLLM_VERSION": "0.33.0"}, "", "VLLM_VERSION names the wheel"),
+    "no-build-tools": (
+        {},
+        'command() { case "$2" in git|cmake) return 1 ;; esac; builtin command "$@"; }',
+        "tools this host does not have: git, cmake",
+    ),
+    "sglang": ({}, '_py_has() { [ "$2" = sglang ]; }', "vllm cannot share"),
+    "atom": ({}, '_py_has() { [ "$2" = atom ]; }', "vllm cannot share"),
+}
+
+
+def _tree(host: _Host) -> list[Path]:
+    return sorted(path for path in host.root.rglob("*") if "__pycache__" not in path.parts)
+
+
+@pytest.mark.parametrize("mode", ["", "--dry-run", "--check-only"])
+@pytest.mark.parametrize("case", _REFUSALS)
+def test_a_refused_vllm_install_changes_nothing(rocm_10_host: _Host, case: str, mode: str) -> None:
+    env, stubs, reason = _REFUSALS[case]
+    before = _tree(rocm_10_host)
+
+    done = rocm_10_host.setup("--install-framework", "vllm", *filter(None, [mode]), stubs=stubs, **env)
+
+    assert done.returncode != 0
+    assert reason in done.stderr
+    assert _tree(rocm_10_host) == before
+
+
+@pytest.fixture(scope="module")
+def rocm_10_host(tmp_path_factory: pytest.TempPathFactory) -> _Host:
+    host = _host(tmp_path_factory.mktemp("rocm-10"), rocm="10.0", hip="7.15.26333")
+    (host.root / "installer.sh").touch()
+    return host

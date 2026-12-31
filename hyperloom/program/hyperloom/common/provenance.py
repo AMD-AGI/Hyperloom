@@ -14,8 +14,7 @@ from typing import Mapping
 _STACK_FINGERPRINT_ENVS: dict[str, tuple[str, ...]] = {
     "rocm": ("ROCM_VERSION", "HIP_VERSION"),
     # ``AITER_REF`` is the tag ``install_baremetal.sh`` resolved and persisted to ``.env``; it is the only one of the
-    # three anything in this repo actually writes, and it reaches the KB even on the isolated vLLM path, where aiter
-    # lives in the framework venv and no in-process probe can see it.
+    # three anything in this repo actually writes.
     "aiter": ("AITER_COMMIT", "AITER_VERSION", "AITER_REF"),
     "sglang": ("SGLANG_VERSION", "SGL_VERSION"),
     "vllm": ("VLLM_VERSION",),

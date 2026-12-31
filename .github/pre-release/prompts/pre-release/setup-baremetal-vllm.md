@@ -18,7 +18,7 @@ interactive questions; use the values already in `.env` and the environment:
 
 - **Run mode:** baremetal (`HYPERLOOM_RUN_MODE` is already `baremetal`; keep it).
 - **Framework:** vLLM. Install the framework layer with the setup backend
-  (`--install-framework vllm`, isolated framework env).
+  (`--install-framework vllm`).
 - **LLM provider / model / `USER_DATA_PATH`:** use the values already in `.env`; do
   not change them.
 

@@ -173,9 +173,8 @@ it.
 
 - **The validated vLLM stack is 0.36.0 (ROCm 10.1 docker image and source build).** The recommended image is
   `docker.io/vllm/vllm-openai-rocm:v0.36.0-rocm101` (docs, examples and the installer hint), and the bare-metal
-  defaults are `VLLM_VERSION=0.36.0` with `VLLM_SOURCE_REF` at the `v0.36.0` release commit. vLLM 0.36.0 publishes
-  only a ROCm 10.1 wheel, so the ROCm 7.2.x wheel route still stops before any change. The bare-metal source route now
-  stops on Python 3.10, which vLLM no longer supports. Upgrade note: move from `v0.35.0-rocm101` to
+  default for ROCm 10.1 is `VLLM_SOURCE_REF` at the `v0.36.0` release commit. The bare-metal source route now stops on
+  Python 3.10, which vLLM no longer supports. Upgrade note: move from `v0.35.0-rocm101` to
   `v0.36.0-rocm101`, and use Python >= 3.11, < 3.15 for a source build. 0.36.0 removed no vLLM server argument.
 
 - **The validated SGLang stack is 1.0.1.** The recommended images are `lmsysorg/sglang-rocm:v1.0.1-rocm10-mi30x` and
@@ -494,6 +493,32 @@ it.
   [Upgrade](reference/upgrade.md#recommended-remove-benchmarkspeculative_draft_limits-from-point-yamls).
 
 ### Resolved Issues
+
+- **`hyperloom run` starts on the vLLM that bare-metal setup installed.** `hyperloom setup -- --install-framework vllm`
+  put vLLM and AITER into a virtual environment no session ran on, so setup succeeded and `hyperloom run` was refused at
+  its start with `no installed distribution provides aiter (aiter)`. **Breaking:** the flags `--framework-env` and
+  `--vllm-venv-root` are unknown options, and `FRAMEWORK_ENV` and `VLLM_INSTALL_METHOD` are not read: the route follows
+  from the ROCm stack.
+  - On ROCm 10.0, vLLM 0.34.0 and AITER are built into the base Python, against the host's ROCm torch and Triton, as
+    SGLang and ATOM are. The ROCm 10.0 PyTorch image has torch 2.11, on which no server of vLLM 0.35.0 or later starts.
+    ROCm 10.1 takes the same route with vLLM 0.36.0; it was refused.
+  - On ROCm 7.2.x, setup installs vLLM 0.33.0, the last release with a ROCm 7.2 wheel, where the default stopped for
+    want of a wheel. It keeps a virtual environment of its own, since the wheel pins its own torch, and Hyperloom runs on
+    that environment's Python: setup records it in `.env` for `install.sh` and the `hyperloom-run` skill, and names it at
+    its end for commands typed by hand, which come after `install.sh`. A newer vLLM needs ROCm 10.
+  - A round's server runs on the Python Hyperloom runs on, never on another that a `vllm` on `PATH` or `/opt/venv` names,
+    and the checks of a source change, the modules built for a test and its profiler use that Python too, not the
+    `python3` on `PATH`.
+  - Setup of SGLang, ATOM and vLLM also installs AITER where the one it finds imports but has no installed distribution,
+    which a session refuses.
+  - Setup ends with the checks a session makes of its Python as it starts, and fails, saying why, where one does not
+    hold. `HYPERLOOM_SETUP_COMPLETE=1` in `.env` says it got to its end; `HYPERLOOM_FRAMEWORK_ENV` is gone.
+  - What setup refuses, it refuses before it changes anything, a missing build tool included. It no longer adds SGLang
+    to a Python that serves vLLM, nor vLLM to one that serves SGLang: the two pin different releases of the same
+    packages. `VLLM_VERSION` names a wheel only and is refused on ROCm 10, where the version is that of the commit built.
+  - On a Python in no virtual environment, setup's pip installs also work where the distribution marks it externally managed.
+
+  See [Upgrade](reference/upgrade.md#required-bare-metal-vllm-is-installed-where-a-session-runs).
 
 - **A test's own server is no longer refused as `foreign_process_on_card` for the memory its queues need.** In a
   container, the kernel lists about 177 MiB more per GPU queue on an MI300X than a server's own files say, the area the

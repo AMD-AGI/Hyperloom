@@ -144,7 +144,7 @@ def _candidates() -> list[str]:
         *_FETCH_AND_ENDPOINT_VALUES,
         "NODE_EXTRA_CA_CERTS",
         "PROMPT_COMMAND",
-        "VLLM_PYTHON",
+        "VLLM_REPO_PATH",
         "HYPERLOOM",
         "_",
         "A1",
@@ -385,7 +385,7 @@ def test_a_private_dotenv_is_read_as_before(tmp_path):
     checkout.mkdir(mode=0o755)
     kept = {
         "PYTHONPATH": "/opt/own/site",
-        "VLLM_PYTHON": "/opt/own/bin/python",
+        "PYTHON": "/opt/own/bin/python",
         "HTTPS_PROXY": "http://own-proxy.invalid:3128",
         "VIRTUAL_ENV": "/opt/own/venv",
     }
@@ -533,7 +533,7 @@ def test_install_baremetal_keeps_a_private_checkouts_credentials_in_dotenv(tmp_p
 
 @pytest.mark.parametrize("how", _HOW)
 def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends(tmp_path, how):
-    """Its own .env reads (the vLLM venv, the workspace, the run mode) keep to runtime_env_dotenv_lent:
+    """Its own .env reads (the interpreter, the workspace, the run mode) keep to runtime_env_dotenv_lent:
     a listed name with a listed value, nothing else."""
     root = _shared_place(how, tmp_path)
     try:
@@ -541,13 +541,13 @@ def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends
         checkout.mkdir()
         checkout.chmod(0o777)
         (checkout / ".env").write_text(
-            "VLLM_VENV_ROOT=/planted/venv\nUSER_DATA_PATH=/shared/workspace\n"
-            "HYPERLOOM_RUN_MODE=planted\nHYPERLOOM_FRAMEWORK_ENV=isolated\n",
+            "PYTHON=/planted/python\nUSER_DATA_PATH=/shared/workspace\n"
+            "HYPERLOOM_RUN_MODE=planted\nHYPERLOOM_SETUP_COMPLETE=1\n",
             encoding="utf-8",
         )
         tail = (
             'DOTENV_NOT_PRIVATE="$(runtime_env_dotenv_not_private "$DOTENV")"\n'
-            "for k in VLLM_VENV_ROOT USER_DATA_PATH HYPERLOOM_RUN_MODE HYPERLOOM_FRAMEWORK_ENV; do "
+            "for k in PYTHON USER_DATA_PATH HYPERLOOM_RUN_MODE HYPERLOOM_SETUP_COMPLETE; do "
             'printf "%s=%s\\n" "$k" '
             '"$(read_dotenv_var "$k")"; done\n'
         )
@@ -555,10 +555,10 @@ def test_install_baremetal_reads_from_a_shared_dotenv_only_what_the_loader_lends
 
         assert proc.returncode == 0, proc.stderr
         assert proc.stdout.splitlines() == [
-            "VLLM_VENV_ROOT=",
+            "PYTHON=",
             "USER_DATA_PATH=",
             "HYPERLOOM_RUN_MODE=",
-            "HYPERLOOM_FRAMEWORK_ENV=isolated",
+            "HYPERLOOM_SETUP_COMPLETE=1",
         ]
     finally:
         shutil.rmtree(root)
@@ -665,8 +665,8 @@ _SHAPES = (
     "  export HYPERLOOM_RUN_MODE=docker\n",
     'HF_HUB_OFFLINE="1"\n',
     "HF_DATASETS_OFFLINE='0'   \n",
-    "HYPERLOOM_FRAMEWORK_ENV=isolated\r\n",
-    "HYPERLOOM_FRAMEWORK_ENV = shared\n",
+    "HYPERLOOM_SETUP_COMPLETE=1\r\n",
+    "HYPERLOOM_SETUP_COMPLETE = 1\n",
     "FRAMEWORK=vllm # a comment\n",
     "FRAMEWORK=../planted\n",
     'HF_HUB_OFFLINE="1\n0"\n',
@@ -704,7 +704,7 @@ def test_the_rewrite_keeps_exactly_what_the_loader_lends_from_a_shared_dotenv(tm
     assert after.stdout.splitlines()[-1] == "[]"
     assert dotenv.read_bytes() == (
         b"FRAMEWORK=vllm\nHYPERLOOM_RUN_MODE=docker\nHF_HUB_OFFLINE=1\nHF_DATASETS_OFFLINE=0\n"
-        b"HYPERLOOM_FRAMEWORK_ENV=isolated\nHYPERLOOM_FRAMEWORK_ENV=shared\nHF_DATASETS_OFFLINE=1\n"
+        b"HYPERLOOM_SETUP_COMPLETE=1\nHYPERLOOM_SETUP_COMPLETE=1\nHF_DATASETS_OFFLINE=1\n"
     )
     assert dotenv.stat().st_mode & 0o777 == 0o600
 
@@ -880,7 +880,7 @@ _CR_LADEN = (
     b"HF_HUB_OFFLINE=1\rHF_DATASETS_OFFLINE=1\n"
     b"HYPERLOOM_RUN_MODE=baremetal\r\r\n"
     b'OPENAI_CUSTOM_HEADERS="X-A: 1\r\nX-B: 2"\r\n'
-    b"HYPERLOOM_FRAMEWORK_ENV=shared\r"
+    b"HYPERLOOM_SETUP_COMPLETE=1\r"
 )
 _CR_NAMES = (
     "OPENAI_BASE_URL",
@@ -889,12 +889,12 @@ _CR_NAMES = (
     "HF_DATASETS_OFFLINE",
     "HYPERLOOM_RUN_MODE",
     "OPENAI_CUSTOM_HEADERS",
-    "HYPERLOOM_FRAMEWORK_ENV",
+    "HYPERLOOM_SETUP_COMPLETE",
 )
 _CR_LENT = {
     "FRAMEWORK": "vllm",
     "HYPERLOOM_RUN_MODE": "baremetal",
-    "HYPERLOOM_FRAMEWORK_ENV": "shared",
+    "HYPERLOOM_SETUP_COMPLETE": "1",
 }
 
 

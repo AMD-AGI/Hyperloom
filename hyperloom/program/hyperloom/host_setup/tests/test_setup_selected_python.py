@@ -150,7 +150,6 @@ def _run_setup(
     env = {key: value for key, value in os.environ.items() if not key.startswith(("ANTHROPIC_", "OPENAI_"))}
     for key in (
         "VIRTUAL_ENV",
-        "FRAMEWORK_ENV",
         "FRAMEWORKS",
         "USER_DATA_PATH",
         "HYPERLOOM_SETUP_ENV_AUTHORITATIVE",

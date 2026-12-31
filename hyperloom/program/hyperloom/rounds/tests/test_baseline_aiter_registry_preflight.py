@@ -27,7 +27,7 @@ def _isolate_serving_package(tmp_path, monkeypatch):
     (package / "__init__.py").write_text("raise AssertionError('AITER must not be imported')\n", encoding="utf-8")
     monkeypatch.delitem(sys.modules, "aiter", raising=False)
     monkeypatch.syspath_prepend(str(tmp_path))
-    for name in ("AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR", "VLLM_VENV_ROOT", "GPU_ARCHS", "CU_NUM"):
+    for name in ("AITER_JIT_DIR", "HYPERLOOM_AITER_JIT_DIR", "GPU_ARCHS", "CU_NUM"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(aiter_jit, "AITER_JIT_PROBE_PATHS", ())
     monkeypatch.setattr(aiter_jit, "card_target", lambda: None)
