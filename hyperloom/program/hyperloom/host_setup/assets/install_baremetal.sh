@@ -1152,23 +1152,56 @@ raise SystemExit(0 if (3, 11) <= sys.version_info < (3, 15) else 1)
 PY
 }
 
-check_vllm_source_prereqs() {
-  local tool current required arch missing=""
-  for tool in git gcc g++ cmake ninja hipcc cargo; do
-    command -v "$tool" >/dev/null 2>&1 || missing="${missing:+${missing}, }${tool}"
+check_vllm_source_rocm() {
+  command -v hipcc >/dev/null 2>&1 || die "the vLLM source build needs hipcc, which comes with ROCm, on PATH"
+  [ -n "${PYTORCH_ROCM_ARCH:-$(detect_rocm_gfx_arch)}" ] ||
+    die "cannot detect a gfx architecture for vLLM source install"
+}
+
+# Print the Ubuntu packages of the build tools this host lacks. Die on a compiler or cmake that is too old, which setup
+# does not replace.
+missing_vllm_build_packages() {
+  local tool required current packages=""
+  for tool in git ninja gcc g++ cmake cargo; do
+    case "$tool" in
+      gcc|g++) required=11.3 ;;
+      cmake) required=3.26.1 ;;
+      cargo) required=1.95 ;;
+      *) required="" ;;
+    esac
+    if command -v "$tool" >/dev/null 2>&1; then
+      [ -n "$required" ] || continue
+      # rustup takes the toolchain vLLM's rust-toolchain.toml names.
+      if [ "$tool" = cargo ] && command -v rustup >/dev/null 2>&1; then continue; fi
+      current="$("$tool" --version | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
+      if _version_ge "$current" "$required"; then continue; fi
+      [ "$tool" = cargo ] || die "${tool} >=${required} is required (found ${current:-unknown})"
+    fi
+    case "$tool" in ninja) tool=ninja-build ;; cargo) tool=rustup ;; esac
+    packages="${packages:+${packages} }${tool}"
   done
-  [ -z "$missing" ] || die "the vLLM source build needs tools this host does not have: ${missing} (Ubuntu 24.04: apt-get install -y git cmake rustup. rustup brings cargo; the one from https://rustup.rs puts it in ${HOME}/.cargo/bin, which has to be on PATH)"
-  # rustup takes the toolchain vLLM's rust-toolchain.toml names, 1.95; a cargo of its own has to be that new.
-  command -v rustup >/dev/null 2>&1 || _version_ge "$(cargo --version | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)" 1.95 ||
-    die "vLLM's Rust frontend needs cargo 1.95 and this host has $(cargo --version); install rustup in its place, which takes the version vLLM asks for (Ubuntu 24.04: apt-get install -y rustup)"
-  for tool in gcc g++ cmake; do
-    required=11.3
-    [ "$tool" = cmake ] && required=3.26.1
-    current="$("$tool" --version | grep -oE '[0-9]+(\.[0-9]+)+' | head -1)"
-    _version_ge "$current" "$required" || die "${tool} >=${required} is required (found ${current:-unknown})"
-  done
-  arch="${PYTORCH_ROCM_ARCH:-$(detect_rocm_gfx_arch)}"
-  [ -n "$arch" ] || die "cannot detect a gfx architecture for vLLM source install"
+  echo "$packages"
+}
+
+# Install the build tools this host lacks, or die with the command where this account cannot.
+ensure_vllm_build_tools() {
+  local packages
+  packages="$(missing_vllm_build_packages)" || exit 1
+  [ -n "$packages" ] || return 0
+  if [ "$(id -u)" = 0 ] && command -v apt-get >/dev/null 2>&1; then
+    if [ "$CHECK_ONLY" -eq 1 ] || [ "$DRY_RUN" -eq 1 ]; then
+      log "would install the build tools vLLM needs: apt-get install -y ${packages}"
+      return 0
+    fi
+    log "installing the build tools vLLM needs: apt-get install -y ${packages}"
+    apt-get update -qq || true
+    # With what git recommends: the certificates it fetches vLLM by.
+    # shellcheck disable=SC2086
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq $packages >/dev/null || true
+    packages="$(missing_vllm_build_packages)" || exit 1
+    [ -n "$packages" ] || return 0
+  fi
+  die "the vLLM source build needs tools this host does not have. On Ubuntu 24.04, as root: apt-get update && apt-get install -y ${packages}. rustup brings the cargo vLLM asks for, 1.95; the one from https://rustup.rs puts it in ${HOME}/.cargo/bin, which has to be on PATH"
 }
 
 # An existing VLLM_ROOT is taken over only as an unchanged checkout of VLLM_REPO.
@@ -1176,6 +1209,7 @@ check_vllm_checkout() {
   local origin
   [ -e "$VLLM_ROOT" ] || return 0
   [ -d "$VLLM_ROOT/.git" ] || die "vLLM source root is an existing non-git directory: ${VLLM_ROOT}"
+  command -v git >/dev/null 2>&1 || return 0
   origin="$(git -C "$VLLM_ROOT" remote get-url origin 2>/dev/null || true)"
   [ "$origin" = "$VLLM_REPO" ] || die "vLLM checkout origin mismatch: ${origin:-missing}"
   git -C "$VLLM_ROOT" diff --quiet && git -C "$VLLM_ROOT" diff --cached --quiet ||
@@ -1222,8 +1256,9 @@ install_vllm_from_source() {
   [[ "$VLLM_SOURCE_REF" =~ ^[0-9a-fA-F]{40}$ ]] || die "VLLM_SOURCE_REF must be a full 40-character commit SHA"
   refuse_second_framework "$py" vllm
   check_vllm_source_python "$py"
-  check_vllm_source_prereqs
+  check_vllm_source_rocm
   check_vllm_checkout
+  ensure_vllm_build_tools
   if [ "$CHECK_ONLY" -eq 1 ]; then
     warn "vllm missing (check-only; would build ${VLLM_REPO}@${VLLM_SOURCE_REF} into ${py})"
     return 0
@@ -1234,6 +1269,8 @@ install_vllm_from_source() {
     return 0
   fi
 
+  # Again, for a host that had no git to look with.
+  check_vllm_checkout
   log "building vLLM from ${VLLM_REPO}@${VLLM_SOURCE_REF}"
   constraint_file="$(mktemp)"
   write_rocm_torch_constraints "$py" "$constraint_file"

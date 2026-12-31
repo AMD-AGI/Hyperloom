@@ -439,8 +439,8 @@ not use. It now goes where a session runs: the base Python on ROCm 10.0 and 10.1
   environment, but is read from the shell alone and no longer from `.env`: export it for each setup that installs vLLM.
   `HYPERLOOM_FRAMEWORK_ENV`, `VLLM_PYTHON`, `VLLM_VENV_ROOT`, `VLLM_ROOT`, `FRAMEWORK_REPO_PATH` and
   `VLLM_TARGET_DEVICE` lines an earlier setup left in `.env` can go.
-* **ROCm 10.0:** install `rustup` (Ubuntu 24.04: `apt-get install -y rustup`), which vLLM's Rust frontend is now built
-  with, and run setup again. It builds vLLM 0.36.0, or 0.34.0 with torch 2.11, into the base Python and moves packages vLLM pins
+* **ROCm 10.0:** run setup again. As root on Ubuntu 24.04 it installs the build tools that are missing, now with
+  `rustup` for vLLM's Rust frontend; under another account it stops with the command to run as root. It builds vLLM 0.36.0, or 0.34.0 with torch 2.11, into the base Python and moves packages vLLM pins
   there (setuptools, numpy, transformers, grpcio and others), never torch or Triton. `/opt/hyperloom/vllm-venv` is no
   longer used and can be deleted. Unset `VLLM_VERSION`: it names a ROCm 7.2 wheel and is refused here. vLLM needs torch
   2.12 from 0.35.0 on: a `VLLM_SOURCE_REF` of such a release installs with torch 2.11, and its server does not start.

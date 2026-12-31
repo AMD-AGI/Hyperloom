@@ -501,8 +501,9 @@ it.
   from the ROCm stack.
   - On ROCm 10.0, vLLM and AITER are built into the base Python, against the host's ROCm torch and Triton, as SGLang and
     ATOM are: vLLM 0.36.0, or 0.34.0 with torch 2.11, on which no server of 0.35.0 or later starts. ROCm 10.1 takes the
-    same route; it was refused. The build now needs `rustup` or `cargo` 1.95, for the Rust frontend that a launch with
-    `VLLM_USE_RUST_FRONTEND=1` needs and that was left out silently.
+    same route; it was refused. The build now includes the Rust frontend that a launch with
+    `VLLM_USE_RUST_FRONTEND=1` needs and that was left out silently. Run as root on Ubuntu 24.04, setup installs the
+    build tools that are missing, `rustup` included; otherwise it stops with the command that does.
   - On ROCm 7.2.x, setup installs vLLM 0.33.0, the last release with a ROCm 7.2 wheel, where the default stopped for
     want of a wheel. It keeps a virtual environment of its own, since the wheel pins its own torch, and Hyperloom runs on
     that environment's Python: setup records it in `.env` for `install.sh` and the `hyperloom-run` skill, and names it at
@@ -514,8 +515,8 @@ it.
     which a session refuses.
   - Setup of vLLM ends with the checks a session makes of its Python as it starts, and fails, saying why, where one does
     not hold. `HYPERLOOM_SETUP_COMPLETE=1` in `.env` says it got to its end; `HYPERLOOM_FRAMEWORK_ENV` is gone.
-  - What setup refuses, it refuses before it changes anything, a missing build tool and a GPU this account cannot open
-    included. An installed AITER that does not import is reported and left as it is. It no longer adds SGLang
+  - What setup refuses, it refuses before it changes anything, a build tool it cannot install and a GPU this account cannot
+    open included. An installed AITER that does not import is reported and left as it is. It no longer adds SGLang
     to a Python that serves vLLM, nor vLLM to one that serves SGLang: the two pin different releases of the same
     packages. `VLLM_VERSION` names a wheel only and is refused on ROCm 10, where the version is that of the commit built.
   - Setup installs into the distribution's own Python too, also where it is marked externally managed (PEP 668): give

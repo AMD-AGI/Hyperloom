@@ -335,6 +335,7 @@ def _host(tmp_path: Path, *, rocm: str, hip: str) -> _Host:
             "bin/hipconfig": f"#!/bin/sh\necho '{tmp_path}/rocm'\n",
             "bin/amd-smi": "#!/bin/sh\necho 'TARGET_GRAPHICS_VERSION: gfx942'\n",
             "bin/rocminfo": "#!/bin/sh\nexit 1\n",
+            "bin/apt-get": '#!/bin/sh\necho "$*" >> "$HOME/apt.log"\nexit 1\n',
             **{f"bin/{tool}": "#!/bin/sh\necho 99.0\n" for tool in ("gcc", "g++", "cmake", "ninja", "cargo")},
         },
     )
@@ -577,6 +578,15 @@ def test_rocm_7_2_installs_the_wheel_in_a_venv_and_every_later_step_runs_on_it(t
     assert f"framework python: {host.base}" in other.stdout
 
 
+def _lacking(*tools: str) -> str:
+    """A host without ``tools``, but for those apt-get puts beside the test's own."""
+    names = "|".join(tools)
+    return f'command() {{ case "$2" in {names}) [ -e "$HOME/apt/$2" ] || return 1 ;; esac; builtin command "$@"; }}'
+
+
+_ROOT = 'id() { if [ "$1" = -u ]; then echo 0; else echo root; fi; }'
+_NOT_ROOT = "id() { echo 1000; }"
+#: Refused whether or not setup could install the build tools: it may, and one is missing, unless a case says otherwise.
 _REFUSALS = {
     "unknown-stack": (
         {},
@@ -584,21 +594,14 @@ _REFUSALS = {
         "unsupported or conflicting ROCm stack",
     ),
     "wheel-version-on-the-source-route": ({"VLLM_VERSION": "0.33.0"}, "", "VLLM_VERSION names the wheel"),
-    "no-build-tools": (
+    "tools-and-not-root": (
         {},
-        'command() { case "$2" in git|cmake) return 1 ;; esac; builtin command "$@"; }',
-        "tools this host does not have: git, cmake",
+        f"{_lacking('git', 'cmake', 'cargo')}\n{_NOT_ROOT}",
+        "apt-get install -y git cmake rustup.",
     ),
-    "no-cargo": (
-        {},
-        'command() { [ "$2" != cargo ] && builtin command "$@"; }',
-        "tools this host does not have: cargo (",
-    ),
-    "old-cargo": (
-        {},
-        'command() { [ "$2" != rustup ] && builtin command "$@"; }; cargo() { echo "cargo 1.75.0"; }',
-        "needs cargo 1.95",
-    ),
+    "tools-and-no-apt": ({}, _lacking("ninja", "apt-get"), "apt-get install -y ninja-build."),
+    "no-hipcc": ({}, _lacking("hipcc", "cargo"), "needs hipcc, which comes with ROCm"),
+    "old-gcc": ({}, "gcc() { echo 10.2; }", "gcc >=11.3 is required (found 10.2)"),
     "gpu-not-open-to-the-account": ({"NO_GPU": "1"}, "", "RuntimeError: No GPUs. /dev/kfd"),
     "unknown-gpu": ({"PYTORCH_ROCM_ARCH": ""}, "", "cannot detect a gfx architecture"),
     "sglang": ({}, '_py_has() { [ "$2" = sglang ]; }', "vllm cannot share"),
@@ -616,11 +619,65 @@ def test_a_refused_vllm_install_changes_nothing(rocm_10_host: _Host, case: str, 
     env, stubs, reason = _REFUSALS[case]
     before = _tree(rocm_10_host)
 
+    stubs = f"{_ROOT}\n{_lacking('cargo', 'rustup')}\n{stubs}"
     done = rocm_10_host.setup("--install-framework", "vllm", *filter(None, [mode]), stubs=stubs, **env)
 
     assert done.returncode != 0
     assert reason in done.stderr
     assert _tree(rocm_10_host) == before
+
+
+@pytest.mark.parametrize("mode", ["--dry-run", "--check-only"])
+@pytest.mark.parametrize(
+    ("host_has", "packages"),
+    [
+        (_lacking("git", "cmake", "cargo", "rustup"), "git cmake rustup"),
+        (f'{_lacking("rustup")}\ncargo() {{ echo "cargo 1.75.0"; }}', "rustup"),
+    ],
+    ids=["missing", "old-cargo"],
+)
+def test_a_run_that_changes_nothing_names_the_build_tools(
+    rocm_10_host: _Host, mode: str, host_has: str, packages: str
+) -> None:
+    before = _tree(rocm_10_host)
+
+    done = rocm_10_host.setup("--install-framework", "vllm", mode, stubs=f"{_ROOT}\n{host_has}")
+
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert f"would install the build tools vLLM needs: apt-get install -y {packages}\n" in done.stdout
+    assert _tree(rocm_10_host) == before
+
+
+def test_missing_build_tools_are_installed_and_a_failure_names_the_command(tmp_path: Path) -> None:
+    host = _host(tmp_path, rocm="10.0", hip="7.15.26333")
+    stubs = f"{_ROOT}\n{_lacking('git', 'ninja', 'gcc', 'g++', 'cmake', 'cargo', 'rustup')}"
+    packages = "git ninja-build gcc g++ cmake rustup"
+    log = tmp_path / "apt.log"
+    asked = ["update -qq", f"install -y -qq {packages}"]
+
+    failed = host.setup("--install-framework", "vllm", stubs=stubs)
+    assert failed.returncode != 0
+    assert f"apt-get install -y {packages}." in failed.stderr
+    assert log.read_text(encoding="utf-8").splitlines() == asked
+    assert not Path(host.env["VLLM_ROOT"]).exists()
+
+    (tmp_path / "rocm" / "bin" / "apt-get").write_text(
+        '#!/bin/sh\necho "$*" >> "$HOME/apt.log"\n[ "$1" = install ] || exit 1\nmkdir "$HOME/apt"\n'
+        'for tool in git ninja gcc g++ cmake cargo rustup; do touch "$HOME/apt/$tool"; done\n',
+        encoding="utf-8",
+    )
+    # Setup had no git to tell that this is not a checkout of its own.
+    subprocess.run(["git", "init", "-q", host.env["VLLM_ROOT"]], check=True)
+    foreign = host.setup("--install-framework", "vllm", stubs=stubs)
+    assert "vLLM checkout origin mismatch: missing" in foreign.stderr
+    shutil.rmtree(host.env["VLLM_ROOT"])
+    shutil.rmtree(tmp_path / "apt")
+    log.unlink()
+
+    done = host.setup("--install-framework", "vllm", stubs=stubs)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert log.read_text(encoding="utf-8").splitlines() == asked
+    assert host.ask(host.base, _WHERE).startswith("0.36.0 ")
 
 
 @pytest.fixture(scope="module")

@@ -116,14 +116,15 @@ Requirements:
 
   See {doc}`Compatibility </compatibility>` for the combination the release is
   tested against. Other ROCm versions are not validated.
-- `git` is available for dependency checkouts. The vLLM source build (ROCm 10.0
-  and 10.1) also needs `gcc` and `g++` 11.3 or later, `cmake` 3.26.1 or later,
-  `ninja`, `hipcc`, and `rustup` or `cargo` 1.95 or later for vLLM's Rust
-  frontend. On Ubuntu 24.04:
-  `apt-get update && apt-get install -y git cmake rustup`. Its `cargo` package is
-  too old; `rustup` downloads the version vLLM asks for during the build. Elsewhere
-  get it from <https://rustup.rs>, and put `$HOME/.cargo/bin` on `PATH` of the shell
-  that runs setup. The ROCm PyTorch images have no `cargo`.
+- `git` is available for dependency checkouts.
+- The vLLM source build (ROCm 10.0 and 10.1) needs `git`, `gcc` and `g++` 11.3 or
+  later, `cmake` 3.26.1 or later, `ninja`, `hipcc`, and `rustup` or `cargo` 1.95 or
+  later for vLLM's Rust frontend. Run as root on Ubuntu 24.04, setup installs the
+  missing ones with `apt-get`, all but `hipcc`, which comes with ROCm. Under another
+  account, first have root run
+  `apt-get update && apt-get install -y git gcc g++ cmake ninja-build rustup`.
+  Elsewhere get `rustup` from <https://rustup.rs>, and put `$HOME/.cargo/bin` on
+  `PATH` of the shell that runs setup.
 - The account that runs setup can open the GPU: `/dev/kfd` and `/dev/dri/renderD*`,
   usually as a member of the `render` group.
 - A serving framework is either already installed, or setup might install one.

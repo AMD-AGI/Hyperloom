@@ -196,9 +196,9 @@ value.
    2. `sglang`: install SGLang ROCm framework components (shared with the host torch).
    3. `vllm`: install vLLM. On ROCm 10.0 and 10.1 setup builds vLLM 0.36.0, or
       0.34.0 with torch 2.11, which a later one does not serve on, from source
-      into the selected Python, keeping its torch. It needs `rustup` (Ubuntu
-      24.04: `apt-get install -y git cmake rustup`; one from <https://rustup.rs> needs
-      `$HOME/.cargo/bin` on `PATH`). On ROCm 7.2.x it
+      into the selected Python, keeping its torch. As root on Ubuntu
+      24.04 it installs the build tools that are missing; under another account it
+      stops and prints the `apt-get` command to run as root. On ROCm 7.2.x it
       installs vLLM 0.33.0, the last release with a ROCm 7.2 wheel, into a venv
       of its own, and Hyperloom then runs on that venv's Python; a newer vLLM
       needs ROCm 10.
