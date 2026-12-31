@@ -194,6 +194,16 @@ class RunLayout:
         return self.client_dir / "inferencex_result.json"
 
     @property
+    def client_scratch(self) -> Path:
+        """A client command's writable scratch (``SUITE_SCRATCH_DIR``); removed however the round ends."""
+        return self.client_dir / "client_command_scratch"
+
+    @property
+    def client_accuracy(self) -> Path:
+        """Where a client command that evaluates writes its score, beside the result it writes."""
+        return self.client_dir / "client_command_accuracy.json"
+
+    @property
     def aiperf_artifacts(self) -> Path:
         return self.client_dir / "aiperf_artifacts"
 
