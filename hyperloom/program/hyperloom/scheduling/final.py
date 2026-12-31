@@ -11,8 +11,9 @@ one ``SWEEP`` test over the workload's
 :attr:`~hyperloom.session.settings.Workload.final_sweep_concs` around it, read per conc from its rounds,
 and every case of the session's regression set run on the commit itself, whether it builds on the case's fix or not:
 a case that reproduces there but not on the root disqualifies it, and the candidates that carry the fewest of the
-root's defects are the ones ranked. The sweep leaves the conc itself to the reproduction, so one measurement of the
-operating point that decides ranks the candidates, gives each its gain and is what the choice's reason states.
+root's defects are the ones ranked. An AgentX candidate also runs the accuracy test its root passed in PRELUDE. The
+sweep leaves the conc itself to the reproduction, so one measurement of the operating point that decides ranks the
+candidates, gives each its gain and is what the choice's reason states.
 The session's root, the integration head of a session that merged nothing, is the reference every recorded value was
 measured against, so a cold start of it is not held to the tolerance or the rule's speed gates: one that measures
 slower than its baseline is noise in the reference, not a defect of the commit. In a session that measured its
@@ -70,17 +71,14 @@ from operator import attrgetter
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from hyperloom.common.gain_math import conc_pair_comparison, gain_pct
+from hyperloom.contracts.blackboard import INTEGRATION_BRANCH
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
 from hyperloom.launch.server_pins import ServerPins, read_server_pins
 from hyperloom.measure.pins import ImagePinError, active_image
 from hyperloom_common.jsonio import read_json_strict
-from hyperloom.contracts.gate import TIEBREAK_TESTS, NotMeasured, RegressionOutcome, StartTiebreak
+from hyperloom.contracts.gate import TIEBREAK_TESTS, AccuracyGrade, NotMeasured, RegressionOutcome, StartTiebreak
 from hyperloom.contracts.judgement import AccuracyVerdict
-from hyperloom.contracts.blackboard import INTEGRATION_BRANCH, Blackboard
-from hyperloom.contracts.blackboard.records import BranchProgress
-from hyperloom.contracts.repo import ExperimentRepo
 from hyperloom.contracts.toolbox import RequestRejected, TestWithdrawn
-from hyperloom.blackboard.changes import same_recipe
 from hyperloom.blackboard.codec import decode
 from hyperloom.scheduling.conc_sweep.plot import ConcCurveOptions
 from hyperloom.scheduling.conc_sweep.points import (
@@ -110,8 +108,7 @@ from hyperloom.scheduling.conc_sweep.rows import (
     points_of,
     sweep_went_on,
 )
-from hyperloom.scheduling.explore import integration_row
-from hyperloom.scheduling.final_nodes import Anchor, session_anchor
+from hyperloom.scheduling.final_candidates import FinalCandidate, FinalCandidates
 from hyperloom.scheduling.final_root import (
     COLD_START,
     ROOT_LABEL,
@@ -120,6 +117,7 @@ from hyperloom.scheduling.final_root import (
     root_beside,
 )
 from hyperloom.scheduling.final_steps import (
+    ACCURACY,
     REGRESSION,
     REPRODUCTION,
     SWEEP,
@@ -130,7 +128,6 @@ from hyperloom.scheduling.final_steps import (
     HeldTo,
     Step,
     StepTime,
-    session_state,
 )
 from hyperloom.scheduling.integrator import GAIN_ONLY_REFUSALS, defects_beyond_gain
 from hyperloom.session.layout import SessionLayout
@@ -160,9 +157,6 @@ PRIMARY_POINT_ONLY = "measured at the primary operating point alone: the workloa
 
 NONE_PASSED = "no candidate passed the final validation"
 
-INTEGRATION_LABEL = "integration"
-BEST_BRANCH_LABEL = "best_branch"
-
 
 def sweep_curve(result: TestResult, metric: str) -> dict[int, float]:
     """The mean of ``metric`` over a sweep's measure rounds at each conc; a conc it measured nothing at is left out."""
@@ -172,111 +166,6 @@ def sweep_curve(result: TestResult, metric: str) -> dict[int, float]:
         if row.phase == MEASURE_PHASE and row.concurrency is not None and metric in row.metrics:
             values[row.concurrency].append(row.metrics[metric])
     return {conc: statistics.fmean(measured) for conc, measured in values.items()}
-
-
-@dataclass(frozen=True)
-class FinalCandidate:
-    """A commit FINAL validates; ``recorded_value`` is its recorded value of the primary metric, if it has one,
-    ``root`` says it is the session's root, and ``node`` names the node that value was measured on, in a session
-    that ran on more than one (:mod:`~hyperloom.scheduling.final_nodes`). ``carried`` is what its record is worth
-    on the node FINAL runs on, which its cold start is held to there
-    (:attr:`~hyperloom.scheduling.final_nodes.Anchor.carried`); ``None`` in a session of one baseline, where that
-    is ``recorded_value`` itself."""
-
-    label: str
-    branch: str
-    commit: str
-    recorded_value: float | None
-    root: bool = False
-    node: str | None = None
-    carried: float | None = None
-
-
-@dataclass(frozen=True)
-class FinalCandidates:
-    """The candidates, and ``baseline_value``, the baseline of the primary metric the session recorded for its root,
-    ``root_commit``. ``state`` names what the session held when they were chosen
-    (:func:`~hyperloom.scheduling.final_steps.session_state`): a FINAL that carries on an earlier one's validation
-    does so only over the same state."""
-
-    integration: FinalCandidate
-    best_branch: FinalCandidate | None
-    baseline_value: float
-    state: str
-    root_commit: str
-
-    @property
-    def each(self) -> tuple[FinalCandidate, ...]:
-        return (self.integration,) if self.best_branch is None else (self.integration, self.best_branch)
-
-
-def _branch_candidate(row: BranchProgress, integration_head: str, metric: str) -> FinalCandidate | None:
-    if row.branch == INTEGRATION_BRANCH or not row.commits:
-        return None
-    value = row.head_value.get(metric)
-    if value is None or row.head_commit == integration_head:
-        return None
-    return FinalCandidate(BEST_BRANCH_LABEL, row.branch, row.head_commit, value)
-
-
-async def choose_candidates(
-    progress: Sequence[BranchProgress],
-    integration: BranchProgress,
-    metric: str,
-    repo: ExperimentRepo,
-    anchor: Anchor,
-) -> FinalCandidates:
-    """The head of ``integration`` and the specialist head with the highest recorded ``metric`` over every branch the
-    blackboard knows, against the session's baseline, ``anchor``'s; its root commit is the integration head still
-    when nothing merged. Each candidate carries what its record is worth against that baseline
-    (:attr:`~hyperloom.scheduling.final_nodes.Anchor.carried`), and the heads are ranked by it
-    (:meth:`~hyperloom.scheduling.final_nodes.Anchor.worth`): heads recorded on more than one node by what each
-    gained over the baseline of its own node, and the heads of a session of one baseline by their recorded values.
-
-    A branch with no commit offers no single-branch candidate, and neither does one whose head carries the recipe the
-    integration head already carries: a merge writes the branch's work as a new commit, so the two differ by commit
-    and are one recipe, which FINAL would otherwise validate twice. The next branch down then stands for the session's
-    single-branch work instead.
-    """
-
-    head, root = integration.head_commit, anchor.baseline.root_commit
-    offered = [_branch_candidate(row, head, metric) for row in progress]
-    named = [
-        replace(row, node=anchor.nodes.get(row.commit), carried=anchor.carried.get(row.commit))
-        for row in offered
-        if row is not None
-    ]
-    ranked = sorted(named, key=lambda candidate: -anchor.worth(candidate.commit, candidate.recorded_value))
-    value = integration.head_value.get(metric)
-    node, carried = anchor.nodes.get(head), anchor.carried.get(head)
-    candidate = FinalCandidate(INTEGRATION_LABEL, INTEGRATION_BRANCH, head, value, head == root, node, carried)
-    best = await _best_of_its_own(ranked, head, repo)
-    return FinalCandidates(candidate, best, anchor.baseline.values[metric], session_state(progress), root)
-
-
-async def session_candidates(blackboard: Blackboard, repo: ExperimentRepo, metric: str) -> FinalCandidates:
-    """:func:`choose_candidates` over every branch ``blackboard`` holds progress of, against the session's root."""
-
-    progress = await blackboard.progress()
-    integration = integration_row(progress)
-    if integration is None:
-        raise RuntimeError("the blackboard has no integration branch after PRELUDE recorded its root")
-    anchor = await session_anchor(blackboard, progress, metric)
-    return await choose_candidates(progress, integration, metric, repo, anchor)
-
-
-async def _best_of_its_own(
-    ranked: Sequence[FinalCandidate], integration_head: str, repo: ExperimentRepo
-) -> FinalCandidate | None:
-    """The first of ``ranked`` whose commit is not the integration head's recipe over again."""
-
-    if not ranked:
-        return None
-    head = await repo.read_recipe(integration_head)
-    for candidate in ranked:
-        if not same_recipe(await repo.read_recipe(candidate.commit), head):
-            return candidate
-    return None
 
 
 @dataclass(frozen=True)
@@ -295,11 +184,14 @@ class CandidateCheck:
     held to: every one for the root's reproduction, and for a candidate whose value was recorded on another node
     those that compare its cold start with that value.
     ``cache_states_differ`` is its reproduction judgement's (:attr:`~..contracts.judgement.Judgement.cache_states_differ`).
+    ``accuracy_passed`` is the reproduction's accuracy gate, and on AgentX the accuracy test's, with its
+    ``accuracy_score``, the ``accuracy_reason`` it did not pass, and ``None`` beside an ``error``; ``error_rate_passed``
+    is the gate an AgentX reproduction's request error rate is held to, ``None`` on any other workload.
     """
 
     candidate: FinalCandidate
     curve: Mapping[int, float] = field(default_factory=dict)
-    accuracy_passed: bool = False
+    accuracy_passed: bool | None = False
     reproduced: bool = False
     regression_passed: bool = False
     regression_cases: int = 0
@@ -312,11 +204,14 @@ class CandidateCheck:
     refused_by: tuple[str, ...] = ()
     waived: tuple[str, ...] = ()
     cache_states_differ: tuple[str, ...] = ()
+    accuracy_score: float | None = None
+    accuracy_reason: str = ""
+    error_rate_passed: bool | None = None
 
     @property
     def eligible(self) -> bool:
-        passed = self.accuracy_passed and self.reproduced and self.regression_passed
-        return passed and not self.error
+        passed = bool(self.accuracy_passed) and self.reproduced and self.regression_passed
+        return passed and self.error_rate_passed is not False and not self.error
 
     @property
     def refusal(self) -> str:
@@ -330,7 +225,9 @@ class CandidateCheck:
             refused = f", refused by {', '.join(self.refused_by)}" if self.refused_by else ""
             reasons.append(f"not reproduced ({gain}{refused})")
         if not self.accuracy_passed:
-            reasons.append("accuracy failed")
+            reasons.append(self.accuracy_reason or "accuracy failed")
+        if self.error_rate_passed is False:
+            reasons.append("too many requests failed")
         if not self.regression_passed:
             reasons.append("the regression set failed")
         return ", ".join(reasons)
@@ -340,7 +237,8 @@ class CandidateCheck:
 class FinalChoice:
     """The pick among ``checks``, made on ``metric`` at ``primary_conc`` with sweep points held to
     ``degradation_pct``; the session breakdown records it as how the final commit was chosen. ``root`` is what the
-    root measured in FINAL, ``None`` only in the report of a session that ended before FINAL measured it."""
+    root measured in FINAL, ``None`` only in the report of a session that ended before FINAL measured it, and
+    ``root_accuracy`` the score of an AgentX session's root in PRELUDE."""
 
     chosen: FinalCandidate | None
     checks: tuple[CandidateCheck, ...]
@@ -349,6 +247,7 @@ class FinalChoice:
     primary_conc: int
     degradation_pct: float = SWEEP_DEGRADATION_PCT
     root: RootBeside | None = None
+    root_accuracy: float | None = None
 
     @property
     def chosen_check(self) -> CandidateCheck | None:
@@ -464,10 +363,12 @@ class _Swept:
     undecided: bool = False
 
 
+_UNDECIDED = attrgetter("undecided")
 #: The steps of a candidate's validation, as FINAL keeps them (:mod:`~hyperloom.scheduling.final_steps`).
 _REPRODUCTION = Step(REPRODUCTION, _Reproduction)
-_SWEEP = Step(SWEEP, _Swept, undecided=attrgetter("undecided"))
-_REGRESSION = Step(REGRESSION, RegressionOutcome, any_node=True, undecided=attrgetter("undecided"))
+_SWEEP = Step(SWEEP, _Swept, undecided=_UNDECIDED)
+_REGRESSION = Step(REGRESSION, RegressionOutcome, any_node=True, undecided=_UNDECIDED)
+_ACCURACY = Step(ACCURACY, AccuracyGrade, any_node=True, undecided=_UNDECIDED)
 
 
 class FinalSelector:
@@ -502,6 +403,8 @@ class FinalSelector:
         checks = tuple(self._over_root(check, root) for check in checks)
         choice = replace(pick_final(checks, self._metric, self._workload.conc), root=root)
         await asyncio.to_thread(self._records.end, None if choice.chosen is None else choice.chosen.commit)
+        if self._workload.agentx:
+            choice = replace(choice, root_accuracy=await self._gate.root_accuracy())
         if not self._workload.final_sweep_concs:
             return replace(choice, reason=f"{choice.reason}; {PRIMARY_POINT_ONLY}")
         return choice
@@ -532,7 +435,7 @@ class FinalSelector:
         """The root by its own reproduction, where it is a candidate and the gate let that stand."""
 
         own = next(check for check in checks if check.candidate.root)
-        sound = own.reproduced and own.accuracy_passed
+        sound = own.reproduced and own.accuracy_passed and own.error_rate_passed is not False
         start = RootStart(own.curve[self._workload.conc]) if sound else RootStart(error=own.refusal)
         return root_beside(start, baseline)
 
@@ -541,14 +444,15 @@ class FinalSelector:
         return replace(check, gain_pct=None if root.reference is None else gain_pct(value, root.reference))
 
     async def _validated(self, candidate: FinalCandidate, window: FinalWindow | None) -> CandidateCheck | None:
+        cut = CandidateCheck(candidate, accuracy_passed=None if self._workload.agentx else False)
         try:
             return await self._check(candidate, window)
         except TestWithdrawn as exc:
-            return CandidateCheck(candidate, error=f"a validation test was withdrawn: {exc}")
+            return replace(cut, error=f"a validation test was withdrawn: {exc}")
         except RequestRejected as exc:
-            return CandidateCheck(candidate, error=f"the toolbox refused a validation test: {exc}")
+            return replace(cut, error=f"the toolbox refused a validation test: {exc}")
         except NotMeasured as exc:
-            return CandidateCheck(candidate, error=f"the gate had nothing to judge: {exc}")
+            return replace(cut, error=f"the gate had nothing to judge: {exc}")
 
     async def _check(self, candidate: FinalCandidate, window: FinalWindow | None) -> CandidateCheck | None:
         """``candidate``'s check, its gain still to be set (:meth:`_over_root`); ``None`` when ``window`` left a step
@@ -559,15 +463,17 @@ class FinalSelector:
         reproduce = partial(self._reproduction, candidate, window, record)
         repro = asyncio.ensure_future(self._step(_REPRODUCTION, candidate, reproduce, window, record))
         regression = asyncio.ensure_future(self._regressed(candidate, window))
-        await together(sweep, repro, regression)
-        swept, reproduction, regressed = sweep.result(), repro.result(), regression.result()
-        if swept is None or reproduction is None or regressed is None:
+        accuracy = asyncio.ensure_future(self._accuracy(candidate, window))
+        await together(sweep, repro, regression, accuracy)
+        swept, reproduction, regressed, graded = sweep.result(), repro.result(), regression.result(), accuracy.result()
+        if swept is None or reproduction is None or regressed is None or graded is None:
             return None
         curve = {int(conc): value for conc, value in swept.curve.items()}  # a record read back names concs as text
+        agentx = self._workload.agentx
         return CandidateCheck(
             candidate,
             {**curve, self._workload.conc: reproduction.value},
-            reproduction.accuracy_passed,
+            graded.passed if agentx else reproduction.accuracy_passed,
             reproduction.reproduced,
             regressed.passed,
             regression_cases=regressed.cases,
@@ -577,6 +483,9 @@ class FinalSelector:
             waived=reproduction.waived,
             cache_states_differ=reproduction.cache_states_differ,
             note=swept.note,
+            accuracy_score=graded.score,
+            accuracy_reason=graded.reason,
+            error_rate_passed=reproduction.accuracy_passed if agentx else None,
         )
 
     async def _step(
@@ -593,10 +502,10 @@ class FinalSelector:
         if kept is not None:
             logger.info("FINAL: the %s of %s is kept from the run that began it", step.name, candidate.label)
             if window is not None and not step.any_node:
-                window.read_back.append(await self._takes(step, candidate, window.test_seconds, kept))
+                window.read_back.append(await self._takes(step, candidate, window.price(step.name), kept))
             return kept
         if window is not None:
-            takes = await self._takes(step, candidate, window.test_seconds)
+            takes = await self._takes(step, candidate, window.price(step.name))
             if not window.starts(candidate.label, step.name, takes):
                 if step is _REPRODUCTION and await self._undecided_start(candidate, held_to):
                     window.read_back.append(StepTime.in_turn(TIEBREAK_TESTS - 1, window.test_seconds))
@@ -620,13 +529,13 @@ class FinalSelector:
     async def _takes(
         self, step: Step[Any], candidate: FinalCandidate, test_seconds: float, completed: object = None
     ) -> StepTime:
-        """How long ``step`` takes to start: one cold start of the reproduction or of the root, the serial sweep, or the
-        regression runs still to make. A ``completed`` reproduction that needed a third cold start takes all of them
-        again."""
+        """How long ``step`` takes to start: one cold start of the reproduction or of the root, the accuracy test, the
+        serial sweep, or the regression runs still to make. A ``completed`` reproduction that needed a third cold start
+        takes all of them again."""
         if step is _REPRODUCTION:
             tiebroken = isinstance(completed, _Reproduction) and completed.tiebroken
             return StepTime.in_turn(TIEBREAK_TESTS if tiebroken else 1, test_seconds)
-        if step is COLD_START:
+        if step in (COLD_START, _ACCURACY):
             return StepTime.in_turn(1, test_seconds)
         if step is _SWEEP:
             return StepTime.in_turn(len(self._workload.final_sweep_concs), test_seconds)
@@ -651,6 +560,17 @@ class FinalSelector:
                 window.ended(candidate.label, REGRESSION)
         every_case = partial(self._regression.check_every_case, candidate.commit)
         return await self._step(_REGRESSION, candidate, every_case, window, cases)
+
+    async def _accuracy(self, candidate: FinalCandidate, window: FinalWindow | None) -> AccuracyGrade | None:
+        """The grade of ``candidate``'s accuracy test, PRELUDE's for the root; a pass where the workload has none."""
+
+        if not self._workload.agentx:
+            return AccuracyGrade(True)
+        if candidate.root:
+            return AccuracyGrade(True, await self._gate.root_accuracy())
+        request = integration_test_request(TestKind.ACCURACY, Purpose.FINAL, candidate.commit)
+        evaluate = partial(self._tests.judged, request, self._gate.grade_accuracy)
+        return await self._step(_ACCURACY, candidate, evaluate, window)
 
     async def _sweep(self, candidate: FinalCandidate) -> _Swept:
         concs = self._workload.final_sweep_concs
@@ -1167,15 +1087,11 @@ __all__ = [
     "PRIMARY_POINT_ONLY",
     "CandidateCheck",
     "ConcSweep",
-    "FinalCandidate",
-    "FinalCandidates",
     "FinalChoice",
     "FinalSelector",
     "SweepPlan",
-    "choose_candidates",
     "pick_final",
     "points_left_for_time",
-    "session_candidates",
     "sweep_curve",
     "sweep_plan",
     "sweep_tests_at_once",

@@ -55,6 +55,7 @@ NEEDS = {
     "test_refusals_offline.py": DATABASE,
     "test_sglang_adapter_offline.py": ("torch",),
     "test_sliced_part_offline.py": ("pyarrow",),
+    "test_torch_profiler_offline.py": ("torch",),
     "test_view.py": DATABASE,
     "test_view_agent_offline.py": DATABASE,
     "test_view_db_offline.py": DATABASE,

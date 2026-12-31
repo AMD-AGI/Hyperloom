@@ -161,7 +161,7 @@ What a training loop needs that serving did not:
 
 ## SGLang: where the five things landed
 
-`python/ruppell/adapters/sglang/` traces SGLang v0.5.22 with no change to SGLang; its docstring has
+`python/ruppell/adapters/sglang/` traces SGLang v0.5.22 to v1.0.1 with no change to SGLang; its docstring has
 the detail. To profile SGLang, follow
 [`.claude/skills/ruppell-profile/targets/sglang.md`](../.claude/skills/ruppell-profile/targets/sglang.md).
 

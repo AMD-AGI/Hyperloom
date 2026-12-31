@@ -13,6 +13,7 @@ decides what it is run with (:func:`_round`):
 * a single-point test whose server the lifecycle cannot hold (a torch profile, a framework it cannot hold) is one
   round: the measured bench, the evaluation after it when the point asks for one, teardown. A HAL profile (Loom) is
   held like any other point: its server prints the statistics itself;
+* an AgentX accuracy test is the evaluation alone, in one round that boots its own server and runs no bench;
 * one arm of a concurrency sweep boots the inference server once and benches the levels from high to low on it, the
   way ``conc_sweep`` does; a graded arm then evaluates once on that server. An arm whose levels must not share a
   server (``BenchmarkPoint.sweeps_on_cold_servers``), or whose server the lifecycle cannot hold, boots one per level;
@@ -37,7 +38,6 @@ from collections.abc import Awaitable, Callable, Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-import yaml
 from inference_suite.argv import canonical_flag_name, flag_occurrences
 from inference_suite.contracts import FailedStep
 from inference_suite.frameworks import ModelFileError, framework_facts, framework_named
@@ -50,17 +50,16 @@ from hyperloom.common.benchmark_config import (
 )
 from hyperloom.common.deadline import CancelScope, current_cancel_scope, use_cancel_scope
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
-from hyperloom.common.outside_facts import ENV_CONC, ENV_EVAL_ONLY, ENV_NUM_PROMPTS, ENV_RUN_EVAL, ENV_TP
+from hyperloom.common.outside_facts import ENV_CONC, ENV_EVAL_ONLY, ENV_NUM_PROMPTS, ENV_RUN_EVAL
 from hyperloom.common.workspace import ENV_CURRENT_SESSION_DIR
 from hyperloom.frameworks.framework_registry import (
     SESSION_FRAMEWORK_ENV,
     extra_args_env,
     hal_statistics_flag,
-    torch_profiled,
 )
 from hyperloom.launch.frozen_base import freeze_base
 from hyperloom.launch.server_pins import write_server_pins
-from hyperloom.measure import second_tracer
+from hyperloom.measure import ruppell_profile
 from hyperloom.measure.boot_watch import BootGuard, boot_limit_sec
 from hyperloom.measure.failures import PROFILE_TRACE_CUT
 from hyperloom.measure.framework.copies import PrivateFramework, private_framework
@@ -81,7 +80,6 @@ from hyperloom.measure.profile_traces import PROFILE_DIR, collect_traces, round_
 from hyperloom.measure.repro import ReproError, find_case, run_case
 from hyperloom.measure.round_marks import ROLE_BOOT, ROLE_EVAL, ROLE_MEASURE, ROLE_WARMUP, RoundShape
 from hyperloom.measure.round_marks import read_runs, round_boundaries
-from hyperloom.measure.second_tracer import SecondTracer
 from hyperloom.measure.socket import MeasurementTimeout, SessionFacts, TestCall, TestOutcome
 from hyperloom.rounds.grid.grid_base import GridVariant, grid_run_dirs
 from hyperloom.rounds.grid.grid_runner import GridLaunch, GridRecipe, run_grid, teardown_variant_server
@@ -116,7 +114,7 @@ _PROCESS_LOCK = threading.Lock()
 #: What a boot round pins in its round's environment, on top of the point. A boot round only brings a server up for the
 #: rounds that measure, and pins it small in case it runs a load: no evaluation (``RUN_EVAL``: 1319 questions on a
 #: GSM8K point) and one request, not the point's ``NUM_PROMPTS``. Both are client-only knobs, so the rounds that measure
-#: reuse the server the boot round started. ``NUM_WARMUPS`` stays the point's. An AgentX point has no evaluation round
+#: reuse the server the boot round started. ``NUM_WARMUPS`` stays the point's. An AgentX replay has no evaluation round
 #: and no prompt count; its boot round pins nothing.
 _BOOT_CLIENT_ENVS = {ENV_RUN_EVAL: "false", ENV_NUM_PROMPTS: "1"}
 #: A graded test's benches never evaluate: ``RUN_EVAL`` is client-only, so each later round reuses the first's server.
@@ -139,28 +137,17 @@ class LocalMeasurementBackend:
         """Run ``call`` to the end and return its outcome; the inference server is reclaimed when this returns."""
         _validate(call)
         phases = PhaseRecorder() if call.phases is None else call.phases
-        notes: list[str] = []
-        tracer = None
-        try:
-            with _PROCESS_LOCK:
-                call = _seeded(call, phases)
-                phases.begin(KERNEL_TABLES)
-                tracer = _tracer(call, notes)
-                run = _measure(call, phases, tracer, notes)
-                failed = _traced_attempt_failed(run)
-                if failed and tracer is not None:
-                    notes.append(f"{tracer.name}: attempt failed ({failed}), profiled again without it")
-                    _set_aside(run)
-                    run = _measure(call, phases, None, notes)
-            _raise_on_timeout(run)
-            if call.kind == _PROFILE:
-                _gather_traces(run, _point(call.points[0]))
-            if run.traced is not None:
-                notes.extend(run.traced.report(Path(call.output_dir), _ranks(run.points[0])))
-        finally:
-            if tracer is not None:
-                tracer.close()
-        return _staged(dataclasses.replace(outcome(run), notes=tuple(notes)), call, phases)
+        with _PROCESS_LOCK:
+            call = _seeded(call, phases)
+            phases.begin(KERNEL_TABLES)
+            if call.kind == _PROFILE and ruppell_profile.profiles(_point(call.points[0]).framework):
+                run = _profiled(call, phases)
+            else:
+                run = _measure(call, phases)
+        _raise_on_timeout(run)
+        if call.kind == _PROFILE:
+            _gather_traces(run, _point(call.points[0]))
+        return _staged(outcome(run), call, phases)
 
 
 def _seeded(call: TestCall, phases: PhaseRecorder) -> TestCall:
@@ -186,13 +173,12 @@ def _staged(outcome: TestOutcome, call: TestCall, phases: PhaseRecorder) -> Test
     return outcome
 
 
-def _measure(call: TestCall, phases: PhaseRecorder, tracer: SecondTracer | None, notes: list[str]) -> Run:
-    """Lay out the test's environment, run its rounds and give what they produced; ``tracer`` traces the server of a
-    profile, when it can be given the points (a note says why not)."""
+def _measure(call: TestCall, phases: PhaseRecorder) -> Run:
+    """Lay out the test's environment, run its rounds and give what they produced."""
     with _framework_tables(call) as private, _test_environment(private.call) as unset_envs:
-        call, tracer = _traced(private.call, tracer, notes)
+        call = private.call
         unset = [name for name in unset_envs if name not in private.redirected]
-        run = Run(call, tuple(_point(point) for point in call.points), unset, phases, tracer)
+        run = Run(call, tuple(_point(point) for point in call.points), unset, phases)
         with _watch_output(call), _guard_boot(run):
             asyncio.run(_runner_of(call)(run))
     return run
@@ -408,14 +394,16 @@ def _round_name(run: Run, point: int, role: str) -> str:
 
 
 def _round_envs(run: Run, point: int, role: str, held: bool) -> dict[str, str] | None:
-    """What a round sets on top of its point: a boot is small and an evaluation runs no bench, whatever the point says,
-    and the benches of a graded test on a held server do not evaluate. A round on a server of its own, and an explore's,
+    """What a round sets on top of its point: a boot is small, and on a held server an evaluation runs no bench, whatever
+    the point says, and the benches of a graded test do not evaluate. A round on a server of its own, and an explore's,
     runs its point as it is."""
     if role == ROLE_BOOT:
         return {} if run.points[point].agentx else dict(_BOOT_CLIENT_ENVS)
+    if not held:
+        return None
     if role == ROLE_EVAL:
         return _EVAL_ENVS
-    return _BENCH_ENVS if held and run.call.accuracy else None
+    return _BENCH_ENVS if run.call.accuracy else None
 
 
 async def _round(
@@ -499,12 +487,16 @@ def _warms_by_default() -> bool:
 
 async def _single(run: Run) -> None:
     """The warmup bench when the test has one, the measured bench and, for a graded test, the evaluation, on one held
-    server; one round that does it all when the server cannot be held.
+    server; one round that does it all when the server cannot be held, and the evaluation alone, on a server of its
+    own, for a point that only evaluates.
 
     A bench that followed the evaluation started on the KV pool it left full, and read lower. When the warmup failed,
     was stopped or its logs name a cause that settles the test (a crashed server, a refused request), nothing is
     measured.
     """
+    if is_truthy(run.points[0].envs.get(ENV_EVAL_ONLY)):
+        run.add(await _round(run, 0, ROLE_EVAL))
+        return
     server = _HeldServer(run)
     if not server.eligible:
         run.add(await _round(run, 0))
@@ -617,30 +609,29 @@ def _model_of(point: BenchmarkPoint) -> str:
         raise ReproError(f"cannot name the model the case asks for: {exc}") from exc
 
 
-# --- a profile, and the second tracer beside it -------------------------------------------------------------------
+# --- a profile ----------------------------------------------------------------------------------------------------
 
 
-def _tracer(call: TestCall, notes: list[str]) -> SecondTracer | None:
-    """The installed second tracer made ready for a profile test, or ``None``, with a note when it says why not."""
-    if call.kind != _PROFILE or not torch_profiled(_point(call.points[0]).framework):
-        return None
-    prepared = second_tracer.prepare(call.points, os.environ)
-    if isinstance(prepared, str):
-        notes.append(prepared)
-        return None
-    return prepared
-
-
-def _traced(call: TestCall, tracer: SecondTracer | None, notes: list[str]) -> tuple[TestCall, SecondTracer | None]:
-    """The call whose points launch their servers under ``tracer``; unchanged, with a note, when it cannot be given
-    them. Read in the test's own process environment, which the server inherits."""
-    if tracer is None:
-        return call, None
-    try:
-        return dataclasses.replace(call, points=tracer.traced_points(call.points, os.environ)), tracer
-    except (second_tracer.TracerError, OSError, ValueError, yaml.YAMLError) as exc:
-        notes.append(f"{tracer.name}: skipped ({str(exc).strip()[:300]})")
-        return call, None
+def _profiled(call: TestCall, phases: PhaseRecorder) -> Run:
+    """A profile taken with ruppell or, where that fails, with the PyTorch profiler in the time that is left."""
+    started = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="hl-ruppell-") as scratch:
+        try:
+            point = ruppell_profile.traced_point(Path(call.points[0]), Path(scratch))
+        except ruppell_profile.RuppellUnavailable as exc:
+            why = str(exc)
+        else:
+            run = _measure(dataclasses.replace(call, points=(point,)), phases)
+            run.outcome_notes, run.traced_boot = ("ran under ruppell",), True
+            failed = _traced_attempt_failed(run)
+            if not failed:
+                return run
+            why = ruppell_profile.mismatch(Path(scratch)) or failed
+            _set_aside(run)
+    left = max(1, int(call.timeout_sec - (time.monotonic() - started)))
+    run = _measure(dataclasses.replace(call, timeout_sec=left), phases)
+    run.outcome_notes = (f"ran under the PyTorch profiler, not ruppell: {why}",)
+    return run
 
 
 def _traced_attempt_failed(run: Run) -> str:
@@ -650,7 +641,7 @@ def _traced_attempt_failed(run: Run) -> str:
     time is not: the time is spent.
     """
     results = [ran.result for ran in run.results]
-    if run.traced is None or run.stopped_rc is not None:
+    if run.stopped_rc is not None:
         return ""
     if any(result.error_class in _TIMEOUT_CLASSES for result in results):
         return ""
@@ -664,22 +655,14 @@ def _traced_attempt_failed(run: Run) -> str:
 
 
 def _set_aside(run: Run) -> None:
-    """Remove what the failed traced attempt left in the test's output, keeping the tail of its server log, so the
+    """Remove what the failed traced attempt left in the test's output, keeping its server log, so the
     attempt without the tracer starts from an empty one and the bundle carries one attempt's traces."""
     output = Path(run.call.output_dir)
     for ran in run.results:
-        second_tracer.keep_attempt(ran.result.server_log_path, output)
+        if ran.result.server_log_path:
+            shutil.copyfile(ran.result.server_log_path, output / "ruppell_attempt.log")  # no log reader takes this name
         if ran.result.workspace:
             shutil.rmtree(ran.result.workspace, ignore_errors=True)
-    shutil.rmtree(output / "capture_traces", ignore_errors=True)
-
-
-def _ranks(point: BenchmarkPoint) -> int:
-    """The worker processes a second tracer's check expects: the point's tensor-parallel size."""
-    try:
-        return max(1, int(point.envs.get(ENV_TP) or 1))
-    except (TypeError, ValueError):
-        return 1
 
 
 def _gather_traces(run: Run, point: BenchmarkPoint) -> None:
@@ -710,6 +693,4 @@ def _gather_traces(run: Run, point: BenchmarkPoint) -> None:
 def _raise_on_timeout(run: Run) -> None:
     for ran in run.results:
         if ran.result.error_class in _TIMEOUT_CLASSES:
-            raise MeasurementTimeout(
-                run.call.task_id, run.call.timeout_sec, output=ran.result.error, phases=stamped_phases(run)
-            )
+            raise MeasurementTimeout(run.call.task_id, run.call.timeout_sec, stamped_phases(run), run.outcome_notes)

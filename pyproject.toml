@@ -198,6 +198,9 @@ exclude = [
     "kernelforge.examples.*",
     "kernelforge.knowledge.local_wiki.resources",
     "kernelforge.knowledge.local_wiki.resources.*",
+    # The copy of ruppell a build makes, shipped the same way: it runs in a server's Python, not in Hyperloom's.
+    "hyperloom.measure._ruppell",
+    "hyperloom.measure._ruppell.*",
 ]
 
 [tool.setuptools.data-files]
@@ -245,6 +248,10 @@ hyperloom = [
 ]
 "hyperloom.agents.quantization" = [
     "SKILL.md",
+]
+# ruppell with its runtime's sources, which the build backend copies here from hyperloom/tools/ruppell; gitignored.
+"hyperloom.measure" = [
+    "_ruppell/**/*",
 ]
 # The Inspector UI, which the build backend builds into static/modern/ with npm. The tree is gitignored, so the glob
 # matches nothing until it is built; scripts/check_wheel_contents.py checks that the wheel has it.

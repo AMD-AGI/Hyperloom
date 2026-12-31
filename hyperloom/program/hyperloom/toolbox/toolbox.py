@@ -98,8 +98,8 @@ BUILD_RETRY_SECONDS = 30.0
 class ToolboxStores:
     """Where the toolbox keeps what it must not lose: the submit log and the blackboard's ports.
 
-    ``sink`` takes the requests, results and withdrawals, ``health`` keeps the cards lost for good, ``claims`` hands the
-    claim of a request over, ``records`` is searched when a restart recovers unfinished tests (both may be ``None``).
+    ``sink`` takes the requests, results and withdrawals, ``health`` keeps the cards recorded as lost, ``claims`` hands
+    the claim of a request over, ``records`` is searched when a restart recovers unfinished tests (both may be ``None``).
     ``builds`` drives the native build store; without one no test waits for a build. ``leases`` keeps the leases of
     cards outside the tests; without it no lease is recorded.
     """

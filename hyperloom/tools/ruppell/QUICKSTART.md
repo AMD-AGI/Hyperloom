@@ -5,7 +5,7 @@ does and does not do: [`docs/features.md`](docs/features.md).
 
 ## 1. What you need
 
-- **ROCm:** an MI350X or MI355X, ROCm 7.0.2 to 7.2.4, or 10.0.0 (on another version `ruppell run` says so and asks before it traces;
+- **ROCm:** an MI300X, MI350X or MI355X, ROCm 7.0.2 to 7.2.4, 10.0.0 or 10.1.0 (on another version `ruppell run` says so and asks before it traces;
   `--allow-untested`, or `RUPPELL_ALLOW_UNTESTED=1`, skips the question), `hipcc`.
 - **Python** with numpy. For `check`, the census, birdeye, the database and SQL:
   `pip install -e '.[analysis]'` (DuckDB, pyarrow).

@@ -344,7 +344,11 @@ above are known options, never read as prefixes. A config
 with none writes no `pinned_unset` key.
 
 The golden layer carries a base's golden acceptance length (speculative decoding
-draft and simulation settings) as its own record.
+draft and simulation settings) as its own record. A round whose config sets
+`server.real_acceptance`, as an AgentX accuracy test's does, runs the same launch
+with the draft kept and any simulation taken out, the host environment's
+included; `launch.json` then has `real_acceptance: true` and
+`forced_acceptance: false`.
 
 An AgentX round replays the trace corpus for a fixed profiling duration, as
 InferenceX does: the point's `DURATION` in seconds, 3600 when it sets none, passed
@@ -481,7 +485,8 @@ harness the patch does not apply to fails the staging, and a cache
 staged before the patch is staged again. The staged InferenceX also holds its recorded acceptance lengths
 (`infx/golden_al_distribution/`, with the `infx` modules that package imports) and `configs/amd-master.yaml`: a
 candidate that turns speculative decoding on asks them for the golden acceptance of its own draft, which InferenceX's
-`golden_length` and `curve_name` select, run in the staged client's interpreter, and a cache staged without them is
+`golden_length` and `curve_name` select, run in the staged client's interpreter. It holds `infx/evals/thresholds.yaml` too, the
+scores InferenceX asks, for the floor of an AgentX accuracy test. A cache staged without any of them is
 staged again. Two hosts compare stagings by their normalised
 manifest: the name, version and sha256 of each package of the harness's environment and of lm-eval, the
 interpreter's version and build sha256, and the InferenceX pin, with no
@@ -626,11 +631,18 @@ A round that did not complete names one `failed_step`:
 | Stage | `failed_step` |
 |---|---|
 | Before start | `config_invalid`, `base_digest_mismatch`, `framework_version_too_old`, `framework_version_unknown`, `reuse_not_owned`, `eval_context_too_short`, `staging_missing`, `source_files_changed`, `flag_unknown`, `golden_owned_touched`, `pinned_arg_changed`, `port_in_use`, `gpus_unavailable` |
-| Server | `server_exited_before_ready`, `server_model_failed`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
+| Server | `server_exited_before_ready`, `server_model_failed`, `server_gpu_fault`, `server_silent_before_ready`, `server_boot_timeout`, `server_stalled`, `server_died` |
 | Client | `client_failed`, `client_output_missing` |
 | Eval | `eval_failed` |
 | Profile | `profile_refused` |
 | Any | `round_timeout`, `deadline_exhausted`, `cancelled`, `teardown_incomplete` |
+
+`server_gpu_fault` is a server whose own log reported a GPU fault while it booted (`HSA_STATUS_ERROR_MEMORY_FAULT`,
+`HSA_STATUS_ERROR_MEMORY_APERTURE_VIOLATION`, `HSA_STATUS_ERROR_EXCEPTION` or
+`HSA_STATUS_ERROR_ILLEGAL_INSTRUCTION`, or `Memory access fault by GPU node`) and that then exited, or was not ready
+300 s later. The `failure_detail` quotes the line, or the 240 characters of a longer line around those words. The
+server runs with `HIP_SKIP_ABORT_ON_GPU_ERROR=0`, whatever the launch sets, so the runtime aborts a rank that faults
+the GPU and the server exits.
 
 Every metric key is fixed: a metric nobody measured is `null`, never `0`. An eval
 records its definition digest, and two scores compare only under one definition.

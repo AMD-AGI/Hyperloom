@@ -150,13 +150,15 @@ def test_the_engine_is_in_the_wheel_as_the_checkout_has_it_less_its_tests_and_by
     """The engine is files the build copies, which no declaration names: a wheel that lacks one of them, or holds
     one the checkout does not track, is told by the file. Its tests are what packages.find excludes, wherever they
     are."""
-    assert check._check_engine_is_whole(engine, [*_WHOLE, "hyperloom/cli/main.py", check._ENGINE_DIR]) == []
-    assert check._check_engine_is_whole(engine, _WHOLE[:2]) == [
-        f"the wheel lacks 1 of the engine's files, e.g. ['{_WHOLE[2]}']"
+    assert check._check_copied_folders_are_whole(engine, [*_WHOLE, "hyperloom/cli/main.py", check._ENGINE_DIR]) == []
+    assert check._check_copied_folders_are_whole(engine, _WHOLE[:2]) == [
+        f"the wheel lacks 1 of the copied folders' files, e.g. ['{_WHOLE[2]}']"
     ]
-    [extra] = check._check_engine_is_whole(engine, [*_WHOLE, *(check._ENGINE_DIR + name for name in _LEFT_OUT[:2])])
-    assert extra.startswith(f"the wheel has 2 entries below {check._ENGINE_DIR} that are not the engine's")
-    [stale] = check._check_engine_is_whole(engine, [*_WHOLE, check._ENGINE_DIR + "arbor/gone.py"])
+    [extra] = check._check_copied_folders_are_whole(
+        engine, [*_WHOLE, *(check._ENGINE_DIR + name for name in _LEFT_OUT[:2])]
+    )
+    assert extra.startswith("the wheel has 2 entries in the copied folders that the checkout has not")
+    [stale] = check._check_copied_folders_are_whole(engine, [*_WHOLE, check._ENGINE_DIR + "arbor/gone.py"])
     assert "arbor/gone.py" in stale
 
 
@@ -166,18 +168,38 @@ def test_a_file_git_does_not_track_in_the_engine_s_folder_is_not_the_engine_s(cl
     _write(clone, _UNTRACKED)
     stray = sorted(check._ENGINE_DIR + name for name in _UNTRACKED)
 
-    assert check._check_engine_is_whole(engine, [*_WHOLE, *stray]) == [
-        f"the wheel has 2 entries below {check._ENGINE_DIR} that are not the engine's, e.g. {stray}"
+    assert check._check_copied_folders_are_whole(engine, [*_WHOLE, *stray]) == [
+        f"the wheel has 2 entries in the copied folders that the checkout has not, e.g. {stray}"
     ]
-    assert check._check_engine_is_whole(engine, _WHOLE) == [], "left out of the wheel, an untracked file is nothing"
+    assert check._check_copied_folders_are_whole(engine, _WHOLE) == [], (
+        "left out of the wheel, an untracked file is nothing"
+    )
+
+
+def test_a_file_git_does_not_track_beside_ruppells_is_named(clone: Path, engine: dict) -> None:
+    """The build copies ruppell's package and its runtime's sources to another place of the wheel."""
+    sources = ["python/ruppell/cli.py", "runtime/build.sh"]
+    for name in [*sources, "python/ruppell/notes.txt"]:
+        path = clone / "hyperloom" / "tools" / "ruppell" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    _git(clone, "add", "-f", "--", *(f"hyperloom/tools/ruppell/{name}" for name in sources))
+    shipped = [*_WHOLE, *(f"hyperloom/measure/_ruppell/{name}" for name in sources)]
+    stray = "hyperloom/measure/_ruppell/python/ruppell/notes.txt"
+
+    assert check._check_copied_folders_are_whole(engine, shipped) == []
+    [extra] = check._check_copied_folders_are_whole(engine, [*shipped, stray])
+    assert "['hyperloom/tools/ruppell/python/ruppell/notes.txt']" in extra
+    [lacking] = check._check_copied_folders_are_whole(engine, shipped[:-1])
+    assert "['hyperloom/tools/ruppell/runtime/build.sh']" in lacking
 
 
 def test_a_tracked_file_that_is_gone_from_the_folder_is_still_the_engine_s(clone: Path, engine: dict) -> None:
     """What git tracks is the engine, also where the working tree lost a file: the wheel built there lacks it."""
     (clone / _WHOLE[1]).unlink()
 
-    assert check._check_engine_is_whole(engine, [_WHOLE[0], _WHOLE[2]]) == [
-        f"the wheel lacks 1 of the engine's files, e.g. ['{_WHOLE[1]}']"
+    assert check._check_copied_folders_are_whole(engine, [_WHOLE[0], _WHOLE[2]]) == [
+        f"the wheel lacks 1 of the copied folders' files, e.g. ['{_WHOLE[1]}']"
     ]
 
 
@@ -192,8 +214,8 @@ def test_in_a_worktree_the_engine_is_what_git_tracks_there(
     _write(worktree, _UNTRACKED[:1])
 
     assert (worktree / ".git").is_file()
-    assert check._check_engine_is_whole(engine, _WHOLE) == []
-    [extra] = check._check_engine_is_whole(engine, [*_WHOLE, check._ENGINE_DIR + _UNTRACKED[0]])
+    assert check._check_copied_folders_are_whole(engine, _WHOLE) == []
+    [extra] = check._check_copied_folders_are_whole(engine, [*_WHOLE, check._ENGINE_DIR + _UNTRACKED[0]])
     assert _UNTRACKED[0] in extra
 
 
@@ -201,12 +223,15 @@ def test_in_a_tree_that_is_no_repository_the_engine_is_the_folder_s_files(tree: 
     """A tree unpacked from an sdist or an archive has no list of tracked files: there the engine is the files the
     folder holds, less its tests and bytecode, and a file somebody added there cannot be told from them."""
     assert not (tree / ".git").exists()
-    assert check._check_engine_is_whole(engine, _WHOLE) == []
-    assert check._check_engine_is_whole(engine, _WHOLE[:2]) == [
-        f"the wheel lacks 1 of the engine's files, e.g. ['{_WHOLE[2]}']"
+    assert check._check_copied_folders_are_whole(engine, _WHOLE) == []
+    assert check._check_copied_folders_are_whole(engine, _WHOLE[:2]) == [
+        f"the wheel lacks 1 of the copied folders' files, e.g. ['{_WHOLE[2]}']"
     ]
     _write(tree, _UNTRACKED)
-    assert check._check_engine_is_whole(engine, [*_WHOLE, *(check._ENGINE_DIR + name for name in _UNTRACKED)]) == []
+    assert (
+        check._check_copied_folders_are_whole(engine, [*_WHOLE, *(check._ENGINE_DIR + name for name in _UNTRACKED)])
+        == []
+    )
 
 
 def test_a_repository_git_cannot_list_fails_the_check_and_is_not_read_as_a_plain_folder(
@@ -216,8 +241,10 @@ def test_a_repository_git_cannot_list_fails_the_check_and_is_not_read_as_a_plain
     pass the very file the list is asked for: the check says that it could not be made."""
     (tree / ".git").write_text(f"gitdir: {tree / 'gone'}\n", encoding="utf-8")
 
-    [error] = check._check_engine_is_whole(engine, _WHOLE)
-    assert error.startswith("git could not list the engine's tracked files, so the wheel's engine is not checked: ")
+    [error] = check._check_copied_folders_are_whole(engine, _WHOLE)
+    assert error.startswith(
+        "git could not list the tracked files of the folders the build copies, so they are not checked: "
+    )
 
 
 def test_a_package_in_none_of_the_folders_is_an_error_by_its_name(tree: Path) -> None:

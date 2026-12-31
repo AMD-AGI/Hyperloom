@@ -116,6 +116,8 @@ async def test_where_no_family_covers_the_claimed_direction_a_pitfall_briefs_the
     await s2.append_learning(
         Learning("s2", LearningKind.PITFALL, "sync log flush stalls decode", "log writer", "sync flush")
     )
+    # A pitfall that gives neither a target nor a mechanism names no direction.
+    await s2.append_learning(Learning("s2", LearningKind.PITFALL, "the log writer stalls decode"))
 
     page = await s1.poll("s1")
 

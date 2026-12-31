@@ -17,7 +17,7 @@ import json
 import os
 import time
 from collections.abc import Collection
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +73,8 @@ from hyperloom.scheduling.exports import (
     SessionExports,
     step_lines,
 )
-from hyperloom.scheduling.final import CandidateCheck, FinalCandidate, FinalChoice
+from hyperloom.scheduling.final import CandidateCheck, FinalChoice
+from hyperloom.scheduling.final_candidates import FinalCandidate
 from hyperloom.scheduling.final_root import RootStart, root_beside
 from hyperloom.scheduling.integrator import (
     ADOPTING_LEAD,
@@ -833,6 +834,25 @@ def test_the_report_says_what_its_gains_are_over(start: RootStart, says: str) ->
 
     at = lines.index(f"Reason: {final.reason}") + 1
     assert lines[at : lines.index("", at)] == [says]
+
+
+def test_the_report_of_an_agentx_final_gives_each_accuracy_score_and_the_error_rate_gate_apart_from_it() -> None:
+    held = CandidateCheck(
+        FinalCandidate("integration", INTEGRATION_BRANCH, CHOSEN, 41.0),
+        accuracy_reason="GSM8K accuracy 0.880 is below the floor 0.90",
+        error_rate_passed=True,
+    )
+    passed = replace(held, accuracy_score=0.934, accuracy_reason="", error_rate_passed=False)
+    final = FinalChoice(None, (held, passed, replace(held, error="cut")), "none", METRIC, 64, root_accuracy=0.951)
+    report = CloseReport(SessionStopReason.TIME_EXHAUSTED, final, None, StopReport((), QueueState()), "")
+
+    said = [line for line in report_markdown(report, "s", ISOLATION).splitlines() if "GSM8K" in line]
+
+    assert said == [
+        "- root: GSM8K accuracy 0.951 in PRELUDE",
+        "- integration: GSM8K accuracy 0.880 is below the floor 0.90; request error rate gate passed",
+        "- integration: GSM8K accuracy 0.934 passed; request error rate gate failed",
+    ]
 
 
 def test_the_report_of_a_session_whose_manifest_recorded_no_isolation_says_so() -> None:

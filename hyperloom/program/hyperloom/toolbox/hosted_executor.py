@@ -365,6 +365,9 @@ class HostedExecutor:
             started_at=span.started,
             finished_at=finished,
             gpu_seconds=max(0.0, finished - span.started) * facts.gpu_count,
+            nonfatal_warnings=nonfatal_warnings(
+                outcome.rounds, facts.card_occupancy, facts.card_occupancy_reason, outcome.notes
+            ),
             # A landed bundle's stamps are a sample whether the test succeeded or not.
             cold_start_seconds=boot_seconds(landed) if landed is not None else None,
             agentx_checkpoint=_ruling(request_id, call, landed),
@@ -377,17 +380,13 @@ class HostedExecutor:
         self, request: TestRequest, accepted: AcceptedMeasurement, call: TestCall, outcome: TestOutcome
     ) -> dict[str, Any]:
         """The ``TestResult`` fields only a test that did not fail has: its rounds and scores, where a profile's traces
-        are, a repro's verdict, and its warnings."""
+        are, and a repro's verdict."""
         rounds, accuracy = _measured_values(request, accepted, outcome)
-        cards = outcome.sandbox
         return {
             "rounds": rounds,
             "accuracy": accuracy,
             "profile_location": self._profile_location(call) if request.kind is TestKind.PROFILE else "",
             "repro_verdict": _landed_verdict(call) if request.kind is TestKind.REPRO else "",
-            "nonfatal_warnings": nonfatal_warnings(
-                outcome.rounds, cards.card_occupancy, cards.card_occupancy_reason, outcome.notes
-            ),
         }
 
     def _log_readings(
@@ -444,7 +443,7 @@ class HostedExecutor:
         verdict = classify_test_failure(returncode=0, timed_out=True)
         sandbox = record.sandbox_id if record is not None and record.sandbox_id else f"hosted-{request_id}"
         finished = self._clock()
-        phases = expired.phases if isinstance(expired, MeasurementTimeout) else ()
+        phases, notes = (expired.phases, expired.notes) if isinstance(expired, MeasurementTimeout) else ((), ())
         return TestResult(
             request_id=request_id,
             validity=Validity.CANDIDATE_FAILED,
@@ -453,6 +452,7 @@ class HostedExecutor:
             sandbox=SandboxFacts(sandbox_id=sandbox, backend=self._backend.name),
             started_at=started,
             finished_at=finished,
+            nonfatal_warnings=notes,
             **_phase_fields(phases, _Span(started, finished), finished, 0),
         )
 
@@ -517,12 +517,12 @@ def _measured_values(
 
     A profile test reports none: its one round ran with the profiler on, so its numbers are not a measurement and the
     rule gate, which reads measure-phase rounds, finds nothing to compare. A repro test measures nothing either: it
-    reports a verdict. Every other kind must hold a readable measured round.
+    reports a verdict. An accuracy test may hold its scores alone; every other kind must hold a readable measured round.
     """
     if request.kind in UNMEASURED_KINDS:
         return (), ()
     rounds = round_values(outcome.rounds, concurrencies_of(accepted.points))
-    if not any(r.phase == RoundPhase.MEASURE for r in rounds):
+    if request.kind is not TestKind.ACCURACY and not any(r.phase == RoundPhase.MEASURE for r in rounds):
         raise MeasurementRefused("the verified result holds no readable measured round")
     return rounds, _accuracy_values(outcome.rounds, wanted=request.accuracy)
 

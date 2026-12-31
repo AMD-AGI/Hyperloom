@@ -1085,6 +1085,8 @@ async def _peers(
     for name in (*workload_environment(workload), BENCHMARK_CONFIG_ENV):
         monkeypatch.setenv(name, "")
     monkeypatch.delenv("GPU_TYPE", raising=False)
+    if workload.agentx:
+        verified_tool_cache(tmp_path / "tools", monkeypatch)
     clock = Clock()
     layout = create_session(tmp_path, workload.model_basename, clock)
     if freeze:
@@ -1855,6 +1857,31 @@ def _agentx_base() -> BaseLaunch:
     )
 
 
+@pytest.mark.parametrize(
+    ("workload", "model", "floor"),
+    [(AGENTX, "Qwen/Qwen3.5-FP8", 0.94), (AGENTX, "meta-llama/Llama-3-8B", 0.5), (WORKLOAD, "Qwen/Qwen3.5-FP8", None)],
+    ids=["agentx", "agentx, not named by InferenceX", "inferencex"],
+)
+async def test_the_gate_holds_an_agentx_accuracy_test_to_the_score_inferencex_asks_of_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workload: Workload, model: str, floor: float | None
+) -> None:
+    (tmp_path / "models" / Path(model).name).mkdir(parents=True)
+    monkeypatch.setenv("HL_MODEL_BASE", str(tmp_path / "models"))
+    floors: list[float | None] = []
+
+    class Gate(GateService):
+        def __init__(self, *args: Any, accuracy_floor: float | None) -> None:
+            floors.append(accuracy_floor)
+            super().__init__(*args, accuracy_floor=accuracy_floor)
+
+    monkeypatch.setattr(local_peers_module, "GateService", Gate)
+    base = _agentx_base() if workload.agentx else base_launch()
+    base = replace(base, query=replace(base.query, model_id=model))
+
+    async with _peers(tmp_path / "workspace", monkeypatch, replace(workload, model=model), base=base):
+        assert floors == [floor]
+
+
 async def test_an_agent_of_an_agentx_session_measures_with_the_gate_s_replay_bounded_as_one_attempt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1864,7 +1891,6 @@ async def test_an_agent_of_an_agentx_session_measures_with_the_gate_s_replay_bou
     clients = _agent_clients(monkeypatch)
 
     async with _peers(tmp_path / "workspace", monkeypatch, workload, HOST, base=_agentx_base()) as built:
-        verified_tool_cache(tmp_path / "tools", monkeypatch)
         model_backed_sessions(AgentCommand("claude", "claude"))(_with_agent(built.wiring))
 
     [client] = clients
@@ -1884,7 +1910,6 @@ async def test_an_agentx_session_whose_base_cannot_replay_refuses_its_agents_the
     base = replace(_agentx_base(), client=replace(_agentx_base().client, env={}))
 
     async with _peers(tmp_path / "workspace", monkeypatch, workload, HOST, base=base) as built:
-        verified_tool_cache(tmp_path / "tools", monkeypatch)
         with pytest.raises(PeersUnavailable, match="WEKA_LOADER_OVERRIDE"):
             model_backed_sessions(AgentCommand("claude", "claude"))(_with_agent(built.wiring))
 

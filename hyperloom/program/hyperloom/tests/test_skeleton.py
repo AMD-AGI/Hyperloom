@@ -117,7 +117,8 @@ from hyperloom.scheduling.explore import (
     OPEN_CUT_REASON,
 )
 from hyperloom.scheduling.exports import ARCHIVED_BEFORE
-from hyperloom.scheduling.final import INTEGRATION_LABEL, PRIMARY_POINT_ONLY
+from hyperloom.scheduling.final import PRIMARY_POINT_ONLY
+from hyperloom.scheduling.final_candidates import INTEGRATION_LABEL
 from hyperloom.scheduling import judge
 from hyperloom.scheduling.judge import GRACE_KEY, HoldReason
 from hyperloom.scheduling.judge_prompt import (
@@ -137,7 +138,7 @@ from hyperloom.scheduling.resumption import (
     ResumeDeadline,
     ResumeRefused,
     persisted_run,
-    recorded_baseline,
+    baseline_decided,
     resumable_run,
     resume_deadline,
 )
@@ -836,7 +837,10 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     outcome = await stage.run()
 
     assert (outcome.stop_reason, outcome.error, outcome.exit_code) == (SessionStopReason.TIME_EXHAUSTED, "", 0)
-    [root_test] = [key for key, request in stage.toolbox.requests.items() if request.purpose is Purpose.BASELINE]
+    [root_test, accuracy] = [
+        key for key, request in stage.toolbox.requests.items() if request.purpose is Purpose.BASELINE
+    ]
+    [score] = stage.toolbox.results[accuracy].accuracy
     assert isinstance(stage.toolbox, LeasingToolbox) and stage.toolbox.leased == []
     baseline = await stage.handle(Role.OBSERVER).baseline()
     assert (baseline.request_ids, baseline.values[GRADED_INTVTY_P50]) == (
@@ -845,6 +849,8 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
     )
     [established] = [row for row in _decisions(stage) if row["reason"] == "baseline established"]
     assert established["detail"]["request_ids"] == [root_test]
+    assert outcome.final.root_accuracy == score.score
+    assert f"- root: GSM8K accuracy {score.score:.3f} in PRELUDE" in stage.layout.report_markdown.read_text()
     observer = stage.handle(Role.OBSERVER)
     profile = await observer.session_profile()
     assert (profile.isl, profile.osl, dict(profile.roofline_ceiling)) == (None, None, {})
@@ -875,8 +881,12 @@ async def test_an_agentx_session_is_judged_on_p50_interactivity_and_validated_at
         "graded_on": GRADED_INTVTY_P50,
     }
     final = [request for request in stage.toolbox.requests.values() if request.purpose is Purpose.FINAL]
-    assert sorted(request.parent_commit for request in final) == sorted((head, c2, await stage.root()))
-    assert {(request.kind, request.concurrency) for request in final} == {(TestKind.TEST, ())}
+    assert sorted((request.parent_commit, request.kind) for request in final) == sorted(
+        [(await stage.root(), TestKind.TEST)]
+        + [(commit, kind) for commit in (head, c2) for kind in (TestKind.TEST, TestKind.ACCURACY)]
+    )
+    assert {request.concurrency for request in final} == {()}
+    assert check.accuracy_passed and check.error_rate_passed and check.accuracy_score is not None
     assert json.loads(stage.layout.manifest.read_text())["metric"] == GRADED_INTVTY_P50
 
 
@@ -1970,7 +1980,7 @@ async def test_explore_ends_the_longest_baseline_test_and_one_close_grace_before
     longest = float(str(baseline["detail"]["longest_test_seconds"]))
     explore_end = float(str(phases["explore"]["detail"]["explore_end"]))
     assert longest > 0
-    assert explore_end == pytest.approx(budget.deadline - longest - budget.close_grace_seconds)
+    assert explore_end == pytest.approx(budget.deadline - longest - budget.close_grace_seconds, abs=1e-6)
     assert explore_end <= float(str(phases["final"]["at"])) < budget.deadline
     assert outcome.final is not None and outcome.final.chosen is not None
     assert "close" in phases and outcome.close is not None
@@ -2221,8 +2231,7 @@ async def test_a_finish_over_a_session_killed_before_its_baseline_ends_with_no_c
     _as_another_pod(layout.pids)
     persisted = persisted_run(root)
     assert persisted.ended is SessionStopReason.KILLED
-    observer = LocalBlackboard(layout.blackboard, Writer(Role.OBSERVER, Role.OBSERVER.value))
-    assert await recorded_baseline(observer) is None, "the rule gate wrote no baseline"
+    assert not baseline_decided(layout)
 
     time = VirtualClock(float(str(left["now"])))
     recovery = Stage(layout, time, HeldRegistry(layout.pids, time), ScriptedCompletion(), [], settings=SETTINGS)
@@ -2243,6 +2252,40 @@ async def test_a_finish_over_a_session_killed_before_its_baseline_ends_with_no_c
     record = await recovery.handle(Role.OBSERVER).record(in_flight)
     assert record.result is None and record.withdrawal_reason == SessionStopReason.KILLED.value
     assert [row["reason"] for row in _decisions(recovery) if row["kind"] == "final"] == [NO_BASELINE]
+
+
+async def test_a_finish_over_an_agentx_session_stopped_in_its_roots_accuracy_test_ends_with_no_candidate(
+    tmp_path: Path,
+) -> None:
+    """The baseline is on the blackboard by then, and nothing says the root is accurate enough to hand on."""
+
+    stage = _stage(tmp_path)
+    stage.settings = replace(SETTINGS, workload=AGENTX)
+
+    class StoppedInRootAccuracy(LeasingToolbox):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            measure = self.executor.run
+
+            async def run(job: Any) -> Any:
+                if job.request.kind is TestKind.ACCURACY:
+                    while not (await stage.handle(Role.OBSERVER).snapshot()).baseline:
+                        await stage.time.sleep(1.0)
+                    stage.signalled_at = stage.time.now()
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    await stage.time.sleep(ONE_TEST_SECONDS)
+                return await measure(job)
+
+            self.executor.run = run  # type: ignore[method-assign]
+
+    stage.toolbox_type = StoppedInRootAccuracy
+    assert (await stage.run()).stop_reason is SessionStopReason.SIGNAL
+    assert (await stage.handle(Role.OBSERVER).snapshot()).baseline is not None
+
+    persisted = persisted_run(stage.layout.root)
+    outcome = await _recovery(stage, persisted.settings).finish(persisted.ended)
+
+    assert (outcome.final, outcome.error) == (None, NO_BASELINE)
 
 
 def _leave_before_final(workspace: Path) -> dict[str, object]:
@@ -2412,6 +2455,25 @@ async def test_a_resume_up_to_the_first_starts_deadline_gives_no_downtime_back(t
     assert read_manifest(stage.layout.manifest) == manifest
     [explore] = [row for row in _decisions(stage) if row["kind"] == "phase" and row["reason"] == "explore"][1:]
     assert explore["detail"]["explore_end"] <= manifest.deadline
+
+
+async def test_a_resumed_session_ends_explore_the_longest_root_test_of_its_baseline_and_one_close_grace_early(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(tmp_path)
+    stage.steps = _signalling(stage)
+    await stage.run()
+    persisted = await asyncio.to_thread(resumable_run, stage.layout.root)
+
+    await _resumed(stage, persisted.settings).resume(persisted.ended)
+
+    deadline = read_manifest(stage.layout.manifest).deadline
+    decisions = _decisions(stage)
+    [baseline] = [row for row in decisions if row["kind"] == "prelude" and row["reason"] == "baseline established"]
+    longest = float(str(baseline["detail"]["longest_test_seconds"]))
+    [_, resumed] = [row for row in decisions if row["kind"] == "phase" and row["reason"] == "explore"]
+    grace = SessionBudget(START, deadline - START).close_grace_seconds  # of the budget the resume extended
+    assert resumed["detail"]["explore_end"] == pytest.approx(deadline - longest - grace, abs=1e-6)
 
 
 async def test_extend_hours_gives_a_session_whose_deadline_passed_before_final_an_explore_and_a_final(
@@ -3771,8 +3833,8 @@ async def test_lost_cards_are_shown_to_the_judge_at_once_and_explore_goes_on(tmp
 
 
 class CardsLostToolbox(LeasingToolbox):
-    """The recording toolbox that, once ``lost`` is set, reports every card of its pool lost for good; a double for a
-    backend whose cards' processes were not provably gone, not a placeholder."""
+    """The recording toolbox that, once ``lost`` is set, reports every card of its pool recorded as lost, so none takes
+    a test; a double for a backend whose cards' processes were not provably gone, not a placeholder."""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

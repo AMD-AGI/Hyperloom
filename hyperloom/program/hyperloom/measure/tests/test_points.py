@@ -821,12 +821,6 @@ def test_an_agentx_point_whose_renderer_drops_a_removal_is_refused(agentx_canoni
         generate_points(env, agentx_canonical, tmp_path / "points")
 
 
-def test_an_agentx_workload_has_no_accuracy_test(agentx_canonical, blobs, tmp_path):
-    with pytest.raises(PointError, match="no accuracy test"):
-        generate_points(environment(blobs, tmp_path), agentx_canonical, tmp_path / "points", accuracy=True)
-    assert not (tmp_path / "points").exists()
-
-
 @pytest.mark.parametrize("name", ["LD_PRELOAD", "PYTHONPATH"])
 def test_an_agentx_launch_variable_a_variant_may_not_set_is_refused_as_on_the_inferencex_path(
     agentx_canonical, blobs, tmp_path, name

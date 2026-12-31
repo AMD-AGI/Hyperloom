@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from hyperloom.common.perf_metric import GRADED_OUTPUT
-from hyperloom.contracts.measurement import Purpose, TestRequest, TestResult
+from hyperloom.contracts.measurement import AccuracyValue, Purpose, TestRequest, TestResult
 from hyperloom.contracts.recipe import ComponentPatches, ConfigDelta, PatchRef, Recipe, RecipeDelta, apply
 from hyperloom.measure.compile import BlobStore
 from hyperloom.recipe_kb.models import RecipeScope
@@ -73,7 +73,7 @@ from hyperloom.specialist.judging import Judging
 from hyperloom.specialist.runtime import RuntimePacing, SessionFactory, SessionStart, SpecialistRuntime
 from hyperloom.tests.scripted import BranchHeads, ScriptedSession, ScriptedSetup
 from hyperloom.toolbox.tests.fake import FakeToolbox, FakeWiring
-from hyperloom.toolbox.tests.fake_model import DEFAULT_BASELINE, FakeToolboxConfig, NoiseModel
+from hyperloom.toolbox.tests.fake_model import DEFAULT_BASELINE, FakeMeasurer, FakeToolboxConfig, NoiseModel
 from hyperloom.toolbox.queue import QueuePolicy
 
 if TYPE_CHECKING:
@@ -268,13 +268,26 @@ class HeldGitRepo(GitExperimentRepo):
 VIRTUAL_POLL_SECONDS = 5.0
 
 
+#: The score :func:`session_gate` asks of an AgentX accuracy test, InferenceX's default.
+ACCURACY_FLOOR = 0.90
+
+
 def session_gate(blackboard: GateBlackboard, toolbox: FakeToolbox, rule: Rule | None = None) -> GateService:
     """The rule gate's session service on ``rule``, by default the InferenceX rule at the conc ``toolbox`` measures a
     test at when its request names none, the workload's; ``blackboard`` writes as the gate."""
 
     (conc,) = toolbox.config.main_concurrency
     judged_on = InferenceXRule(blackboard, conc) if rule is None else rule
-    return GateService(blackboard, toolbox, judged_on, toolbox)
+    return GateService(blackboard, toolbox, judged_on, toolbox, accuracy_floor=ACCURACY_FLOOR)
+
+
+def measure_score(monkeypatch: pytest.MonkeyPatch, score: float) -> None:
+    """Every test that evaluates from here on scores exactly ``score``."""
+
+    def accuracy(_self: FakeMeasurer, request: TestRequest, _rng: object) -> tuple[AccuracyValue, ...]:
+        return (AccuracyValue("gsm8k", "exact_match,strict-match", score),) if request.accuracy else ()
+
+    monkeypatch.setattr(FakeMeasurer, "_accuracy", accuracy)
 
 
 def measure_no_throughput(monkeypatch: pytest.MonkeyPatch) -> None:

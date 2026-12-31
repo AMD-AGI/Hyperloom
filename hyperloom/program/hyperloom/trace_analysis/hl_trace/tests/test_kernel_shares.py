@@ -312,6 +312,14 @@ def test_a_window_whose_all_reduce_waits_on_a_held_up_rank_is_degraded_naming_th
     assert window.shares[AR] > 99.0, "the shares alone would have read as a 99% all-reduce ceiling"
 
 
+def test_a_few_waiting_calls_in_a_long_window_leave_it_its_shares() -> None:
+    """Prompt steps of an AgentX replay: an all-reduce waits now and then, 1 % of their kernel time."""
+    calls = [_event(3_000.0 * i, 4_000.0 if i % 16 == 0 else 10.0, AR) for i in range(96)]
+    work = [_event(3_000.0 * i, 2_900.0, GEMM) for i in range(960)]
+
+    assert stalled_collective(calls) and stalled_collective(calls + work) == ""
+
+
 def test_the_same_window_with_its_all_reduces_at_their_usual_length_is_not_degraded() -> None:
     assert kernel_window(_decode_steps(stall_us=10.0), list).degraded_reason == ""
 

@@ -62,7 +62,7 @@ from inference_suite.contracts.base_launch import LaunchQuery
 from inference_suite.framework_probe import FrameworkProbeError, native_executable, native_help
 from inference_suite.parser_check import HelpOption, help_options
 from inference_suite.load.dataset_client import read_prompts
-from inference_suite.golden_lookup import GoldenLookupError, candidate_golden
+from inference_suite.golden_lookup import GoldenLookupError, candidate_golden, gsm8k_floor
 from inference_suite.load.fixed import (
     ClientPass,
     ClientTarget,
@@ -140,6 +140,7 @@ __all__ = [
     "fetch_response",
     "fetch_sources",
     "find_profile_export",
+    "gsm8k_floor",
     "help_options",
     "inferencex_root",
     "manifest_sha256",

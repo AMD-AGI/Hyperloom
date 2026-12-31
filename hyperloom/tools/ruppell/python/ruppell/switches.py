@@ -32,7 +32,14 @@ ON_WORDS = ("true", "yes", "on")
 OFF_WORDS = ("false", "no", "off", "none")
 
 #: Read as `== "1"`: anything else leaves the switch off.
-ON_IS_1 = ("RUPPELL_VLLM", "RUPPELL_SGLANG", "RUPPELL_DLRM", "RUPPELL_FAIL_OPEN", "RUPPELL_ALLOW_UNTESTED")
+ON_IS_1 = (
+    "RUPPELL_VLLM",
+    "RUPPELL_SGLANG",
+    "RUPPELL_DLRM",
+    "RUPPELL_FAIL_OPEN",
+    "RUPPELL_ALLOW_UNTESTED",
+    "RUPPELL_TORCH_PROFILER",
+)
 #: Read as off when "0" (by the tool also when "none"): anything else leaves the switch on.
 OFF_IS_0 = (
     "RUPPELL_DISPATCH",
@@ -147,6 +154,7 @@ KNOWN = frozenset(
         "RUPPELL_TOOL_STR",
         "RUPPELL_TOOL_STR2",
         "RUPPELL_TOOL_VERSION",
+        "RUPPELL_TORCH_PROFILER",
         "RUPPELL_TRACEBACK",
         "RUPPELL_TRACE_API_SERVER",
         "RUPPELL_TUNING",

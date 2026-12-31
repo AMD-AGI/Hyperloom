@@ -13,7 +13,8 @@ logs, so the reason is where it reads that line. The classes drive different fol
   (:data:`CANDIDATE_CODE_ERROR`), the server or the suite refused its own command line, it did not become ready
   within its boot limit, or it stayed up and reports it could not prepare the model (``server_model_failed``, when no
   signature in the logs names another cause); record a negative result;
-* ``unclear``: non-zero with no known signature, a stalled server, or a timeout; rerun once in a fresh sandbox. The
+* ``unclear``: non-zero with no known signature, a stalled server, a boot a GPU fault ended (the card's or the
+  candidate's: ``server_gpu_fault``), or a timeout; rerun once in a fresh sandbox. The
   reason still names what the log says (a refused evaluation request, a Python exception) when it says anything. A
   profile's server that stalled with its profile window open is no candidate's doing: :data:`PROFILER_HUNG`, ``infra``;
   nor is one that left the window's close unanswered while its replay client failed: :data:`PROFILER_STOP_TIMED_OUT`,
@@ -191,6 +192,7 @@ PROFILER_SNAPSHOT_FAILED = "profiler_snapshot_failed"
 #: (``hyperloom.toolbox.attempts`` ends the test with it at once). The reason is ``<this>: <the server log's
 #: last line>`` when the log has one. A stall before the window opened, or after it closed, stays ``server_stalled``, and
 #: so does one whose only sign is an unanswered ``/start_profile``: the window sends it whatever the server is doing.
+#: Under ruppell, which records the start-up as well, a server not ready in time is the profiler's too.
 PROFILER_HUNG = "profiler_hung"
 
 #: The replay client of a profile round failed (``FailedStep.CLIENT_FAILED``) while the window's closing
@@ -277,6 +279,10 @@ PORT_IN_USE_REASON = "port_in_use"
 SERVER_BOOT_TIMEOUT_REASON = "server_boot_timeout"
 #: The server went quiet while serving (``FailedStep.SERVER_STALLED``): a hang or a slow candidate end alike.
 SERVER_STALLED_REASON = "server_stalled"
+#: A GPU fault ended the server's boot (``FailedStep.SERVER_GPU_FAULT``): a faulty card and a candidate's kernel end
+#: alike, and only a rerun on another node tells them apart. The reason is ``<this>: <the round's failure detail>``,
+#: which quotes the line that reports the fault.
+SERVER_GPU_FAULT_REASON = FailedStep.SERVER_GPU_FAULT.value
 #: The server stayed up and reports it could not prepare the candidate's model (``FailedStep.SERVER_MODEL_FAILED``).
 SERVER_MODEL_FAILED_REASON = FailedStep.SERVER_MODEL_FAILED.value
 #: The serving interpreter could not report its framework (``FailedStep.FRAMEWORK_VERSION_UNKNOWN``) in a test that
@@ -295,6 +301,7 @@ _FAILED_STEP_VERDICTS: dict[FailedStep, tuple[FailureClass, str]] = {
     FailedStep.GPUS_UNAVAILABLE: (FailureClass.INFRA, HOST_GPUS_UNAVAILABLE),
     FailedStep.SERVER_SILENT_BEFORE_READY: (FailureClass.INFRA, HUNG_BEFORE_READY),
     FailedStep.TEARDOWN_INCOMPLETE: (FailureClass.INFRA, FailedStep.TEARDOWN_INCOMPLETE.value),
+    FailedStep.SERVER_GPU_FAULT: (FailureClass.UNCLEAR, SERVER_GPU_FAULT_REASON),
     FailedStep.SERVER_STALLED: (FailureClass.UNCLEAR, SERVER_STALLED_REASON),
     FailedStep.PROFILE_REFUSED: (FailureClass.INFRA, PROFILE_REFUSED),
 }
@@ -304,6 +311,7 @@ _DETAILED_STEPS = frozenset(
         FailedStep.FLAG_UNKNOWN,
         FailedStep.GOLDEN_OWNED_TOUCHED,
         FailedStep.PINNED_ARG_CHANGED,
+        FailedStep.SERVER_GPU_FAULT,
         FailedStep.PROFILE_REFUSED,
     }
 )
@@ -336,6 +344,7 @@ _DECISIVE_REASONS = frozenset(
         LM_EVAL_BAD_REQUEST_REASON,
         PYTHON_EXCEPTION_REASON,
         SERVER_BOOT_TIMEOUT_REASON,
+        SERVER_GPU_FAULT_REASON,
         AGENTX_CONTEXT_OVERFLOW,
         CANDIDATE_CODE_ERROR,
         FailedStep.PINNED_ARG_CHANGED.value,
@@ -417,6 +426,7 @@ class FailureEvidence:
     unrun: str = ""
     framework_changed: bool = False
     patched_sources: frozenset[str] = frozenset()
+    traced_boot: bool = False  # whether the profiler recorded the server's start-up
 
 
 def classify_test_failure(
@@ -463,6 +473,8 @@ def classify_test_failure(
         return named
     if returncode == SERVER_BOOT_TIMEOUT_RC or step is FailedStep.SERVER_BOOT_TIMEOUT:
         detail = evidence.detail
+        if evidence.traced_boot:
+            return _infra(f"{PROFILER_HUNG}: {detail}")
         return _candidate(f"{SERVER_BOOT_TIMEOUT_REASON}: {detail}" if detail else SERVER_BOOT_TIMEOUT_REASON)
     return _from_unnamed_logs(text, evidence.unrun, reported)
 

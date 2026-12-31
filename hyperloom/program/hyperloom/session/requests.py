@@ -4,10 +4,10 @@
 """The tests the scheduling side itself issues, all on the integration branch, and waiting for their outcome.
 
 PRELUDE's baseline, the integrator's merge tests and FINAL's validation differ only in what they measure, from which
-commit and why; :func:`integration_test_request` builds each one the same way. Whether a test runs the eval is the
-toolbox's call: it adds the accuracy rounds the session's rule reads from every session measurement. The integrator
-and FINAL check a commit the same way too: :class:`SessionChecks` measures it, judges the measurement and runs the
-regression set on it.
+commit and why; :func:`integration_test_request` builds each one the same way. An accuracy test runs the eval; whether
+another test does is the toolbox's call: it adds the accuracy rounds the session's rule reads from every session
+measurement. The integrator and FINAL check a commit the same way too: :class:`SessionChecks` measures it, judges the
+measurement and runs the regression set on it.
 """
 
 from __future__ import annotations
@@ -54,6 +54,7 @@ def integration_test_request(
         branch_id=INTEGRATION_BRANCH,
         parent_commit=parent_commit,
         delta=delta,
+        accuracy=kind is TestKind.ACCURACY,
         concurrency=concurrency,
     )
 

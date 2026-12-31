@@ -8,7 +8,7 @@ The full limitations, with their evidence: [`limitations.md`](limitations.md).
 - **Scope attribution.** Every kernel, eager or replayed from a graph, gets the scope that launched
   it: module path, op, shape.
 - **Graph replays joined to their capture.**
-  - **By position,** multi-stream graphs included (the runtime's depth-first order).
+  - **By position,** multi-stream graphs included (the runtime's depth-first order, or the classic executor's, level by level).
   - **Checked:** each replayed kernel is matched to its captured launch by name. A replay that fits no
     order is refused, with the reason.
 - **Steps on the GPU timeline.** A marker kernel marks each step boundary, and kernels are assigned
@@ -40,7 +40,7 @@ The full limitations, with their evidence: [`limitations.md`](limitations.md).
   - vLLM's v2 model runner, with graphs or the compiled path (`-O2`). Steps are annotated in vLLM's own format.
     The tool stays out of the API server (`RUPPELL_TRACE_API_SERVER=1` traces it);
   - SGLang's scheduler and model runner (`RUPPELL_SGLANG=1`), with its CUDA graphs and breakable prefill
-    graphs, target and drafter apart (pinned to v0.5.22);
+    graphs, target and drafter apart (v0.5.22 to v1.0.1);
   - DLRM on TorchRec;
   - `torch.compile`'d programs (Inductor): a scope per `record_function` region and per call of a compiled
     program; after the run, `python -m ruppell.adapters.inductor.join RUN` gives each kernel its op.
@@ -64,7 +64,7 @@ The full limitations, with their evidence: [`limitations.md`](limitations.md).
   - a whole-run viewer, across ranks and runs. It shows each kernel's op
     and inputs, a replay's ops at capture, and device activity rows.
 - **A built-in check (the witness):** against `rocprofv3` in the same process.
-- **Platform:** ROCm on MI350X and MI355X (ROCm 7.0.2 to 7.2.4, and 10.0.0).
+- **Platform:** ROCm on MI300X, MI350X and MI355X (ROCm 7.0.2 to 7.2.4, 10.0.0 and 10.1.0).
 
 ## Limitations
 

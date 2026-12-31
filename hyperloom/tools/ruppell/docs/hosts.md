@@ -70,8 +70,17 @@ environment `run` gives a command with the one `env` describes, variable for var
   - **`ruppell run` declares them by itself** when an adapter's switch is in its environment. `env` does so
     only with `--plugins`: a host may have ruppell installed in the server's Python, or declare the plugins
     its own way. Declared twice, a plugin still registers once.
+- **`RUPPELL_TORCH_PROFILER=1`: the server's own profile control drives ruppell.** The adapters put a class of their own
+  in the place of `torch.profiler.profile`, which vLLM and SGLang make when their window opens.
+  - **What a host does:** what it does for a PyTorch profile: `--profiler-config.*` or `/start_profile`'s body, then the
+    trace files where the server was told to put them, one a rank. They are written before the server goes on.
+  - **What is recorded:** the start-up, then only the window's steps. A step that did not begin and end in the window is
+    left out: under SGLang, the one in whose launch a `start_step` window opens.
+  - **SGLang's `--enable-profile-cuda-graph` must be off:** it runs the PyTorch profiler over the captures.
+  - **An adapter that does not match the framework** ends the process with a line that says why, and leaves
+    `adapter_not_active-<host>-<pid>.json` in the run directory. So does vLLM's v1 model runner, which has no hooks.
 - **The start-up hook** (`python/ruppell/_rocm_early`, first on `PYTHONPATH` on ROCm) chains to the next
-  `sitecustomize` after its own place. A host's own hook may stand before or after it, and each runs once.
+  `sitecustomize` after its own place, under that name. A host's own hook may stand before or after it, and each runs once.
 - **Stop the server with SIGTERM.** The SGLang adapter flushes its records in
   `Scheduler.release_host_resources`, which SGLang reaches on SIGTERM to the server.
   - **A SIGTERM to the whole process group** also signals each scheduler, which SGLang leaves no handler
@@ -85,10 +94,10 @@ environment `run` gives a command with the one `env` describes, variable for var
 ## Failing safe
 
 - **`supported`:** `true` when the platform is one ruppell has been run on (`versions.RUN_ON`: ROCm 7.0.2
-  to 7.2.4 and 10.0.0 on MI350X and MI355X), `false` outside it, and `null` when the
+  to 7.2.4, 10.0.0 and 10.1.0 on MI300X, MI350X and MI355X), `false` outside it, and `null` when the
   version is not known before launch.
   - **`supported.run_on`** names the ranges (`ranges`, each with `from` and `to`, ends included) and the
-    releases run inside them. ROCm 10.0.0 is one release: nothing later in ROCm 10 has been run.
+    releases run inside them. Nothing later than 10.1.0 in ROCm 10 has been run, nor a release between the two.
   - **Outside it, somebody confirms before anything is traced.** `ruppell run` and `ruppell env` always say
     that the version is one ruppell has not been run on. On a terminal they ask, and wait for the answer.
     - **`--allow-untested`, or `RUPPELL_ALLOW_UNTESTED=1` in the launch's environment,** skips the
@@ -118,8 +127,9 @@ environment `run` gives a command with the one `env` describes, variable for var
     nothing.
   - **The default refuses,** so a traced run never silently turns untraced. Use it only where a host's
     own record says the attempt ran untraced.
-- **An adapter that does not attach** (the framework moved a method it wraps) never fails the server, with or
-  without that switch.
+- **An adapter that does not attach** (the framework moved a method it wraps) does not fail the server, with or
+  without that switch, unless the server's own profile control drives ruppell (`RUPPELL_TORCH_PROFILER=1`, above):
+  then it ends the process, as nobody would take the profile.
   - **What you see:** a line with `NOT active` in the process's stderr, naming the method and what differs.
   - **What it does:** the process runs with no steps and no scopes, and with its kernel records switched off,
     so it does not pay for records no analysis can use. The runtime's API calls are still recorded.

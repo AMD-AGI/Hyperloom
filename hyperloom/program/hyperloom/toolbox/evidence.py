@@ -146,7 +146,7 @@ def card_warnings(state: str, reason: str | None) -> tuple[str, ...]:
 def nonfatal_warnings(
     rounds: Iterable[RoundOutcome], card_state: str, card_reason: str | None, notes: Iterable[str]
 ) -> tuple[str, ...]:
-    """The warnings a succeeded result lists: those ``run_grid`` wrote for its rounds, in round order and as written,
+    """The warnings a result lists: those ``run_grid`` wrote for its rounds, in round order and as written,
     the one its signed card occupancy asks for, and its runner's signed ``notes``."""
     written = (warning for r in rounds for warning in r.nonfatal_warnings)
     return (*written, *card_warnings(card_state, card_reason), *notes)
@@ -246,13 +246,11 @@ def _unlike_repro(result: TestResult, manifest: ResultManifest, landed: Path) ->
 
 
 def _unlike_warnings(result: TestResult, derived: Reverified) -> str | None:
-    """The warning list of ``result`` when it is not the bundle's, as the field's name and both: a result that did not
-    succeed records none, any other the list a result is made with, whatever kind of test it was."""
-    held: tuple[str, ...] = ()
-    if result.validity is Validity.SUCCEEDED:
-        occupancy = derived.manifest.runner.card_occupancy
-        state, reason = (occupancy.state, occupancy.reason) if occupancy else ("", None)
-        held = nonfatal_warnings(derived.rounds, state, reason, derived.manifest.notes)
+    """The warning list of ``result`` when it is not the bundle's, as the field's name and both: the list a result is
+    made with, whatever kind of test it was and however it ended."""
+    occupancy = derived.manifest.runner.card_occupancy
+    state, reason = (occupancy.state, occupancy.reason) if occupancy else ("", None)
+    held = nonfatal_warnings(derived.rounds, state, reason, derived.manifest.notes)
     if result.nonfatal_warnings != held:
         return f"nonfatal_warnings: recorded {list(result.nonfatal_warnings)!r}, the bundle has {list(held)!r}"
     return None

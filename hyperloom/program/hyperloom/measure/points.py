@@ -6,7 +6,7 @@
 A point is the canonical measurement configuration with the recipe's launch settings, the concurrency level and the
 ``RUN_EVAL`` switch the request names, rendered by ``materialize_benchmark_config``. An AgentX canonical
 (``benchmark.agentx`` enabled) is rendered as that function renders one: the launch goes into
-``agentx.launch_overrides``, the concurrency into ``benchmark.envs.CONC``, and there is no evaluation round. The
+``agentx.launch_overrides``, the concurrency into ``benchmark.envs.CONC``, and a point replays or evaluates. The
 result is read back and held to the request before it is handed out: a launch variable the renderer dropped, a
 ``RUN_EVAL`` or concurrency that is not the requested one, or a surface that differs from the canonical one refuses
 the request instead of measuring something else.
@@ -29,6 +29,7 @@ from hyperloom_common.io import atomic_write_text
 from hyperloom.common.outside_facts import (
     ENV_CONC,
     ENV_EP,
+    ENV_EVAL_ONLY,
     ENV_ISL,
     ENV_MAX_MODEL_LEN,
     ENV_OSL,
@@ -152,18 +153,22 @@ def _render(canonical: CanonicalMeasurement, out_dir: Path, name: str, **overrid
     """The base configuration rendered by ``materialize_benchmark_config``, at the ``CONC`` the pins name.
 
     An AgentX benchmark carries its concurrency in ``benchmark.envs``, not in the server environment the pins feed, so
-    ``CONC`` is taken out of them and written there. The AgentX materializer hands every variable it is given to the
-    server, so the variables are held to the allowlist the InferenceX renderer applies first; one that does not pass
-    is missing from the point, and :func:`_check_launch_present` refuses it. ``inferencex_path`` names the InferenceX
+    ``CONC`` is taken out of them and written there, and so is a ``RUN_EVAL`` that is on, with ``EVAL_ONLY`` beside it.
+    The AgentX materializer hands every variable it is given to the server, so the variables are held to the allowlist
+    the InferenceX renderer applies first; one that does not pass is missing from the point, and
+    :func:`_check_launch_present` refuses it. ``inferencex_path`` names the InferenceX
     checkout the point runs from; the renderer reads it from ``INFERENCEX_PATH`` alone, so it is written over that.
     """
 
     options = {**canonical.materialize, **overrides, "out_name": name}
     inferencex = str(options.pop("inferencex_path", None) or "").strip()
-    concurrency = None
+    workload: dict[str, Any] = {}
     if canonical.agentx:
         pins = dict(options.get("extra_envs") or {})
-        concurrency = pins.pop(ENV_CONC)
+        workload[ENV_CONC] = int(pins.pop(ENV_CONC))
+        evaluation = pins.pop(ENV_RUN_EVAL, _NO_EVALUATION)
+        if evaluation != _NO_EVALUATION:
+            workload.update({ENV_RUN_EVAL: evaluation, ENV_EVAL_ONLY: evaluation})
         options["extra_envs"], _ = filter_untrusted_env_mapping(pins, allow_predicate=is_allowed_variant_env_key)
     try:
         path = materialize_benchmark_config(canonical.config_path, out_dir, **_materialize_args(options))
@@ -171,11 +176,10 @@ def _render(canonical: CanonicalMeasurement, out_dir: Path, name: str, **overrid
         raise PointError(str(exc)) from exc
     with path.open(encoding=_UTF8) as handle:
         config = yaml.safe_load(handle) or {}
-    if concurrency is not None:
-        config["benchmark"]["envs"][ENV_CONC] = int(concurrency)
+    config["benchmark"]["envs"].update(workload)
     if inferencex:
         config["benchmark"]["inferencex_path"] = inferencex
-    if concurrency is not None or inferencex:
+    if workload or inferencex:
         atomic_write_text(path, yaml.safe_dump(config, sort_keys=False), options=shared_options(config))
     return config
 
@@ -218,7 +222,7 @@ def default_canonical(
 
     ``materialize`` names the workload ``shape`` the session runs at, with the rest of what the base is rendered with.
     The evaluation settings are part of the surface, so an InferenceX canonical is rendered with ``RUN_EVAL`` on; an
-    AgentX one has no evaluation round, and the round library refuses it.
+    AgentX one replays and evaluates nothing.
     """
 
     base = config_path or default_baseline_config()
@@ -405,11 +409,9 @@ def generate_points(
     Raises :class:`~hyperloom.measure.surface.SurfaceViolation` when the recipe or the rendered point changes the
     measurement surface, :class:`PointError` when the rendered point does not carry the recipe's launch settings, and
     :class:`~hyperloom.measure.eval_context.EvalContextError` when an accuracy point's launch serves less context than
-    its evaluation runs in.
+    its evaluation runs in; an AgentX one's evaluation takes its context from the launch itself.
     """
 
-    if accuracy and canonical.agentx:
-        raise PointError("an AgentX workload has no accuracy test: its report's valid_measurement is its check")
     launch = _recipe_launch(environment, canonical)
     out_dir.mkdir(parents=True, exist_ok=True)
     points = []
@@ -434,7 +436,7 @@ def generate_points(
                 raise PointError(
                     f"HAL profiling is reserved for profile tests, not the measured launch: {hal[0]} is set"
                 )
-        if accuracy:
+        if accuracy and not canonical.agentx:
             envs, carried = launch_carriers(config)
             check_eval_context(envs, carried or "")
         points.append(out_dir / name)
@@ -460,7 +462,7 @@ def _profile_canonical(canonical: CanonicalMeasurement) -> CanonicalMeasurement:
     return CanonicalMeasurement(path, canonical.surface, canonical.primary_concurrency, canonical.materialize)
 
 
-#: The serving steps an AgentX profile captures when its point names no count: half the default (256) that
+#: The steps an AgentX profile captures with the PyTorch profiler when its point names no count: half the default (256)
 #: :func:`~hyperloom.rounds.agentx_point.enable_profile` fills in, because a large multi-GPU MoE point can otherwise
 #: write more trace than a result may carry.
 AGENTX_PROFILE_STEPS = 128
@@ -563,6 +565,8 @@ def accept_measurement(
     environment = compiler.compile(parent_recipe, request.delta)
     if request.kind is TestKind.PROFILE:
         return AcceptedMeasurement(environment, generate_profile_point(environment, canonical, out_dir))
+    if request.accuracy and canonical.agentx and request.kind is not TestKind.ACCURACY:
+        raise PointError("an AgentX replay carries no evaluation: leave accuracy out, an accuracy test runs it alone")
     points = generate_points(
         environment, canonical, out_dir, concurrency=request.concurrency, accuracy=request.accuracy
     )

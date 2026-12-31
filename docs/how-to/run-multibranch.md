@@ -408,9 +408,11 @@ hyperloom run --model /models/DeepSeek-V4-Pro --framework sglang --precision fp4
 
 Run it inside the serving image. Request lengths come from the trace, so `--isl` and `--osl` are refused and the
 server serves the model's own context window. `--conc` is required and fixed for the session: start another session
-for another concurrency. Each test replays the trace window `--agentx-duration-sec` names and is graded on
-`--agentx-objective` (see [Options of `run`](#options-of-run)). The base launch is `--reference-script`'s, else an
-AgentX recipe's (see [Base launch](../reference/inference-suite.md#base-launch)); a model no source serves is refused
+for another concurrency. A test replays the trace window `--agentx-duration-sec` names and is graded on
+`--agentx-objective` (see [Options of `run`](#options-of-run)); only an accuracy test, of the root in PRELUDE and of a
+candidate in FINAL, runs GSM8K instead (see [FINAL](../conceptual/optimization-loop.md#final)). The base launch is
+`--reference-script`'s, else an AgentX recipe's (see
+[Base launch](../reference/inference-suite.md#base-launch)); a model no source serves is refused
 before anything is created. Quantize a checkpoint before the session (see
 [Quantize a model with AMD Quark](quantization-quark.md)).
 
@@ -426,12 +428,16 @@ hyperloom run --model /models/NewModel --framework sglang \
     --reference-script /runs/newmodel-enablement/handover/base_launch.json
 ```
 
-It measures the baseline once. A baseline that serves and meets the accuracy floor a session's PRELUDE holds its own
-to (0.5) is handed over as it is. Otherwise it repairs one round at a time: it classifies where the boot stopped,
+It measures the baseline once. A baseline that serves and meets the accuracy floor is handed over as it is. Otherwise
+it repairs one round at a time: it classifies where the boot stopped,
 gives one specialist session the mandate for that failure, takes what the session delivers, tests it and keeps the
 change when the combo then serves and meets the floor (the repair ends) or stops at a deeper failure (the next round
 starts there). A round that does neither is dropped, and eight dropped rounds in a row end the repair. The specialist
 has no GPU: the round's test is what tries its change.
+
+The floor is the score a session's PRELUDE holds its own baseline to (0.5). On AgentX enablement runs no GSM8K, and the
+floor is a request error rate of at most 10%: it hands an AgentX root whose GSM8K score is below the one a session
+asks over as it is, and does not help it.
 
 - **What a round can deliver:** server flags and environment variables, source patches to the framework and aiter as
   installed, package or tool installs (`setup_commands`, run for the specialist before the test, each held to an
@@ -666,8 +672,9 @@ times.
   before `run` creates the session directory and before `run --resume`, `final-only` or `conc-sweep` change anything
   in theirs.
 - **Not held to the budget:** the concurrency sweeps (FINAL's around `--conc` and the one after CLOSE), profile and
-  repro tests, warmup rounds, and an `agentx` candidate its checkpoint stopped, which is regressed without a full
-  measurement. A `conc-sweep` of a session that sets a budget is still refused where power cannot be sampled.
+  repro tests, AgentX accuracy tests, warmup rounds, and an `agentx` candidate its checkpoint stopped, which is
+  regressed without a full measurement. A `conc-sweep` of a session that sets a budget is still refused where power
+  cannot be sampled.
 - **What is recorded:** the budget is kept in `MB-manifest.json` (`settings.workload.power_budget`: `total_w` and
   `per_gpu_w`, `null` for a ceiling not set), so a resumed session and a `final-only` judge by it, and `run
   --resume` takes neither option. The two round metrics are in every test's record, on the blackboard and in
@@ -988,8 +995,9 @@ esac
   ended sooner of itself (its own time, a stop of the judge) gives a merge the time of one test only where that test
   ends by that same moment, and gives up a merge still in its regression set five seconds before it: FINAL then
   reads the integration head without that merge. FINAL starts no step of its validation that would end later than that
-  moment. A step is priced in tests as long as the session's longest root test: the reproduction is one, the
-  cold start of the root one, the sweep one for each of its concurrencies, the regression set one for every run it has still to make. An AgentX reproduction
+  moment. A step is priced in tests as long as the session's longest root test: the reproduction is one, the cold start
+  of the root one, the sweep one for each of its concurrencies, the regression set one for every run it has still to
+  make; an AgentX candidate's accuracy test is priced as long as the root's took in PRELUDE. An AgentX reproduction
   that needs a third test checks the window again before starting it. If it does not fit, FINAL keeps the first two
   and leaves the third: the next leg on the same node, against the same record, runs that test alone. The steps
   share the toolbox's queue, so a step starts only when it and every step started before it would have ended by then,
@@ -1053,7 +1061,8 @@ esac
 - **The next leg** is a `run --resume` with its own `HYPERLOOM_LEG_UNTIL` and names. It goes on where the session
   stood: EXPLORE again when the hand-over was in EXPLORE, with new branches from the integration head, FINAL alone when
   EXPLORE had ended. That FINAL carries the same validation on from the steps that ended, on the same node, and runs
-  only the third test of an AgentX reproduction whose first two disagreed; on another node the tests are run again.
+  only the third test of an AgentX reproduction whose first two disagreed; on another node the tests are run again,
+  except an AgentX accuracy test.
   The deadline moves by the time the session was down, as at any resume, so the wait between two legs is not spent:
   `--extend-hours` is allowed and is only for giving the session more time than
   `--max-hours` gave it. A session has as many legs as its time takes. The GPU hours EXPLORE has under
@@ -1065,13 +1074,13 @@ esac
   job, until the command exits with another code (with the reason `review_awaited`, get the decision first). That
   holds for a chain to the end of its sweep. A leg that failed, or whose stop left a process or a test behind, exits
   1: stop the chain.
-- **The first leg must be long enough for PRELUDE.** The next leg takes the session up from the baseline PRELUDE
-  recorded. A leg whose time is over before the baseline is recorded, a time already past included, hands nothing
-  over: the command exits 1 and not 75, with `stop_reason` `leg_time_exhausted`, `outcome.status` `failed`, and a
-  report whose `error` says that the leg's time was over before PRELUDE recorded the baseline. Start a new session
-  with a longer first leg. A resume of this one is refused, exit 2: `recorded no baseline to resume from; start a
-  new session`, or, when the leg was over before PRELUDE had committed the root, `committed no root, so FINAL has
-  nothing to validate`.
+- **The first leg must be long enough for PRELUDE**, on AgentX with the root's accuracy test. The next leg takes the
+  session up from the baseline PRELUDE recorded. A leg whose time is over before the baseline is recorded, a time
+  already past included, hands nothing over: the command exits 1 and not 75, with `stop_reason` `leg_time_exhausted`,
+  `outcome.status` `failed`, and a report whose `error` says that the leg's time was over before PRELUDE recorded the
+  baseline. Start a new session with a longer first leg. A resume of this one is refused, exit 2: `recorded no baseline
+  to resume from; start a new session`, or, when the leg was over before PRELUDE had committed the root, `committed no
+  root, so FINAL has nothing to validate`.
 - **A leg must have more time than its start and CLOSE take.** In a leg told a time already past, or one no longer than
   the CLOSE grace, no phase runs, and the next leg like it would run none either. It exits 1 and not 75, with
   `stop_reason` `leg_time_exhausted` and `outcome.status` `failed`, and the report's `error` says how many minutes a leg

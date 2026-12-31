@@ -491,7 +491,8 @@ def _execute(ctx: _Context, call: TestCall):
     with own_tmpdir(call, ctx.environ), ctx.cards.watching(lambda: end.cancel(reason=FOREIGN_PROCESS_ON_CARD)):
         try:
             return LocalMeasurementBackend().run_test(call), False
-        except subprocess.TimeoutExpired:
+        except subprocess.TimeoutExpired as expired:
+            ctx.notes.extend(getattr(expired, "notes", ()))
             return None, True
         except TestCallRefused as exc:
             raise RunnerFailure(SPEC_REJECTED, str(exc)) from exc

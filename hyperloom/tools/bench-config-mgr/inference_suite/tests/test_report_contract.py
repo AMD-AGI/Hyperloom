@@ -179,6 +179,7 @@ def test_failed_step_is_a_closed_list() -> None:
         "gpus_unavailable",
         "server_exited_before_ready",
         "server_model_failed",
+        "server_gpu_fault",
         "server_silent_before_ready",
         "server_boot_timeout",
         "server_stalled",
@@ -275,6 +276,9 @@ def test_a_report_of_the_current_schema_states_whether_the_replay_read_its_datas
     document = _agentx_document()
     assert document["schema"] == REPORT_SCHEMA == "inference-suite-report/4"
     assert Report.from_document(document).agentx.dataset_cache_hit is False
+    document["agentx"]["dataset_cache_hit"] = "yes"
+    with pytest.raises(ReportError, match="dataset_cache_hit"):
+        Report.from_document(document)
     del document["agentx"]["dataset_cache_hit"]
     with pytest.raises(ReportError, match="missing dataset_cache_hit"):
         Report.from_document(document)

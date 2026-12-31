@@ -82,8 +82,9 @@ cards they measure on.
   new `schema_version`. The journal's `sent` line no longer carries `jit_offered`. A runner refused for a `csrc` patch
   without `HYPERLOOM_JIT_CACHE` now says only that the variable is not set.
 
-Beyond the above, nothing changes for a local `hyperloom run`, `run --resume`, `final-only`, `conc-sweep` or
-`enablement`. The Python
+Beyond the above and the reason of the `environment_changed` event of lost cards (see
+[Lost cards](#recommended-session-report-fields-and-files-that-changed)), nothing changes for a local `hyperloom run`,
+`run --resume`, `final-only`, `conc-sweep` or `enablement`. The Python
 modules that leave are listed in [Python names removed or moved](#required-python-names-removed-or-moved).
 
 ### Required: the Experience KB is removed
@@ -163,7 +164,9 @@ constants, whether or not an RSI archive is configured.
 * A session that would have drawn a challenger (about half of those under the default `--playbook auto` while the pool
   held a playbook on trial), and a session whose archive had crowned a champion other than H0, now plays H0. A session
   that played H0 plays the same rules; their wording and placement in the judge's prompt change, so the `judge_prompt`
-  and `scheduling` versions in `policy_versions` change.
+  version in `policy_versions` changes, and the numbers the playbook held join the scheduling policy
+  (`MB_FAILED_OP_LIMIT`, `MB_CRASHED_OUT_FACTOR`, `MB_PROBATION_SHARE` and `MB_PROBATION_TESTS`), so the `scheduling`
+  version changes.
 * CLOSE makes no LLM call for a playbook and writes no playbook, nor a playbook's trial or standing. The `playbooks/`
   folder beside an
   RSI archive is no longer read or written and may be deleted.
@@ -352,6 +355,12 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 | `ENABLEMENT_*` constants and `build_enablement_ladder_book` of `hyperloom.enablement.bringup.mandate`; `build_mandate(source_context=...)` | removed; the methodology ships as `mandate.md` |
 | `AUTO_RECOVER`, `AUTO_FAIL`, `ASK`, `ASK_RETRYABLE`, `MUST_HAVE_RECOVERS_THAT_FAIL_WITHOUT_ARTIFACT`, `classify_attempt`, `classify_unfinished_attempt`, `derive_status`, `runner.attempt_ended` (`hyperloom.agents.quantization`) | removed |
 | `RunSettings.judge_interval_seconds`, `RunSettings.playbook`, `PlaybookMode` | removed |
+| `env` of `hyperloom_common.env.env_int` and `env_float` | removed; both read `os.environ` |
+| `ids` of `hyperloom.blackboard.learning_search.first_shown` | removed; it reads the past sessions' ids (`PAST`). A call without `ids`, which read this session's ids (`HERE`) in 1.3.0, now reads the past ones, with no error |
+| `what` of `hyperloom.blackboard.rsi.lessons.published_records` | removed; a record that cannot be read is skipped with a warning that names it a lesson record |
+| `share` of `hyperloom.blackboard.rsi.frontier.drawn_for_probation` | removed; the draw's chance is `PROBATION_SHARE` |
+| `get_openai_client`, `get_anthropic_client`, `chat_completion`, `anthropic_messages` (`hyperloom_common.llm.llm_config`) | removed; `get_async_openai_client`, `get_async_anthropic_client`, `achat_completion` and `aanthropic_messages` stay |
+| `hyperloom_common.secret_values.find_secret_value` | removed; `is_secret_value` and `redact_secret_values` stay |
 | `StopRule`, `StallBar` (`hyperloom.blackboard.rsi.frontier`) | removed; `stall_evidence` and `score_branch` take the round's stop bar as an `int`, `probation_event` takes no rule, and the probation share and length are the constants `PROBATION_SHARE` and `PROBATION_TESTS` |
 | `hyperloom.rounds.suite.held_test`; `GridLaunch.held`, `.port`, `.ready_server_log`, `.measured_cold`, `.caller_holds_server`, `.discards_a_warmup` (`hyperloom.rounds.grid.grid_runner`); `GridRound.held`, `.port` and `WARMUP_ROUND_DIR` (`hyperloom.rounds.grid.grid_base`); `SuiteRound.evaluates`, `.port` (`hyperloom.rounds.suite.rounds`); the `slot` argument of `hyperloom.rounds.workload.launch_evidence.build_launch_evidence` | removed; `run_grid` runs a variant as one round. A test's warm-up stays a round of its own, in the slot `variant_00_warmup` |
 | `ensure_inferencex`, `fill_inferencex_store`, `INFERENCEX_STORE`, `TOOL_CHECKOUTS_DIR` (`hyperloom.measure.runner.tools`); `host_tool_repos`, `HOST_TOOL_REPO_ENVS` (`hyperloom.toolbox.local_hosted`); `inference_suite.staged_inferencex_commit` | removed; `inference_suite.inferencex_root` is the InferenceX of a staging |
@@ -493,6 +502,24 @@ nobody decides, EXPLORE ends with no change of the engine's. Do one of two thing
 
 A checkout of Hyperloom used without an install declares no adapter: there a model onboards the engine as before.
 
+### Required: a second tracer declared as an entry point is no longer asked
+
+Profiles of vLLM and SGLang are now taken with ruppell, which ships with Hyperloom and names the module of a replayed
+kernel too, and with the PyTorch profiler where ruppell cannot be used; the result's warnings say which it was and why.
+
+* A package that declares a tracer under the entry-point group `hyperloom.measure.second_tracers` is no longer asked,
+  and nothing says so: uninstall it. `hyperloom.measure.second_tracer` is removed.
+* The `trace` tool's result no longer has `module_shares_path`, `tracer_status`, `tracer_check_ok` and
+  `tracer_decode_attributed_share`. Each row of `ops.csv` names its kernel's module.
+* The default profile of an AgentX replay holds a sample of its steps, so its digest gives no timeline, and its coverage
+  phase by phase: `coverage` in the tool's result and `timeline` and `coverage` in `trace_digest.json` are null, and each
+  of that file's `phases` has a `coverage` of its own.
+* Under the PyTorch profiler a replayed kernel with no capture trace, as every one of vLLM's, no longer gets the module
+  and op of an eager kernel of its name: it has its name only.
+
+To profile with the PyTorch profiler as before, set `HYPERLOOM_PROFILER=pytorch` (see
+[Workload variables](environment-variables/env-vars-workload.md)).
+
 ### Required: an agent in a folder named `engine` is given as `./engine`
 
 After `--autonomous-agent` the word `engine` now stands for the engine. An agent of your own in a folder of that name in
@@ -504,13 +531,14 @@ In `MB-reports/MB-report.md`, the column `waived for the root` of FINAL's table 
 `waived (the root, or a record of another node)`: FINAL holds the root to none of the speed refusals, and a
 candidate whose value was recorded on another node to none of those that compare its cold start with that value.
 A tool that finds the column by its heading must look for the new one. `MB-report.json` keeps its keys and gains
-two, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
+two for this, in every session whose FINAL runs: each FINAL candidate (`final.chosen` and `final.checks[].candidate`) has
 `node`, the node its value was recorded on, and `carried`, what its record is worth on the node FINAL ran on: the
 value the judgement that made the commit recorded, times that node's baseline over the baseline the value was read
 against. Both are null unless the session's baseline was measured more than once. In such a session the column
 `vs its record %` (`reproduction_pct`) is read against `carried`, and a cold start more than 5 % below it does
 not reproduce the commit, on whichever node its value was recorded or measured again. A reader that refuses
-unknown keys must accept both.
+unknown keys must accept both, and those of **AgentX accuracy** under
+[session report fields and files that changed](#recommended-session-report-fields-and-files-that-changed).
 
 ### Required: a reader of a session's final gain reads it over the higher of two root values
 
@@ -549,11 +577,20 @@ Besides the steps and files named in the entries above:
   A session an earlier version wrote has none, and `run --resume` and `final-only` refuse such a session as before; see
   [Required: finish in-flight sessions before upgrading](#required-finish-in-flight-sessions-before-upgrading).
 * **The judge's view:** each branch row in `MB-judge.jsonl` shows `own_change`, what the branch changed since the
-  commit it last followed (empty for a branch with no commit of its own since then), and, for a running specialist
+  commit it last followed, filled for running specialist branches only (empty for a stopped branch, the integration
+  branch and a branch with no commit of its own since then), and, for a running specialist
   branch with such a commit, `own_change_from`, the commit that change is taken from, where it showed `similar_to`
   with a similarity score and an `identical` flag. Two branches repeat each other only when both `own_change` and
   `own_change_from` are the same; a branch re-rooted onto another commit does not repeat one with the same
   `own_change` on a different base. `MB_SIMILARITY_THRESHOLD` leaves the scheduling policy.
+* **AgentX accuracy:** an AgentX session runs GSM8K on the root in PRELUDE, and ends there (`prelude_baseline_failed`)
+  below the score InferenceX asks of the model (0.90 for most, 0.5 for one it does not name) or without a score, a
+  combo `hyperloom enablement` handed over included; FINAL runs it for each other candidate, which must also stay
+  within 5 percentage points of the root. In `final` of `MB-report.json` and the same document in `session_breakdown.json`, `close.selection`,
+  `accuracy_passed` of an AgentX check is that test's verdict, `null` beside an `error`; the request error rate gate it
+  held before is `error_rate_passed`. That key, `accuracy_score`, `accuracy_reason` and, beside the checks,
+  `root_accuracy` are new in every session whose FINAL runs, whatever its workload: outside AgentX `accuracy_reason` is
+  empty and the other three are `null`.
 * **Phases:** a server boot is one `server_boot` phase; `server_boot.other`, `server_boot.weights_load`,
   `server_boot.compile` and `server_boot.graph_capture` are no longer emitted, and the default rule pack drops
   `sglang_cuda_graph_capture_end`.
@@ -590,10 +627,10 @@ Nothing reads these. Drop them from launchers, `.env` and `kernel-agent.env`:
 * RSI: `HYPERLOOM_RSI_AS_OF`, `HYPERLOOM_RSI_WRITE_ONLY`.
 * Measurement: `HYPERLOOM_LONG_CONTEXT`; `HYPERLOOM_EVAL_MAX_TOKENS`, `HYPERLOOM_EVAL_PROBE`,
   `HYPERLOOM_EVAL_PROBE_MIN_SAMPLES` and `HYPERLOOM_EVAL_PROBE_LENGTH_RATIO`, which no point carried: the eval always
-  runs with the former defaults, a 4096-token generation ceiling and the truncation probe on, tripping at 75%
-  truncated after 128 samples. A hand-written point that sets one no longer changes the eval, and the name reaches
-  the server's environment like any other unknown variable. `HYPERLOOM_EVAL_LIMIT`, `HYPERLOOM_EVAL_TASKS` and
-  `HYPERLOOM_EVAL_TOKENIZED_REQUESTS` stay.
+  runs with the former defaults, a 4096-token generation ceiling (16384 in an AgentX accuracy test) and the truncation
+  probe on, tripping at 75% truncated after 128 samples. A hand-written point that sets one no longer changes the eval,
+  and the name reaches the server's environment like any other unknown variable. `HYPERLOOM_EVAL_LIMIT`,
+  `HYPERLOOM_EVAL_TASKS` and `HYPERLOOM_EVAL_TOKENIZED_REQUESTS` stay.
 * Setup: `HYPERLOOM_WHEEL_REPO`, `HYPERLOOM_WHEEL_TAG`, `ROCM_PROFILER_HOTFIX_*`.
 * Session: `GITHUB_TOKEN` and `GH_TOKEN`, unless something else in the workspace reads them. A `.env` that still sets
   them loads as before, without a warning.

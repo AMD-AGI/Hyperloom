@@ -125,7 +125,7 @@ class BranchLeases:
         self.ledger = LeaseLedger()
 
     def capacity(self) -> MeasurementCapacity:
-        """The provider's cards, less the ones lost for good, with the promised and withheld ones counted as leased."""
+        """The provider's cards, less the ones counted as lost; the promised and withheld ones count as leased."""
 
         with self._guard:
             return self._capacity()

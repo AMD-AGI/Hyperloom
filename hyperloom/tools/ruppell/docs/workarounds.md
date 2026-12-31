@@ -110,7 +110,7 @@ These are part of how ruppell records. A switch would only let it record wrongly
 | Periodic flushes, `meta.json` by rename, `records_complete` at shutdown | servers killing workers | the runtime, adapters |
 | Globals leaked on purpose (the SDK and NCCL finalize after static destructors) | the vendors' libraries | the runtime |
 | Module hooks do nothing while Dynamo traces | PyTorch | `torch_hooks.py` |
-| CPU op tree: tensors with Python-held sizes recorded without dims | PyTorch | `cpu_ops.cpp` |
+| CPU op tree: tensors with Python-held or symbolic sizes recorded without dims | PyTorch | `cpu_ops.cpp` |
 
 Opt-in features that change what the program runs, and say so where they act:
 - **`RUPPELL_TUNING`:** pins Inductor's and Triton's autotuning.

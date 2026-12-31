@@ -17,8 +17,8 @@ partition, so a recipe beside which FINAL could not measure the root is written 
 written (``root_not_measured``). An AgentX session graded on P50 interactivity compares its gain (objective ``agentx_keep``) and writes
 ``interactivity_gain_pct`` with both interactivities, and both total throughputs when the gate recorded them. One graded
 on total token throughput writes nothing (``objective_not_partitioned``): the KB partitions by workload, not objective.
-Its provenance says ``outputs_checked: false``: that gate reads speed and the request error rate, so a change to what
-the model says is kept all the same. When the blackboard recorded the final commit's recipe digest, a recipe with
+Its provenance says ``outputs_checked: false``: that gate reads speed and the request error rate, and FINAL's GSM8K
+score is not in the record. When the blackboard recorded the final commit's recipe digest, a recipe with
 another digest is skipped (``recipe_digest_mismatch``): CLOSE was handed some other commit's recipe. A recipe that names
 anything as unexpressed does not rebuild what was measured, so it is skipped as well (``incomplete_recipe``), and so is
 one with a launch env the shared-knowledge sanitizer does not publish as the recipe has it (``env_not_publishable``,

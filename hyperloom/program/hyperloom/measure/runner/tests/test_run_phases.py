@@ -74,18 +74,20 @@ def test_a_test_that_failed_is_a_signed_result_with_the_phases_up_to_its_failure
     assert names[-2:] == ["server_boot", "result_signing"] and "measured" not in names
 
 
-def test_a_test_that_timed_out_is_a_signed_timeout_with_the_phases_up_to_it(tmp_path, env, monkeypatch) -> None:
+def test_a_test_that_timed_out_is_a_signed_timeout_with_the_phases_up_to_it_and_its_notes(
+    tmp_path, env, monkeypatch
+) -> None:
     def timing_out(call: TestCall) -> TestOutcome:
         call.phases.begin("server_boot", point=0)
         time.sleep(NAP)
-        raise MeasurementTimeout(call.task_id, call.timeout_sec)
+        raise MeasurementTimeout(call.task_id, call.timeout_sec, notes=("why",))
 
     monkeypatch.setattr(runner, "LocalMeasurementBackend", _Backend(timing_out))
 
     assert _go(tmp_path, env, _sheet()) == 0
 
     manifest = ResultManifest.from_bytes((tmp_path / "out" / "manifest.json").read_bytes())
-    assert manifest.outcome.timed_out
+    assert manifest.outcome.timed_out and "why" in manifest.notes
     assert [p.name for p in manifest.timing.phases][-2:] == ["server_boot", "result_signing"]
 
 

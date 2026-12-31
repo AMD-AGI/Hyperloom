@@ -27,7 +27,7 @@ mkdir -p "$B"
 # build that made it, and `ruppell run` holds the libraries to it. This script is about to replace them, so the
 # manifest goes first: left there, the next launch would refuse the new libraries as changed since the build.
 # `ruppell build` writes a new manifest when this script is done; this script alone leaves none.
-rm -f "$B/build.json"
+rm -f "$B/build.json" "$B/DIGESTS"
 
 # The commit: from git when ROOT is a checkout of its own (not a copy inside another repository's),
 # else from .commit, which `git archive` fills in (export-subst) and a hand copy writes; else unknown.
@@ -44,14 +44,34 @@ fi
 VERSION=$(sed -n 's/^__version__ = "\([0-9A-Za-z.+-]*\)".*/\1/p' "$ROOT/python/ruppell/__init__.py" | head -1)
 BUILD_INFO="-DRUPPELL_TOOL_VERSION=\"${VERSION:-unknown}\" -DRUPPELL_TOOL_COMMIT=\"$(cat "$B/COMMIT")\""
 
+# The CPU op library, for the CPU op tree (on by default), against the torch of PYTHON (default python3) when
+# it has one: so build in the traced program's environment. Without the library the tree is off in every
+# process, with a line that says why. RUPPELL_BUILD_CPU_OPS=0 skips it; a failure here leaves the rest built.
+# It takes about as long as everything else, so it is built beside it.
+cpu_ops() {
+    if "${PYTHON:-python3}" -c 'import torch' >/dev/null 2>&1; then
+        RUPPELL_BUILD="$B" bash "$ROOT/runtime/build_cpu_ops.sh" ||
+            echo "ruppell build: the CPU op library failed to build; the CPU op tree will be off" >&2
+    else
+        echo "ruppell build: no torch in ${PYTHON:-python3}: the CPU op library is not built" \
+            "(runtime/build_cpu_ops.sh with the traced program's python)" >&2
+    fi
+}
+[ "${RUPPELL_BUILD_CPU_OPS:-1}" = 0 ] || cpu_ops &
+
 if [ "$RUPPELL_PLATFORM" = rocm ]; then
     ARCH=${RUPPELL_ARCH:-$("$ROCM/bin/rocm_agent_enumerator" 2>/dev/null | grep -m1 '^gfx' || echo gfx950)}
     echo "ruppell build: rocm=$(cat "$ROCM/.info/version" 2>/dev/null) arch=$ARCH out=$B"
     CXXFLAGS="-std=c++17 -O2 -g -fPIC $WARN -D__HIP_PLATFORM_AMD__ -I$ROCM/include -I$ROOT/runtime/src"
+    # ROCm's Python packages hold its libraries twice: one copy to run with, which torch loads by path, and one to
+    # build with (ROCM_PATH). Both profiler SDKs in one process abort it, so the tool takes torch's, by an RPATH,
+    # which goes before LD_LIBRARY_PATH.
+    SDK_LIB=$("${PYTHON:-python3}" -c 'import rocm_sdk
+print(rocm_sdk.find_libraries("rocprofiler-sdk")[0].parent)' 2>/dev/null || echo "$ROCM/lib")
     # gray_parrot.cpp: hardware counters (gray-parrot), inert unless RUPPELL_COUNTERS or
     # RUPPELL_DEVICE_COUNTERS is set
     g++ $CXXFLAGS $BUILD_INFO -shared "$ROOT/runtime/src/tool.cpp" "$ROOT/runtime/src/gray_parrot.cpp" \
-        -L"$ROCM/lib" -Wl,-rpath,"$ROCM/lib" -lrocprofiler-sdk -lpthread -ldl \
+        -L"$ROCM/lib" -Wl,--disable-new-dtags,-rpath,"$SDK_LIB" -lrocprofiler-sdk -lpthread -ldl \
         -o "$B/libruppell_tool.so"
     # RCCL's profiler plugin interface v4 (RUPPELL_NCCL=0 off)
     g++ -std=c++17 -O2 -g -fPIC -Wall -shared "$ROOT/runtime/src/nccl_profiler.cpp" -lpthread -ldl \
@@ -68,17 +88,6 @@ echo "$ARCH" > "$B/ARCH"
 
 BUILT=("$B/libruppell_tool.so" "$B/libruppell_marker.so")
 [ "$PROBES" = 0 ] || BUILT+=("$B/graph_probe")
-sha256sum "${BUILT[@]}" | tee "$B/DIGESTS"
-# The CPU op library, for the CPU op tree (on by default), against the torch of PYTHON (default python3) when
-# it has one: so build in the traced program's environment. Without the library the tree is off in every
-# process, with a line that says why. RUPPELL_BUILD_CPU_OPS=0 skips it; a failure here leaves the rest built.
-if [ "${RUPPELL_BUILD_CPU_OPS:-1}" != 0 ]; then
-    if "${PYTHON:-python3}" -c 'import torch' >/dev/null 2>&1; then
-        RUPPELL_BUILD="$B" bash "$ROOT/runtime/build_cpu_ops.sh" ||
-            echo "ruppell build: the CPU op library failed to build; the CPU op tree will be off" >&2
-    else
-        echo "ruppell build: no torch in ${PYTHON:-python3}: the CPU op library is not built" \
-            "(runtime/build_cpu_ops.sh with the traced program's python)" >&2
-    fi
-fi
+sha256sum "${BUILT[@]}" | tee -a "$B/DIGESTS"
+wait # for the CPU op library
 echo "ruppell build: done in ${SECONDS}s"

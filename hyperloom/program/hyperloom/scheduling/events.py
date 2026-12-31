@@ -5,12 +5,12 @@
 
 The integration head moving by a large gain or by a foundation fix (``integration_moved``) leaves the branches started
 before it behind it, its bottleneck moving (``bottleneck_moved``) leaves the branches attacking the old one with less to
-gain, and cards of a measurement node lost for good or a node's measurement environment moving between two of its
+gain, and cards of a measurement node recorded as lost or a node's measurement environment moving between two of its
 results (``environment_changed``: its image, GPU model, power cap or partition mode, as the blackboard reads them off
 the results' sandbox facts) may make results on either side of it compare less well. The scheduler records each event as
 a decision, shows it at the judge's next call and asks the judge at once; what to stop and what to open is the judge's
 decision. What stops the session is the toolbox having fewer usable cards than one test needs
-(``no_measurement_cards``): cards it lost for good are not expected back, so no test, FINAL's included, could run. A
+(``no_measurement_cards``): cards it counts as lost are not expected back, so no test, FINAL's included, could run. A
 toolbox that does not know its cards never stops the session.
 
 A large gain is read off the merge reports alone, against the bar each merge was judged by, so it follows the bar of
@@ -39,8 +39,9 @@ them: the toolbox loads the round library, which importing the session must not.
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from collections.abc import Awaitable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import TYPE_CHECKING
 
@@ -132,10 +133,16 @@ def integration_moved(report: MergeReport) -> SessionEvent | None:
 
 def bottleneck_moved(before: OpShares | None, after: OpShares | None) -> SessionEvent | None:
     """The event of the integration head's op shares going from ``before`` to ``after``: its largest op changed, or
-    that op's share fell by more than :data:`BOTTLENECK_SHIFT_PP` points; ``None`` without both to compare."""
+    that op's share fell by more than :data:`BOTTLENECK_SHIFT_PP` points; ``None`` without both to compare. When one
+    profile has the other's largest op under another module name only, both are compared by kernel (:func:`_by_kernel`)."""
 
     if before is None or after is None or not before.shares or not after.shares:
         return None
+    old_op, new_op = before.largest(1)[0][0], after.largest(1)[0][0]
+    old, new = _by_kernel(before), _by_kernel(after)
+    named_apart = old_op not in after.shares or new_op not in before.shares
+    if named_apart and _kernel(old_op) in new.shares and _kernel(new_op) in old.shares:
+        before, after = old, new
     [(old_op, old_share)], [(new_op, new_share)] = before.largest(1), after.largest(1)
     if new_op == old_op and old_share - after.shares.get(old_op, 0.0) <= BOTTLENECK_SHIFT_PP:
         return None
@@ -149,6 +156,20 @@ def bottleneck_moved(before: OpShares | None, after: OpShares | None) -> Session
         "previous_share_pct": old_share,
     }
     return SessionEvent(EventKind.BOTTLENECK_MOVED, reason, detail)
+
+
+def _kernel(op: str) -> str:
+    return op.partition(" [")[0]
+
+
+def _by_kernel(shares: OpShares) -> OpShares:
+    """``shares`` with a kernel's modules (``gemm [MLP.Down]``, ``gemm [MLP.Up]``) summed under its name. Profilers differ
+    in how many launches they can name the module of, not in the kernels."""
+
+    kernels: Counter[str] = Counter()
+    for op, share in shares.shares.items():
+        kernels[_kernel(op)] += share
+    return replace(shares, shares=kernels)
 
 
 def environment_changed(quarantine: QuarantineEvent) -> SessionEvent:

@@ -34,7 +34,7 @@ from hyperloom.measure.farm import (
     place_farm,
     verify_farm,
 )
-from hyperloom.measure import aiter_merge_hook
+from hyperloom.measure import aiter_merge_hook, ruppell_profile
 from hyperloom.measure.framework.merge import MergeView
 from hyperloom.measure.runner.import_outcome import (
     INERT_PATCH,
@@ -395,7 +395,7 @@ def test_told_the_images_checkout_as_meta_directory_the_worker_imports_the_image
     assert f"imported aiter from {image.meta / 'aiter' / '__init__.py'}" in refined["failure_reason"]
 
 
-@pytest.mark.parametrize("order", ["merge hook first", "import watch first"])
+@pytest.mark.parametrize("order", ["merge hook first", "import watch first", "ruppell's hook first"])
 def test_the_import_watch_and_the_merge_hook_each_run_once_whichever_is_first_and_chain_on(tmp_path, order):
     image = _make_image(tmp_path / "image", "checkout")
     farm = _build(tmp_path, image)
@@ -407,7 +407,9 @@ def test_the_import_watch_and_the_merge_hook_each_run_once_whichever_is_first_an
     (shadowed / "sitecustomize.py").write_text(
         f"import os\nopen({str(ran)!r}, 'a').write(f'{{os.getpid()}}\\n')\n", encoding="utf-8"
     )
-    hooks = [str(view.hook), str(farm.site)] if order == "merge hook first" else [str(farm.site), str(view.hook)]
+    hooks = [str(farm.site), str(view.hook)] if order == "import watch first" else [str(view.hook), str(farm.site)]
+    if order == "ruppell's hook first":  # as a profile's server has it
+        hooks.insert(0, str(ruppell_profile.source() / "python" / "ruppell" / "_rocm_early"))
     envs["PYTHONPATH"] = ":".join([*hooks, str(shadowed)])
     envs[aiter_merge_hook.MERGE_DIR_ENV] = str(view.directory)
 

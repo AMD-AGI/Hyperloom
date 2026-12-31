@@ -28,8 +28,6 @@ from hyperloom_common.jsonio import read_jsonl
 from hyperloom_common.timeutil import SECONDS_PER_HOUR
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard import Role, Writer
-from hyperloom.contracts.blackboard.interfaces import NotRecorded
-from hyperloom.contracts.blackboard.records import BaselineRecord
 from hyperloom.scheduling import leg_lock, session_flow
 from hyperloom.scheduling.budget import SessionBudget, explore_gpu_seconds
 from hyperloom.scheduling.close import SessionBusy, ended_before_final, reported_end
@@ -62,15 +60,6 @@ class PersistedRun:
     layout: SessionLayout
     settings: RunSettings
     ended: SessionStopReason
-
-
-async def recorded_baseline(blackboard: LocalBlackboard) -> BaselineRecord | None:
-    """The baseline the rule gate wrote on ``blackboard``, ``None`` while it has written none."""
-
-    try:
-        return await blackboard.baseline()
-    except NotRecorded:
-        return None
 
 
 def persisted_run(root: Path) -> PersistedRun:
@@ -147,7 +136,7 @@ class ResumeRefused(ValueError):
 def baseline_decided(layout: SessionLayout) -> bool:
     """Whether PRELUDE recorded the decision that names the baseline of the session in ``layout``: what a resume
     takes a session up from (:func:`require_resumable`), and so what a leg must have before it hands its session
-    over. Reads only. Blocks."""
+    over, and a finish before it runs FINAL. Reads only. Blocks."""
 
     return baseline_decision(read_jsonl(layout.decisions)) is not None
 
@@ -375,7 +364,6 @@ __all__ = [
     "needs_no_explore_hours",
     "only_sweep_left",
     "persisted_run",
-    "recorded_baseline",
     "refuse_held",
     "refuse_other_tree",
     "require_resumable",

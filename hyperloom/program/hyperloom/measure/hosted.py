@@ -393,8 +393,8 @@ class HostedMeasurementBackend:
         try:
             outcome = self._attempt(call, stop, timeline)
         except subprocess.TimeoutExpired as exc:
-            runner = exc.phases if isinstance(exc, MeasurementTimeout) else ()
-            raise MeasurementTimeout(str(exc.cmd), exc.timeout, phases=timeline.compose(runner)) from exc
+            runner, notes = (exc.phases, exc.notes) if isinstance(exc, MeasurementTimeout) else ((), ())
+            raise MeasurementTimeout(str(exc.cmd), exc.timeout, timeline.compose(runner), notes) from exc
         finally:
             self._stops.end(call.task_id)
         return replace(outcome, phases=timeline.compose(outcome.phases))
@@ -755,7 +755,7 @@ class HostedMeasurementBackend:
             archive=location,
         )
         if out.timed_out:
-            raise MeasurementTimeout(f"hosted test {call.task_id}", call.timeout_sec, phases=outcome.phases)
+            raise MeasurementTimeout(f"hosted test {call.task_id}", call.timeout_sec, outcome.phases, outcome.notes)
         return outcome
 
     # -- verifying an accepted result again -----------------------------------------------------------------------

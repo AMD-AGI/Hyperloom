@@ -16,7 +16,7 @@ result of the test is taken out and what is only a diagnosis of it is made small
    ``logs/aiperf.log``) stay as they are.
 3. A profile's traces (:func:`fit_traces`), when the output is over the cap: every trace written uncompressed is
    gzipped (the trace analysis reads ``.json.gz`` as it reads ``.json``), and if that is not enough only the traces of
-   the primary rank are kept (rank 0 of each parallel dimension a file name states): the steady-state window every
+   the primary rank are kept (rank 0 of each parallel dimension a file's path states): the steady-state window every
    rank records is the same program, and the analysis reads one rank. What was done is recorded in
    :data:`TRACE_FIT_FILE` below the output directory.
 4. A failed test's output (:func:`fit_failed_output`), when it is over the cap: its verdict is decided before the
@@ -73,8 +73,9 @@ _LEVEL = 6
 _CHUNK = 1 << 20
 #: The record of what was done to fit the traces, below the output directory (not a trace: its name ends otherwise).
 TRACE_FIT_FILE = "trace_fit.record"
-#: A rank a trace file's name states: sglang names them ``<id>-TP-<rank>[-DP-<rank>][-EP-<rank>]...``.
-_RANK = re.compile(r"-(?:TP|DP|EP|PP|RANK)-(\d+)", re.IGNORECASE)
+#: A rank a trace's path below the profile states, a word of its own: SGLang's ``<id>-TP-1-DP-0``, vLLM's
+#: ``dp0_pp0_tp1_pcp0_dcp0_ep1_rank1`` or ``rank1``, ATOM's directory ``rank_1``.
+_RANK = re.compile(r"(?<![^-_./])(?:TP|DP|EP|PP|PCP|DCP|RANK)[-_]?(\d+)(?![^-_./])", re.IGNORECASE)
 _LAYOUT = RunLayout(Path())
 #: The logs a failed test is classified and diagnosed from (``log_causes.failure_logs``, ``live_log``): cut to their
 #: end when they alone are over the cap, never left out.
@@ -197,19 +198,20 @@ def _compress(profile: Path) -> list[str]:
 
 
 def _is_primary(name: str) -> bool:
-    """Whether a trace file is of rank 0 in every parallel dimension its name states (a name that states none is)."""
+    """Whether a trace file is of rank 0 in every parallel dimension its path states (a path that states none is)."""
     return all(int(rank) == 0 for rank in _RANK.findall(name))
 
 
 def _drop_secondary_ranks(profile: Path) -> list[str]:
     """Remove the traces below ``profile`` that are not the primary rank's, when one that is remains; those removed."""
     traces = [path for path in sorted(_regular_files(profile)) if is_trace_file(path.name)]
-    if not any(_is_primary(path.name) for path in traces):
+    named = [(path, str(path.relative_to(profile))) for path in traces]
+    if not any(_is_primary(name) for _, name in named):
         return []
-    secondary = [path for path in traces if not _is_primary(path.name)]
-    for path in secondary:
+    secondary = [(path, name) for path, name in named if not _is_primary(name)]
+    for path, _ in secondary:
         path.unlink()
-    return [str(path.relative_to(profile)) for path in secondary]
+    return [name for _, name in secondary]
 
 
 def fit_failed_output(files_dir: Path, max_total_bytes: int) -> str | None:

@@ -66,6 +66,7 @@ from hyperloom.measure.local_templates import (
 )
 from hyperloom.measure.runner.cache_layout import CACHE_ENV as RUNNER_CACHE_ENV
 from hyperloom.measure.runner.cache_layout import DEFAULT_CACHE_DIR as DEFAULT_RUNNER_CACHE
+from hyperloom.measure import ruppell_profile
 from hyperloom.measure.pins import ActiveImage
 from hyperloom.measure.rule_pack_stage import rule_pack_envs
 from hyperloom.measure.runner.jit import JIT_CACHE_ENV
@@ -294,11 +295,12 @@ class LocalHostedToolbox(RealToolbox):
         await super().start()
 
     async def _restore_leaked_cards(self) -> None:
-        """A card an earlier process lost for good stays lost: its old holder may still run.
+        """A card an earlier process recorded as lost stays lost: its old holder may still run, and this process cannot
+        tell when it ends.
 
         The blackboard holds those cards as events of this node with ``gpu_ids``. The provider is fresh and owns every
-        card, so they are leased once here (the pool has no call to take out one card) and never released, exactly as
-        a leak in this process; the others go straight back.
+        card, so they are leased once here (the pool has no call to take out one card) and never released, even once the
+        holder is gone; the others go straight back.
         """
 
         node = self.provider.hostname
@@ -663,7 +665,8 @@ def runner_plan(
     session's model and what its entries link to (:func:`_model_trees`), and this host's Hugging Face hub cache
     (:func:`hub_cache` of this process's environment), and the shared tuned tables the framework snapshot
     was taken from (:func:`_snapshot_source`), which each test hashes to show it changed none of them, read-only as
-    every other tree here, and the paths of ``operator_reads`` that exist (:func:`_operator_trees`). No bind may show
+    every other tree here, the paths of ``operator_reads`` that exist (:func:`_operator_trees`), and ruppell, which a
+    profile test builds. No bind may show
     the session's directory whole: it holds the blackboard, every sandbox and key, and the leases. A model link into a
     credential location is refused (:attr:`~hyperloom.sandbox.local.RunnerPlan.refused`), so no test sandbox of the
     plan runs confined with it.
@@ -678,7 +681,7 @@ def runner_plan(
     if model_dir is not None:
         model, refused = _model_trees(model_dir, rule)
     operator = _operator_trees(operator_reads or {}, rule)
-    found = (_named_path(python), *named, *_snapshot_source(envs), *model, *operator, hub)
+    found = (_named_path(python), *named, *_snapshot_source(envs), *model, *operator, hub, ruppell_profile.source())
     return RunnerPlan(
         readable=tuple(dict.fromkeys(path for path in found if path is not None)),
         app_only=(Path(session_dir),),
@@ -782,18 +785,17 @@ def _measured_template(
     base_bins: Mapping[str, str] | None = None,
 ) -> LocalTemplate:
     """The runner template that also carries the session's framework tables, the card guard, the directories of the
-    shared stores that are on, the CPUs this host pins a measured server to (``HYPERLOOM_SERVER_CPUS``, when it names
+    shared stores that are on, the CPUs this host pins a measured server to and the profiler it asks for (when it names
     them), the session's snapshot of the operator's checkout (``HYPERLOOM_USER_TREE``) when the session runs one, and
     the directories of the base builds' executables the runner puts ahead of its ``PATH`` (``base_bins``,
     :func:`~hyperloom.toolbox.native_builds.base_bins_env`): none is part of the environment the branches'
     own sandboxes get."""
     framework = framework_envs(Path(session.session_dir) / SESSION_SNAPSHOT_DIR, options.framework_configs)
     guard = {CARD_GUARD_ENV: card_guard_of(options).value}
-    named = os.environ.get(SERVER_CPUS_ENV, "").strip()
-    cpus = {SERVER_CPUS_ENV: named} if named else {}
+    named = {n: v for n in (SERVER_CPUS_ENV, ruppell_profile.PROFILER_ENV) if (v := os.environ.get(n, "").strip())}
     tree = {} if options.user_tree is None else {USER_TREE_ENV: str(options.user_tree)}
     return replace(
-        template, envs={**template.envs, **framework, **shared_dirs, **guard, **cpus, **tree, **(base_bins or {})}
+        template, envs={**template.envs, **framework, **shared_dirs, **guard, **named, **tree, **(base_bins or {})}
     )
 
 

@@ -15,6 +15,8 @@ the same curve as one that does not. vLLM's forcing replaces the draft's ``rejec
 synthetic sampler, so a forced vLLM draft no longer shows the verifier its curve is selected by: it is asked about
 each verifier the sampler can stand in for, and answered with the one whose recorded length it forces. A model's HF
 base model is not known here, so a model InferenceX names only through its base model has no prefix.
+
+:func:`gsm8k_floor` reads the GSM8K score InferenceX asks of a model from the same staging.
 """
 
 from __future__ import annotations
@@ -26,20 +28,29 @@ from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
 
+import yaml
+
 from inference_suite.argv import argv_flag_occurrences, speculative_config
 from inference_suite.contracts.base_launch import GoldenCurve
 from inference_suite.golden import REJECTION_SAMPLER_KEY, SYNTHETIC_LENGTH_KEY, SYNTHETIC_SAMPLER, real_acceptance
 from inference_suite.pins import INFERENCEX_TOOL, PINNED_TOOLS
 from inference_suite.recipe.golden_curve import GoldenLength, GoldenRequest, draft_request, launch_draft
-from inference_suite.recipe.inferencex import GOLDEN_DIR, INFERENCEX_REPO, MASTER
+from inference_suite.recipe.inferencex import (
+    GOLDEN_DIR,
+    INFERENCEX_REPO,
+    MASTER,
+    inferencex_model_id,
+    model_prefixes,
+)
 from inference_suite.recipe.model import RecipeSourceError, RepoBundle, SourceGolden
 from inference_suite.recipe.sources import GOLDEN_ANSWER_SOURCE
-from inference_suite.staging import AGENTX_PYTHON, GOLDEN_PACKAGE, MASTER_CONFIG, inferencex_root
+from inference_suite.staging import AGENTX_PYTHON, EVAL_THRESHOLDS, GOLDEN_PACKAGE, MASTER_CONFIG, inferencex_root
 
 _TIMEOUT_S = 120
 #: The verifiers vLLM's synthetic rejection sampler takes the place of in a forced draft, as InferenceX names them.
 _HIDDEN_VERIFIERS = ("standard", "block")
 _OUTPUT_TAIL = 2000
+_GSM8K = "gsm8k"
 # Run as ``python -I -c`` by the staged client's interpreter: reads ``{"root", "request"}`` on stdin and writes the
 # answer on stdout; InferenceX's own output goes to stderr.
 _CHILD = (
@@ -94,6 +105,28 @@ def _staged_text(root: Path, relative: str) -> str:
         raise GoldenLookupError(f"the staged InferenceX at {root} has no readable {relative}: {exc}") from exc
 
 
+def _master_bundle(root: Path) -> RepoBundle:
+    return RepoBundle(INFERENCEX_REPO, PINNED_TOOLS[INFERENCEX_TOOL], {MASTER: _staged_text(root, MASTER_CONFIG)})
+
+
+def gsm8k_floor(tool_cache: Path, model_id: str) -> float | None:
+    """The GSM8K score InferenceX asks of ``model_id``: that of the model's prefix, else InferenceX's default; ``None``
+    for a model its master config does not name.
+
+    Raises:
+        GoldenLookupError: The tool cache stages no InferenceX that says it.
+    """
+    root = inferencex_root(tool_cache)
+    bundle, text = _master_bundle(root), _staged_text(root, EVAL_THRESHOLDS)
+    try:
+        prefixes = model_prefixes(bundle, inferencex_model_id(model_id, bundle) or model_id)
+        thresholds = yaml.safe_load(text)
+        default, models = thresholds["default"][_GSM8K], thresholds["models"]
+        return max((float(models.get(prefix, {}).get(_GSM8K, default)) for prefix in prefixes), default=None)
+    except (AttributeError, KeyError, TypeError, ValueError, yaml.YAMLError) as exc:
+        raise GoldenLookupError(f"the staged InferenceX at {root} gives {model_id} no GSM8K score: {exc!r}") from exc
+
+
 def _forced_vllm_length(framework: str, args: Sequence[str]) -> float | None:
     """The length ``args`` force under vLLM's synthetic sampler, ``None`` when they force none there."""
     spec = speculative_config(argv_flag_occurrences(args))
@@ -113,8 +146,7 @@ def candidate_golden(tool_cache: Path, framework: str, model_id: str, args: Sequ
         GoldenLookupError: The tool cache stages no InferenceX the lookup can read, or its interpreter failed.
     """
     root = inferencex_root(tool_cache)
-    commit = PINNED_TOOLS[INFERENCEX_TOOL]
-    bundle = RepoBundle(INFERENCEX_REPO, commit, {MASTER: _staged_text(root, MASTER_CONFIG)})
+    bundle = _master_bundle(root)
     drafted, _ = real_acceptance(args, {})
     try:
         draft = launch_draft(framework, drafted, {})
@@ -131,8 +163,8 @@ def candidate_golden(tool_cache: Path, framework: str, model_id: str, args: Sequ
         return SourceGolden(None, reason=f"InferenceX has no golden curve for it: {answer.error}")
     name = f"{answer.curve}.yaml"
     sha256 = hashlib.sha256(_staged_text(root, f"{GOLDEN_PACKAGE}/{name}").encode()).hexdigest()
-    curve = GoldenCurve(repo=INFERENCEX_REPO, commit=commit, path=f"{GOLDEN_DIR}/{name}", sha256=sha256)
+    curve = GoldenCurve(repo=bundle.repo, commit=bundle.commit, path=f"{GOLDEN_DIR}/{name}", sha256=sha256)
     return SourceGolden(answer.value, curve=curve)
 
 
-__all__ = ["GoldenLookupError", "candidate_golden"]
+__all__ = ["GoldenLookupError", "candidate_golden", "gsm8k_floor"]

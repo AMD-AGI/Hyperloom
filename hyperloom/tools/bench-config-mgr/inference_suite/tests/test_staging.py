@@ -31,6 +31,7 @@ from inference_suite.staging import (
     AGENTX_REQUIREMENTS,
     CLIENT_FILE,
     CLIENT_MODULE,
+    EVAL_THRESHOLDS,
     GOLDEN_PACKAGE,
     GOLDEN_PACKAGE_FILE,
     GSM8K_TASK,
@@ -76,6 +77,7 @@ _GOLDEN_FILES = {
     "infx/yamlio.py": "",
     "infx/fastcopy.py": "",
     MASTER_CONFIG: "{}\n",
+    EVAL_THRESHOLDS: "{}\n",
 }
 
 
@@ -361,6 +363,7 @@ def test_staging_refuses_a_checkout_without_the_golden_curves(tmp_path: Path, mo
         *_PATCHED,
         GOLDEN_PACKAGE_FILE,
         MASTER_CONFIG,
+        EVAL_THRESHOLDS,
         "infx/yamlio.py",
     ],
 )

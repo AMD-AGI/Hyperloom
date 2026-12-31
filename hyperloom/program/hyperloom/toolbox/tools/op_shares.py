@@ -36,9 +36,6 @@ log = logging.getLogger(__name__)
 
 COMMIT_PARAM = "commit_id"
 PROFILE_REQUEST_PARAM = "profile_request_id"
-#: A second tracer's table of the profile's GPU time by module and step kind, beside the profile; absent when none
-#: traced it (``hyperloom.measure.second_tracer``). The op shares never come from it.
-MODULE_SHARES_KEY = "module_shares_path"
 DEGRADED_NOTICE = "the trace digest gives no op shares"
 
 

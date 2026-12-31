@@ -24,6 +24,7 @@ from hyperloom.measure.local import LocalMeasurementBackend, TestCallRefused
 from hyperloom.measure.repro import read_verdict
 from hyperloom.measure.returncodes import HOSTED_INFRA_FAILURE_RC
 from hyperloom.measure.runner.rounds import rounds_document
+from hyperloom.measure.ruppell_profile import PROFILER_ENV
 from hyperloom.measure.socket import RoundPlan, SessionFacts, TestCall
 from hyperloom.measure.tests import (
     eval_refusal_logs,
@@ -100,6 +101,12 @@ class _Grid:
         )
         name = kwargs["variant"].name
         return self.answers.get(name) or self.result(name)
+
+
+@pytest.fixture(autouse=True)
+def _no_ruppell(monkeypatch):
+    """A profile here is one round; on a host with ROCm ruppell would be built, and its attempt fail, before it."""
+    monkeypatch.setenv(PROFILER_ENV, "pytorch")
 
 
 @pytest.fixture

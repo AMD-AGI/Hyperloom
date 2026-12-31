@@ -163,6 +163,22 @@ def main():
             f"runtime/build.sh removes the manifest of the build it replaces, before it compiles (rc {r.returncode})",
         )
 
+        # ROCm's Python packages hold the profiler SDK twice: the tool takes the copy torch loads, not ROCM_PATH's
+        sdk = os.path.join(tmp, "sdk")
+        run_with = os.path.join(sdk, "core", "lib")
+        put(
+            os.path.join(sdk, "rocm_sdk.py"),
+            f"import pathlib\ndef find_libraries(name): return [pathlib.Path({run_with!r}, name)]\n",
+        )
+        put(os.path.join(sdk, "g++"), '#!/bin/sh\necho "$@"\n', 0o700)
+        env = {"PATH": os.pathsep.join([sdk, "/usr/bin", "/bin"]), "PYTHONPATH": sdk, "PYTHON": sys.executable}
+        env.update(RUPPELL_BUILD=os.path.join(tmp, "b1"), ROCM_PATH=rocm, RUPPELL_BUILD_CPU_OPS="0")
+        r = subprocess.run(["bash", script], capture_output=True, text=True, timeout=120, env=env)
+        check(
+            f"--disable-new-dtags,-rpath,{run_with} -lrocprofiler-sdk" in r.stdout,
+            "runtime/build.sh links the tool to the profiler SDK that torch loads",
+        )
+
         # ---- the launch ------------------------------------------------------------------------------------
         py = tree(tmp, COMMIT_A)
         env = {**os.environ, "PYTHONPATH": py}

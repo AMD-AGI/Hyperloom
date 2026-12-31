@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 import yaml
 
-from hyperloom.measure import aiter_merge_hook, second_tracer
+from hyperloom.measure import aiter_merge_hook
 from hyperloom.measure.farm import server_environment
 from hyperloom.measure.framework.base import (
     FRAMEWORK_BASE_FILE,
@@ -34,7 +34,6 @@ from hyperloom.measure.framework.loom_profile import HAL_TRACE, collect_hal_stat
 from hyperloom.measure.framework.rocprofv3_profile import KERNEL_DISPATCHES, collect_kernel_dispatches
 from hyperloom.measure.framework.table_modules import file_identity
 from hyperloom.measure.repro import REPRO_DIR, VERDICT_FILE, run_case
-from hyperloom.measure.second_tracer import SecondTracer
 from hyperloom.measure.socket import RoundPlan, TestCall
 from hyperloom.measure.tests.framework_fixtures import DAMAGED, MODELS, PRISTINE, make_framework
 from hyperloom.measure.tests.run_dirs import write_run_dir
@@ -124,7 +123,7 @@ def test_a_held_server_keeps_its_pid_files_below_the_tests_output_even_when_it_c
     assert (tmp_path / "out" / "server_arm").is_dir()
 
 
-# --- a profile and its second tracer ------------------------------------------------------------------------------
+# --- a profile ----------------------------------------------------------------------------------------------------
 
 
 def test_a_profile_that_left_no_trace_says_so_in_one_line(grid, tmp_path):
@@ -153,47 +152,6 @@ def test_a_cut_kernel_trace_names_the_file_that_is_missing(grid, tmp_path):
         1,
         "profile_trace_cut: 7_kernel_trace.csv has no 7_agent_info.csv beside it",
     )
-
-
-@pytest.mark.parametrize(("tp", "ranks"), [(4, 4), ("2", 2), (0, 1), ("many", 1), (None, 1)])
-def test_a_second_tracer_is_asked_to_check_as_many_ranks_as_the_point_has_cards(grid, monkeypatch, tmp_path, tp, ranks):
-    asked: list[int] = []
-    ready = SecondTracer("stand-in", lambda points, environ: tuple(points), lambda out, n: asked.append(n) or (), list)
-    monkeypatch.setattr(second_tracer, "prepare", lambda points, environ: ready)
-    point = _profile_point(tmp_path)
-    config = yaml.safe_load(point.read_text())
-    config["benchmark"]["envs"]["TP"] = tp
-    point.write_text(yaml.safe_dump(config), encoding="utf-8")
-    _with_trace(grid)
-
-    _run(_call(tmp_path, point, kind="profile"))
-
-    assert asked == [ranks]
-
-
-def test_a_traced_attempt_that_is_set_aside_leaves_none_of_its_traces_in_the_output(grid, monkeypatch, tmp_path):
-    ready = SecondTracer("stand-in", lambda points, environ: tuple(points), lambda out, n: (), list)
-    monkeypatch.setattr(second_tracer, "prepare", lambda points, environ: ready)
-    sidecars = tmp_path / "out" / "capture_traces"
-    seen: list[bool] = []
-    original = type(grid).__call__
-
-    async def call(self, **kwargs):
-        seen.append(sidecars.exists())
-        if not seen[:-1]:
-            sidecars.mkdir(parents=True)
-            (sidecars / "graph.json").write_text("{}")
-            self.answers["test"] = self.result("test")  # the traced attempt: a round that left no trace
-        else:
-            _with_trace(self)
-        return await original(self, **kwargs)
-
-    monkeypatch.setattr(type(grid), "__call__", call)
-
-    outcome = _run(_call(tmp_path, _profile_point(tmp_path), kind="profile"))
-
-    assert seen == [False, False], "the attempt without the tracer starts from an output with no sidecar in it"
-    assert outcome.returncode == 0 and not sidecars.exists()
 
 
 # --- a repro case --------------------------------------------------------------------------------------------------

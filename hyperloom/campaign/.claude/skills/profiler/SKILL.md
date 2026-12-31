@@ -43,8 +43,9 @@ checks its records against `rocprofv3` dispatch by dispatch.
 > **ROCm 7 now; revisit at ROCm 10.** On ROCm 7 the profiler SDK tags a
 > replay's dispatches with the launch's correlation id but not with their
 > graph node, so ruppell joins each replay to its capture by position and
-> refuses a replay that does not match. ROCm 10's rocprofiler-sdk puts
-> `graph_exec_id` and `graph_node_id` on every dispatch from a graph launch,
+> refuses a replay that does not match. ROCm 10's `rocprofv3` writes
+> `graph_exec_id` and `graph_node_id` for every dispatch from a graph launch
+> (the SDK's own records have neither),
 > and the PyTorch trace will probably improve on top of it ([Kineto PR 1567](https://github.com/pytorch/kineto/pull/1567);
 > PyTorch 2.15's capture-time annotations, not on ROCm so far). Our images
 > are ROCm 7, so we stay with ruppell. When an image with the ROCm 10 SDK
@@ -98,7 +99,7 @@ pip install -e '/ruppell[analysis]'      # the vLLM and SGLang plugins, and duck
   - **Where the server's Python is older,** read the run with a newer Python on the same node: the database
     commands need numpy, duckdb and pyarrow with `/ruppell/python` on `PYTHONPATH`, and neither the GPU nor the
     framework.
-- **Platforms ruppell has run on:** ROCm 7.0.2 to 7.2.4 and ROCm 10.0.0, on MI350X and MI355X
+- **Platforms ruppell has run on:** ROCm 7.0.2 to 7.2.4, 10.0.0 and 10.1.0, on MI300X, MI350X and MI355X
   (`RUN_ON` in `ruppell/python/ruppell/versions.py`, which lists every one).
   - **On another ROCm the launch asks before it traces,** and where there is no terminal (a job, an agent's
     shell) it refuses in one line. Pass `--allow-untested` to `ruppell run` or `ruppell env`, or set

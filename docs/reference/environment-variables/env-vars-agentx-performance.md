@@ -166,7 +166,9 @@ refuses (`HYPERLOOM_AGENTX=maybe`) is recorded as failed with error class
 
 Native AgentX profiling shares its profiler setup with fixed-sequence profiling. Configure capture steps and delay through
 `benchmark.profiler.torch_profiler` (`num_steps`, `start_seconds`); a missing setting
-becomes one capture of 256 steps, starting 300 seconds after measurement. A profile round
+becomes one capture of 256 steps (128 in a session), starting 300 seconds after measurement. In a session of vLLM or
+SGLang a missing `num_steps` is a window of 4,096 steps, of which ruppell records every step that computes a prompt and
+one decode step in 64; the PyTorch profiler, where it has to stand in, gets the 128. A profile round
 captures one window, so a YAML whose `num_profiles` is not 1 is refused when the session
 starts. A profile round adds the profiler layer to the round's launch, preserving the server's runtime paths, and opens its
 capture window once the replay reaches measurement. InferenceSuite owns the profiler

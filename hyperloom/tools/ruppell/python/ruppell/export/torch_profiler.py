@@ -17,6 +17,10 @@ under it. Here each kernel's ruppell scope becomes the op that launched it:
   These CPU intervals are synthetic (the replay launched them in one call);
   their GPU times and the attribution are ruppell's.
 
+A kernel's `args.module` is the module that launched it, by class, inside the one around it
+(`Qwen3MLP.RowParallelLinear`). A step's `user_annotation` has the step's time on the GPU (`args.gpu_us`) and,
+where the file leaves out the steps after it, the time up to the next step it holds (`args.unrecorded_us`).
+
 Kernels with no scope get a `cpu_op` named `unattributed`; kernels whose
 launching call was not recorded are left unlinked. The step markers are not
 exported; engine steps become `gpu_user_annotation` ranges. One process per
@@ -31,6 +35,7 @@ keeps apart modules of one class and still sums over layers.
 
 from __future__ import annotations
 
+import gzip
 import json
 import os
 from dataclasses import dataclass
@@ -39,9 +44,9 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 
 from ruppell.classify import LAYER
-from ruppell.engine import HOW_NAMES, OP_ATEN, OP_SCOPE, Analysis, analyze_run, process_dirs
+from ruppell.engine import HOW_NAMES, OP_ATEN, OP_SCOPE, Analysis, Proc, analyze_run, process_dirs
 from ruppell.export import window
-from ruppell.export.chrome import _window
+from ruppell.export.chrome import COPIES_TID, _window
 from ruppell.limits import for_run, is_collective, markdown
 
 DISPATCHES = "dispatch.bin"  # a process's record files: of its kernels,
@@ -49,6 +54,8 @@ CALLS = "api.bin"  # of its launching calls
 OPS = "ops.bin"  # and of its CPU op tree
 START = "start"  # the field of a kernel's or a call's record that holds its start
 CPU_OP = "cpu_op"  # the PyTorch profiler's category for an op on a host thread
+MEMCPY = "gpu_memcpy"  # its category for a copy on the GPU,
+HIP_KERNELS = {"__amd_rocclr_copy": MEMCPY, "__amd_rocclr_fill": "gpu_memset"}  # also one HIP runs as a kernel
 AC2G = "ac2g"  # and its flow from a launching call to a kernel: the flow events' category and name
 NS_PER_US = 1000.0  # records hold nanoseconds; a trace's times are in microseconds,
 DECIMALS = 4  # kept to a tenth of a nanosecond
@@ -143,26 +150,31 @@ class _Ranks:
 
     only: Optional[List[int]] = None
     t_zero: Optional[int] = None
+    launched: bool = False  # of the aten ops, only those that launched a kernel: the others are half of a server's file
 
 
 class _Kept:
     """What of a process a trace holds: the window's span ``w`` (None without a window), the step ids ``only``
-    exported alone (None: every step), the kernels kept, by index (``idx``), and the host windows of the steps
-    exported alone, in order (``cpu_iv``)."""
+    exported alone (None: every step), the kernels and the DMA engines' copies kept, by index (``idx``,
+    ``copies``), and the host windows of the steps exported alone, in order (``cpu_iv``)."""
 
     def __init__(self, a: Analysis, steps: Optional[Tuple[int, int]], only: Optional[List[int]]):
         d = a.proc.d
         w = _window(a, steps)
+        c = a.proc.copies
         keep = ~a.is_marker & ~a.untimed  # counter steps' kernels were serialized (gray-parrot)
+        copies = ~a.copy_untimed
         if w is not None:
             keep &= (d["start"] >= w[0]) & (d["start"] <= w[1])
+            copies &= (c["start"] >= w[0]) & (c["start"] <= w[1])
         cpu_iv: List[Tuple[int, int]] = []
         if only is not None:
             keep &= np.isin(a.step, np.asarray(sorted(only), dtype=a.step.dtype))
+            copies &= np.isin(a.copy_step, sorted(only))
             sel = [s for s in a.step_list if s["step"] in set(only)]
             cpu_iv = sorted((int(s.get("cpu_begin") or s["start"]), int(s.get("cpu_end") or s["end"])) for s in sel)
         self.w, self.only, self.cpu_iv = w, only, cpu_iv
-        self.idx = np.nonzero(keep)[0]
+        self.idx, self.copies = np.nonzero(keep)[0], np.nonzero(copies)[0]
 
 
 def _zero(a: Analysis, idx: np.ndarray, t_zero: Optional[int]) -> int:
@@ -199,12 +211,29 @@ class _Trace:
         self.host_pid, self.events = host_pid, ev
         self.names: Dict[int, str] = {}  # each GPU's name, by its device
         self.next_id = 1
+        self.op_ids: Dict[int, int] = {}  # an eager kernel's op, by its index in the op tree: its External id
+        # a module's class, by its scope's name: of the first scope of the name, an eager break takes it later
+        self.classes = {name: attrs.get("op") for kind, name, attrs in reversed(p.defs.values()) if kind == "scope"}
         self.unlinked = 0
         self.cpu_lo, self.cpu_hi = 1 << 64, 0  # the CPU span of the launches exported
 
     def us(self, t) -> float:
         """A record's time, in the trace's microseconds."""
         return round((int(t) - self.t0) / NS_PER_US, DECIMALS)
+
+
+def _module(classes: Dict[str, Optional[str]], scope: str) -> str:
+    """The module ``scope`` names and the one around it, by class (``Qwen3MLP.RowParallelLinear``), one name for all
+    layers. A part of the path without a class of its own keeps its name; a layer's index is left out."""
+    parts = scope.split(".")
+    labels = []
+    for n, part in enumerate(parts, 1):
+        cls = classes.get(".".join(parts[:n]))
+        if cls and cls not in parts:
+            labels.append(cls)
+        elif not part.isdigit():
+            labels.append(part)
+    return ".".join(labels[-2:])
 
 
 def _by_call(a: Analysis, idx: np.ndarray) -> Dict[int, List[int]]:
@@ -249,9 +278,9 @@ class _Call:
     def __init__(self, trace: _Trace, corr: int, members: List[int]):
         a, p, api, op_mode = trace.a, trace.a.proc, trace.a.proc.api, trace.op_mode
         ao, ac = trace.ao, trace.ac
-        j = int(np.searchsorted(ac, corr))
+        j = int(np.searchsorted(ac, np.uint64(corr)))  # a plain int converts the whole array, once a call
         rec = api[ao[j]] if j < len(ac) and ac[j] == corr else None
-        replayed = bool(a.is_replayed[members[0]]) if hasattr(a, "is_replayed") else False
+        replayed = bool(a.is_replayed[members[:1]].any()) if hasattr(a, "is_replayed") else False
         units = _replayed_units(trace, members) if replayed else [members]  # one op per eager call
         self.rec, self.replayed, self.units = rec, replayed, units
         if rec is not None:
@@ -270,12 +299,12 @@ class _Call:
 
 @dataclass(frozen=True)
 class _Unit:
-    """One op of a launching call in a trace: its kernels, the correlation of each (the first is also the op's
-    External id), the op's name and its scope, and its inputs' dims and types with the op tree's other
-    arguments."""
+    """One op of a launching call in a trace: its kernels, the correlation of each, the op's External id, its
+    name and its scope, and its inputs' dims and types with the op tree's other arguments."""
 
     kernels: List[int]
     corrs: List[int]
+    ext: int
     op: str
     scope: Optional[str]
     dims: list
@@ -305,7 +334,9 @@ def _unit(trace: _Trace, unit: List[int], replayed: bool) -> _Unit:
         for j in range(1, len(unit)):
             corrs[j] = trace.next_id
             trace.next_id += 1
-    return _Unit(unit, corrs, op, scope, dims, types, extra)
+    # an eager unit's op is the tree's own, written once: every kernel launched inside it has its id
+    ext = trace.op_ids.setdefault(int(a.cpu_op[i0]), c) if info and not replayed else c
+    return _Unit(unit, corrs, ext, op, scope, dims, types, extra)
 
 
 def _kernel_events(trace: _Trace, call: _Call, u: _Unit) -> None:
@@ -313,18 +344,20 @@ def _kernel_events(trace: _Trace, call: _Call, u: _Unit) -> None:
     the unit's launches end at them: at the first kernel of an eager unit, at each kernel of a replayed one."""
     a, d, ev, us, names = trace.a, trace.a.proc.d, trace.events, trace.us, trace.names
     rec, replayed = call.rec, call.replayed
-    unit, corrs, c, scope = u.kernels, u.corrs, u.corrs[0], u.scope
+    unit, corrs, scope = u.kernels, u.corrs, u.scope
+    module = _module(trace.classes, scope) if scope else None
     for i, ci in zip(unit, corrs):
         nm = a.kernel_name.get(int(d["kernel_id"][i]), str(int(d["kernel_id"][i])))
         dev = int(d["agent_id"][i])
         names.setdefault(dev, f"GPU {dev}")
         args = {
-            "External id": c,
+            "External id": u.ext,
             "correlation": ci,
             "device": dev,
             "stream": int(d["queue_id"][i]),
             "grid": [int(d["gx"][i]), int(d["gy"][i]), int(d["gz"][i])],
             "block": [int(d["wx"][i]), int(d["wy"][i]), int(d["wz"][i])],
+            "module": module,
             "ruppell_scope": scope,
             "ruppell_attribution": HOW_NAMES[int(a.how[i])],
             "ruppell_step": int(a.step[i]),
@@ -336,7 +369,7 @@ def _kernel_events(trace: _Trace, call: _Call, u: _Unit) -> None:
         ev.append(
             {
                 "ph": "X",
-                "cat": "kernel",
+                "cat": next((cat for name, cat in HIP_KERNELS.items() if nm.startswith(name)), "kernel"),
                 "name": nm,
                 "pid": dev,
                 "tid": int(d["queue_id"][i]),
@@ -360,9 +393,9 @@ def _kernel_events(trace: _Trace, call: _Call, u: _Unit) -> None:
             )
 
 
-def _real_launch(trace: _Trace, call: _Call, c: int) -> None:
-    """An eager call as it was made, for the real op the tree recorded around it, and the start of the flow
-    arrow to its kernel. ``c``: the unit's External id, which is also its correlation."""
+def _real_launch(trace: _Trace, call: _Call, ext: int, c: int) -> None:
+    """An eager call as it was made, with its External id and its correlation ``c``, and the start of the flow
+    arrow to what it launched."""
     ev, us, host_pid = trace.events, trace.us, trace.host_pid
     s, e, tid = call.s, call.e, call.tid
     ev.append(
@@ -374,7 +407,7 @@ def _real_launch(trace: _Trace, call: _Call, c: int) -> None:
             "tid": tid,
             "ts": us(s),
             "dur": round((e - s) / NS_PER_US, DECIMALS),
-            "args": {"External id": c, "correlation": c},
+            "args": {"External id": ext, "correlation": c},
         }
     )
     ev.append({"ph": "s", "cat": AC2G, "name": AC2G, "id": c, "pid": host_pid, "tid": tid, "ts": us(s)})
@@ -439,7 +472,7 @@ def _unit_launches(trace: _Trace, call: _Call, u: _Unit, room: Tuple[int, int]) 
     op's inside begins and how long it is; the launches share it in the kernels' order."""
     a, ev, us, host_pid = trace.a, trace.events, trace.us, trace.host_pid
     replayed, tid = call.replayed, call.tid
-    unit, corrs, c = u.kernels, u.corrs, u.corrs[0]
+    unit, corrs = u.kernels, u.corrs
     x0, w_ = room
     m = len(unit) if replayed else 1
     for j in range(m):
@@ -454,7 +487,7 @@ def _unit_launches(trace: _Trace, call: _Call, u: _Unit, room: Tuple[int, int]) 
                 "tid": tid,
                 "ts": us(r0),
                 "dur": round((r1 - r0) / NS_PER_US, DECIMALS),
-                "args": {"External id": c, "correlation": corrs[j]},
+                "args": {"External id": u.ext, "correlation": corrs[j]},
             }
         )
         ev.append(
@@ -474,7 +507,7 @@ def _shared_launches(trace: _Trace, call: _Call, u: _Unit, n: int) -> None:
     """The host side of unit ``n`` of a call whose interval its units share: the ops around the unit at its
     graph's capture, the unit's op over its slice of the interval, and its launches inside the op."""
     ev, us, host_pid, tid = trace.events, trace.us, trace.host_pid, call.tid
-    c, op, scope, dims, types, extra = u.corrs[0], u.op, u.scope, u.dims, u.types, u.extra
+    op, scope, dims, types, extra = u.op, u.scope, u.dims, u.types, u.extra
     # the call's interval, shared out among its units in order; each op
     # ends 2 ns before the next begins, so no float rounding of ts + dur
     # makes a reader nest one inside the other (TraceLens then drops it).
@@ -485,7 +518,7 @@ def _shared_launches(trace: _Trace, call: _Call, u: _Unit, n: int) -> None:
     _outer_around(trace, call, outer, a_)
     dd = len(outer)
     call.last_b = b_
-    op_args = {"External id": c, "Input Dims": dims, "Input type": types, **extra, "ruppell_scope": scope}
+    op_args = {"External id": u.ext, "Input Dims": dims, "Input type": types, **extra, "ruppell_scope": scope}
     ev.append(
         {
             "ph": "X",
@@ -517,15 +550,48 @@ def _call_events(trace: _Trace, corr: int, members: List[int]) -> None:
             continue
         if trace.op_mode and not call.replayed:
             # the real call, inside the real op the tree recorded
-            _real_launch(trace, call, u.corrs[0])
+            _real_launch(trace, call, u.ext, u.corrs[0])
             continue
         _shared_launches(trace, call, u, n)
     if call.open_:
         _close_outer(trace, call, 0, call.last_b)
 
 
-def _aten_event(trace: _Trace, r) -> None:
-    """A slice for an aten op of the tree (``r``: its record), on its host thread, with its inputs."""
+def _copy_event(trace: _Trace, j: int) -> None:
+    """Copy ``j`` that a DMA engine ran, on the copies' track of its GPU, and its launching call."""
+    a, us, c = trace.a, trace.us, trace.next_id
+    x = a.proc.copies[j]
+    trace.next_id += 1
+    dev = int(x["src_device" if a.copy_names[j] == "Memcpy DtoH" else "dst_device"])
+    trace.events.append(
+        {
+            "ph": "X",
+            "cat": MEMCPY,
+            "name": a.copy_names[j],
+            "pid": dev,
+            "tid": COPIES_TID,
+            "ts": us(x["start"]),
+            "dur": round(int(x["end"] - x["start"]) / NS_PER_US, DECIMALS),
+            "args": {
+                "External id": c,
+                "correlation": c,
+                "device": dev,
+                "stream": COPIES_TID,
+                "bytes": int(x["bytes"]),
+                "ruppell_scope": a.scope_name(int(a.copy_scope[j])),
+                "ruppell_step": int(a.copy_step[j]),
+            },
+        }
+    )
+    flow = {"ph": "f", "bp": "e", "cat": AC2G, "name": AC2G, "id": c, "pid": dev, "tid": COPIES_TID}
+    call = _Call(trace, int(x["corr"]), [])
+    if call.rec is not None:
+        trace.events.append({**flow, "ts": us(x["start"])})
+        _real_launch(trace, call, c, c)
+
+
+def _aten_event(trace: _Trace, j: int, r) -> None:
+    """A slice for the tree's aten op ``j`` (``r``: its record), on its host thread, with its inputs and External id."""
     p, ev, us, host_pid = trace.a.proc, trace.events, trace.us, trace.host_pid
     sig = p.op_sigs.get(int(r["id"]), {})
     ev.append(
@@ -538,6 +604,7 @@ def _aten_event(trace: _Trace, r) -> None:
             "ts": us(r["t0"]),
             "dur": round(int(r["t1"] - r["t0"]) / NS_PER_US, DECIMALS),
             "args": {
+                **({"External id": trace.op_ids[j]} if j in trace.op_ids else {}),
                 "Input Dims": sig.get("dims") or [],
                 "Input type": sig.get("types") or [],
                 **_op_args(sig),
@@ -587,7 +654,7 @@ def _scope_events(trace: _Trace, j: int, r) -> None:
         )
 
 
-def _op_events(trace: _Trace, kept: _Kept) -> None:
+def _op_events(trace: _Trace, kept: _Kept, launched: bool) -> None:
     """The CPU op tree around the launches written: its aten ops and its scopes, on their host threads. Where
     steps are exported alone, only the ops inside those steps' host windows."""
     o, cpu_lo, cpu_hi = trace.a.proc.ops, trace.cpu_lo, trace.cpu_hi
@@ -600,10 +667,12 @@ def _op_events(trace: _Trace, kept: _Kept) -> None:
         ends = np.array([y for _, y in cpu_iv], dtype=np.int64)
         k = np.searchsorted(starts, o["t0"].astype(np.int64), side="right") - 1
         om &= (k >= 0) & (o["t0"].astype(np.int64) <= ends[np.clip(k, 0, None)])
+    if launched:
+        om &= (o["kind"] == OP_SCOPE) | np.isin(np.arange(len(o)), list(trace.op_ids))
     for j in np.nonzero(om)[0].tolist():
         r = o[j]
         if int(r["kind"]) == OP_ATEN:
-            _aten_event(trace, r)
+            _aten_event(trace, j, r)
         else:
             _scope_events(trace, j, r)
 
@@ -632,17 +701,19 @@ def _step_events(trace: _Trace, kept: _Kept) -> None:
     by_t = np.argsort(api["start"], kind="stable")
     api_t, api_thr = api["start"][by_t], api["thread_id"][by_t]
     ann_id = trace.next_id
-    for s in a.step_list:
-        if w is not None and (s["start"] < w[0] or s["end"] > w[1]):
-            continue
-        if only is not None and s["step"] not in set(only):
-            continue
+    exported = [
+        s
+        for s in a.step_list
+        if (w is None or (s["start"] >= w[0] and s["end"] <= w[1])) and (only is None or s["step"] in set(only))
+    ]
+    for s, held in zip(exported, [*exported[1:], None]):
         f = s["fields"]
         nm = (
             f.get("annotation")
             or f"step {s['step']} {f.get('kind', f.get('phase', ''))} r{f.get('running_requests', '')} rows{f.get('rows', '')}".strip()
         )
         k, ann_id = ann_id, ann_id + 1
+        dur = round(int(s["end"] - s["start"]) / NS_PER_US, DECIMALS)
         ev.append(
             {
                 "ph": "X",
@@ -651,10 +722,13 @@ def _step_events(trace: _Trace, kept: _Kept) -> None:
                 "pid": dev0,
                 "tid": 0,
                 "ts": us(s["start"]),
-                "dur": round(int(s["end"] - s["start"]) / NS_PER_US, DECIMALS),
+                "dur": dur,
                 "args": {**f, "External id": k, "ruppell_step": s["step"]},
             }
         )
+        unrecorded = {}
+        if held is not None and held["step"] != s["step"] + 1:
+            unrecorded["unrecorded_us"] = round(int(held["start"] - s["end"]) / NS_PER_US, DECIMALS)
         cb, ce = s.get("cpu_begin"), s.get("cpu_end")
         if cb is None or ce is None or ce < cb:
             continue
@@ -670,7 +744,7 @@ def _step_events(trace: _Trace, kept: _Kept) -> None:
                 "tid": tid,
                 "ts": us(cb),
                 "dur": round(int(ce - cb) / NS_PER_US, DECIMALS),
-                "args": {"External id": k},
+                "args": {"External id": k, "gpu_us": dur, **unrecorded},
             }
         )
 
@@ -689,8 +763,10 @@ def _build(
     trace = _Trace(a, _zero(a, kept.idx, ranks.t_zero), op_names)
     for corr, members in _by_call(a, kept.idx).items():
         _call_events(trace, corr, members)
+    for j in kept.copies.tolist():
+        _copy_event(trace, j)
     if trace.op_mode and trace.cpu_hi:
-        _op_events(trace, kept)
+        _op_events(trace, kept, ranks.launched)
     for dev, label in trace.names.items():
         trace.events.append({"ph": "M", "name": "process_name", "pid": dev, "args": {"name": label}})
     if trace.names:  # engine steps, as a PyTorch trace's user annotations are
@@ -721,6 +797,14 @@ def export(run_dir: str, out: str, process: int = 0, steps: Optional[Tuple[int, 
     with open(out, "w") as f:
         json.dump(trace, f)
     return trace["otherData"]["ruppell"]
+
+
+def export_steps(proc_dir: str, steps: List[int], out: str) -> None:
+    """The trace of the engine steps ``steps`` of the process whose records are in ``proc_dir``; gzipped where ``out``
+    ends in ``.gz``."""
+    trace = _build(Analysis(Proc(proc_dir)), proc_dir, None, "op", _Ranks(only=steps, launched=True))
+    with gzip.open(out, "wt", compresslevel=3) if out.endswith(".gz") else open(out, "w") as f:
+        f.write(json.dumps(trace))
 
 
 def pick_steps(a: Analysis, steps: Optional[Tuple[int, int]], kind: str, max_steps: int) -> List[int]:

@@ -168,6 +168,28 @@ def test_memory_the_pod_accounts_for_to_within_the_tolerance_is_not_foreign(pod:
     assert _whats(reading, before_test=False) == []
 
 
+@pytest.mark.parametrize(("queues", "listed_mib", "files_mib"), [(3, 905, 373), (4, 2687, 1978), (7, 4216, 2977)])
+def test_the_context_save_areas_of_a_servers_queues_are_not_foreign_memory(
+    pod: KernelTree, queues: int, listed_mib: int, files_mib: int
+) -> None:
+    """A booting vLLM 0.36.0 server on an MI300X, as read there: the kernel lists 177 MiB more per queue than its files
+    say, and no look saw the server before its third queue."""
+    pod.holds(3001, _CARD, vram=listed_mib << 20, queues=queues)
+    pod.process(101)
+    pod.renders(101, _CARD, kib=files_mib << 10)
+
+    reading = _read(pod)
+
+    assert _whats(reading, before_test=False) == []
+    assert reading.accounted_holders() == frozenset({(_CARD, 3001)})
+
+
+def test_memory_beyond_the_context_save_areas_of_a_holders_queues_is_foreign(pod: KernelTree) -> None:
+    pod.holds(3002, _CARD, vram=1 << 30, queues=2)
+
+    assert [i.key for i in _read(pod).intrusions(_NOBODY, before_test=False)] == [("unaccounted", _CARD)]
+
+
 def test_an_open_drm_file_shared_by_two_descriptors_counts_once(pod: KernelTree) -> None:
     """A forked worker inherits the server's render node: counted twice, the pod would seem to hold what it does not."""
     _serve(pod)

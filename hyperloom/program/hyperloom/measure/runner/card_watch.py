@@ -17,8 +17,8 @@ once.
 While the test runs and after it, the test's own server stops: its descriptors close and the kernel still lists its memory
 for as long as the driver takes to free it, which can be longer for hundreds of GiB. In a pod
 that memory is then accounted for by no process the container sees, as a foreign holder's would be. The watch therefore
-remembers every holder a look found accounted for on a card (the test's own) and does not count memory on a card all of
-whose holders it remembers; a holder it never saw accounted for, or a second one, still counts, however long the first one
+remembers every holder a look found accounted for on a card where a process of the container reports memory (the test's
+own) and does not count memory on a card all of whose holders it remembers; a holder it never saw accounted for, or a second one, still counts, however long the first one
 takes to go.
 
 What is done about it is the card guard's say. Enforcing, which is the default, the result is refused as
@@ -59,12 +59,13 @@ within 512 MiB for each holder of the card of the process it stands in for when 
 on every card can pass it on from card to card, up to 512 MiB further for each holder of each card it passes through;
 where the test's own holders drift from their files no fixed distance holds, a re-pairing through such a holder carrying
 it up to twice that drift further); a card's lone holder passes at any size up to what the processes of this container
-report on that card plus 512 MiB; and no memory may be held that no process of this container accounts for beyond 512
-MiB for each holder with more than a few MiB (32 MiB) on the card, and 512 MiB on a card with none, as each holder's
-kernel figure drifts from its files, so a server and a probe served beside it each 300 MiB above their files are not
-reported; a holder with a few MiB on a card whose process, by the kernel's id, holds more on another of the cards is
-that card's holder and not a second one here, such as a rank of a server copying to a peer card): the result says so in
-its ``method``.
+report on that card plus 512 MiB and 192 MiB for each of its queues; and no memory may be held that no process of this
+container accounts for beyond 512 MiB for each holder with more than a few MiB (32 MiB) on the card, and 512 MiB on a
+card with none, as each holder's kernel figure drifts from its files, and 192 MiB for each queue of those holders, whose
+context save area the kernel lists and no file says, so a server and a probe served beside it each 300 MiB above their
+files are not reported; a holder with a few MiB on a card whose process, by the kernel's id, holds more on another of
+the cards is that card's holder and not a second one here, such as a rank of a server copying to a peer card): the
+result says so in its ``method``.
 """
 
 from __future__ import annotations

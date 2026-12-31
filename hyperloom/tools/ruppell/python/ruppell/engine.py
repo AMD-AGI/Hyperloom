@@ -13,7 +13,7 @@ Its rules, at serving size (tens of millions of dispatches per process):
 - steps are intervals between marker kernels on the GPU timeline.
 
 For serving: when a process recorded the CPU window of
-its steps, only kernels on the queues its markers ran on (the compute
+its steps, only kernels on the queue their step's markers ran on (the compute
 stream) are placed by GPU time; kernels on other queues belong to the step
 whose CPU window launched them, and those running outside that step on the
 GPU are counted.

@@ -24,6 +24,9 @@ from __future__ import annotations
 import os
 from typing import Dict, Optional, Tuple
 
+#: The adapter state's key for the engine steps a server's profile window has recorded: None outside the window, absent
+#: where no such window decides (ruppell.adapters.torch_profiler).
+RECORDING = "recording"
 KINDS = ("decode", "prefill", "mixed", "empty")
 SKIP_DEFAULT = ("prefill", "mixed", "empty")
 
@@ -94,23 +97,37 @@ def window_detail(state: dict, sid: int, kind: Optional[str], kn: Tuple[int, int
     return False
 
 
+def closed(state: dict) -> bool:
+    """Whether the next engine step is outside the server's profile window: nothing of it is recorded."""
+    import ruppell
+
+    if state.get(RECORDING, ()) is not None:
+        return False
+    if state.get("detail", True):  # the start-up has ended
+        ruppell.detail(False)
+        state["detail"] = False
+    return True
+
+
 def sample(state: dict, sid: int, kind: Optional[str] = None) -> Optional[bool]:
     """RUPPELL_DETAIL and RUPPELL_DETAIL_KINDS for engine step ``sid`` of ``kind``, in a serving adapter whose
     state is ``state``: the tool's kernel detail is switched where the step's differs from the one in force.
     Returns whether the step is a sampled detail step (None: full detail, every step traced)."""
     import ruppell
 
-    kn = state.get("sampling")
-    if kn is None:
+    kn, window = state.get("sampling"), state.get(RECORDING)
+    if kn is None and window is None:
         return None
     # the kind comes from the scheduler output every rank receives, so ranks agree
-    on = window_detail(state, sid, kind, kn, state.get("detail_skip", ()))
+    on = kn is None or window_detail(state, sid, kind, kn, state.get("detail_skip", ()))
     rate = state.get("detail_kinds", {}).get(kind)
     if rate is not None:
         counts = state.setdefault("kind_count", {})
         i = counts.get(kind, 0)
         counts[kind] = i + 1
         on = on or (i % rate[1]) < rate[0]
+    if on and window is not None:
+        window.append(sid)
     if on != state.get("detail", True):
         ruppell.detail(on)
         state["detail"] = on

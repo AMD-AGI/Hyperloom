@@ -93,13 +93,13 @@ def test_the_time_before_the_first_round_is_the_kernel_tables_and_the_rebuilt_fr
         clock.advance(2.0)
         return result("test", slot)
 
-    traced = local._traced
+    measure = local._measure
 
-    def slow_traced(*args):
+    def slow_measure(*args):
         clock.advance(1.5)
-        return traced(*args)
+        return measure(*args)
 
-    monkeypatch.setattr(local, "_traced", slow_traced)
+    monkeypatch.setattr(local, "_measure", slow_measure)
 
     outcome, _ = _run(monkeypatch, clock, _call(tmp_path), {"test": slow_round})
 

@@ -22,10 +22,10 @@ a dispatch's results depend on the records near it, with the exceptions handled 
 - The step after a counter step is left out of timing, and can be the next slice's first. The plan lists those
   steps (``after_counter_steps``).
 - A kernel's step is found among the process's steps, by a rule decided over the process. A kernel on a queue
-  that carries markers goes by its time on the GPU; one on another queue goes by the host window its launch
+  its step's markers ran on goes by its time on the GPU; one on another queue goes by the host window its launch
   falls in, unless a step of the process has no host window, and then every kernel goes by its time on the
-  GPU. The plan knows the queues that carry markers (``compute_queues``) and every step's window on the GPU
-  (``step_ids``, ``step_start``, ``step_end``), and each slice reads the steps' host times whole. So the
+  GPU. The plan knows every step's window on the GPU and its markers' queue (``step_ids``, ``step_start``,
+  ``step_end``, ``step_queue``), and each slice reads the steps' host times whole. So the
   analysis places a slice's kernels among every step of the process, as it places the whole process's
   (Analysis._steps), and counts them so (inside one step, inside two that overlap, outside any).
 So a slice needs nothing from the slices before it, only the plan: slices can be analysed in any order.
@@ -316,7 +316,7 @@ class SlicePlan:
     - ``after_counter_steps``: the steps that follow a counter step.
     - ``step_ids``, ``step_start``, ``step_end``: every step with both of its markers, in the order of its
       begin marker on the GPU, with its window there as the analysis takes it (its last begin marker's start
-      to its last end marker's end).
+      to its last end marker's end); ``step_queue``: the queue that begin marker ran on.
     - ``compute_queues``: the queues that carry markers.
     - ``window_slice``, ``window_span``, ``window_exact`` (a plan around a window of steps): the slice that
       holds the window, the window's span on the GPU, and whether the slice holds every record of the span.
@@ -384,6 +384,7 @@ class SlicePlan:
         self.step_ids = np.zeros(0, np.int64)
         self.step_start = np.zeros(0, np.uint64)
         self.step_end = np.zeros(0, np.uint64)
+        self.step_queue = np.zeros(0, np.uint64)
         self.compute_queues: List[int] = []
         if not scan.m_corr:
             return
@@ -397,17 +398,18 @@ class SlicePlan:
         self.compute_queues = sorted({int(q) for q in mq[coded]})
         begin_at: Dict[int, int] = {}
         end_at: Dict[int, int] = {}
-        for _, (sid, k, st, en) in sorted(
-            zip(mr[coded].tolist(), zip(step.tolist(), kind.tolist(), ms[coded].tolist(), me[coded].tolist()))
-        ):
+        queue_of: Dict[int, int] = {}
+        columns = (step, kind, ms[coded], me[coded], mq[coded])
+        for _, (sid, k, st, en, q) in sorted(zip(mr[coded].tolist(), zip(*(c.tolist() for c in columns)))):
             if k == 1:
-                begin_at[sid] = st  # the last marker of a step wins, as in the analysis
+                begin_at[sid], queue_of[sid] = st, q  # the last marker of a step wins, as in the analysis
             else:
                 end_at[sid] = en
         order = sorted((s for s in sorted(begin_at) if s in end_at), key=lambda s: begin_at[s])
         self.step_ids = np.array(order, np.int64)
         self.step_start = np.array([begin_at[s] for s in order], np.uint64)
         self.step_end = np.array([end_at[s] for s in order], np.uint64)
+        self.step_queue = np.array([queue_of[s] for s in order], np.uint64)
         self.after_counter_steps = {
             y for x, y in zip(order, order[1:]) if x in counter_steps and y not in counter_steps
         }
