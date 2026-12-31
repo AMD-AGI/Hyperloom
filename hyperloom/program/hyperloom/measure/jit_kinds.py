@@ -24,6 +24,7 @@ __all__ = [
     "FLYDSL",
     "HIT",
     "KINDS",
+    "KINDS_BY_NAME",
     "MISS",
     "STATES",
     "TRITON",
@@ -97,11 +98,9 @@ FLYDSL = CacheKind(
 )
 
 KINDS = (AITER_JIT, AITER_CPP, TRITON, FLYDSL)
+KINDS_BY_NAME = {kind.name: kind for kind in KINDS}
 
 
 def kind_named(name: str) -> CacheKind:
     """The kind called ``name``; a :class:`KeyError` for one this version does not know."""
-    for kind in KINDS:
-        if kind.name == name:
-            return kind
-    raise KeyError(name)
+    return KINDS_BY_NAME[name]

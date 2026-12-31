@@ -242,19 +242,13 @@ def pinned_checkouts(
     for component, recipe in recipes.items():
         if recipe.commit_source is not CommitSource.PINNED_CHECKOUT:
             continue
-        checkout = _component_checkout(component, environ)
-        if checkout is not None:
-            found.append(PinnedCheckout(component, _clean_head(checkout), checkout))
+        try:
+            checkout = locate_checkout(COMPONENT_LAYOUTS[component], environ).path
+        except UnsupportedComponentError as exc:
+            logger.debug("%s is not built from the framework checkout: %s", component, exc)
+            continue
+        found.append(PinnedCheckout(component, _clean_head(checkout), checkout))
     return found
-
-
-def _component_checkout(component: str, environ: Mapping[str, str] = os.environ) -> Path | None:
-    """The framework checkout ``environ`` names, when it is a checkout of ``component``."""
-    try:
-        return locate_checkout(COMPONENT_LAYOUTS[component], environ).path
-    except UnsupportedComponentError as exc:
-        logger.debug("%s is not built from the framework checkout: %s", component, exc)
-        return None
 
 
 def _clean_head(checkout: Path) -> str:

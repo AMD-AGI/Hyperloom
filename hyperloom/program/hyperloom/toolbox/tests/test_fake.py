@@ -193,19 +193,12 @@ async def _reran_clear(box: FakeToolbox, request: TestRequest | None = None) -> 
     return result.attempts[0].sandbox.node_name
 
 
-async def test_two_non_reproducing_failures_on_the_only_node_are_counted_and_do_not_quarantine_it(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
+async def test_two_non_reproducing_failures_on_the_only_node_do_not_quarantine_it() -> None:
     book = MemoryBlackboard()
     box = _toolbox(blackboard=book, nodes=("a",))
-    with caplog.at_level("INFO", logger="hyperloom.toolbox.toolbox"):
-        assert await _reran_clear(box) == "a"
-        assert await _reran_clear(box, _request("b2")) == "a"
+    assert await _reran_clear(box) == "a"
+    assert await _reran_clear(box, _request("b2")) == "a"
     assert book.of("quarantine") == []
-    assert [r.getMessage().split(";")[0] for r in caplog.records] == [
-        "node a not quarantined: single node (1 failures counted",
-        "node a not quarantined: single node (2 failures counted",
-    ]
     result = await _run_one(box, _request("b3"))
     assert result.validity is Validity.SUCCEEDED and result.attempts[0].sandbox.same_node is False
 

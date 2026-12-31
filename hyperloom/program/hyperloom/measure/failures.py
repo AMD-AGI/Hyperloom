@@ -102,8 +102,8 @@ FRAMEWORK_VERSION_MISMATCH = "framework_version_mismatch"
 #: or on a local host every card held by a process outside the toolbox. Retried like any infrastructure failure.
 RUNNER_START_TIMEOUT = "runner_start_timeout"
 
-#: A listed result file whose every copy out of the sandbox received another byte count than the signed manifest lists
-#: (``hyperloom.measure.hosted_copy``); the detail names the path and both sizes. The platform's file API ended the
+#: A listed result file whose copy out of the sandbox received another byte count than the signed manifest lists
+#: (``hyperloom.measure.hosted``); the detail names the path and both sizes. The platform's file API ended the
 #: transfer early, so neither the candidate nor the node is to blame: ``hyperloom.toolbox.attempts`` retries
 #: it in a new sandbox after a wait and does not hold it against the node. A download whose sizes all match and then
 #: fails verification stays a refused result.
@@ -113,14 +113,14 @@ RESULT_DOWNLOAD_INCOMPLETE = "result_download_incomplete"
 #: instead of polling until the test's timeout. Retried like any infrastructure failure.
 RUNNER_EXITED = "runner_exited"
 
-#: The files a test that succeeded left add up to more than its result may carry (``hyperloom.measure.runner.inventory``;
-#: a failed test's largest files are left out instead, ``runner.trace_fit``), so the runner signs no result and nothing
+#: The files a test that succeeded left add up to more than its result may carry (``hyperloom.measure.runner.output``;
+#: a failed test's largest files are left out instead, ``fit_failed_output``), so the runner signs no result and nothing
 #: about the candidate was learned. A fresh sandbox runs the same test and writes the same output: an infrastructure
 #: failure that is not retried (``hyperloom.toolbox.attempts``) and not held against the node.
 OUTPUT_TOO_LARGE = "output_too_large"
 #: A rocprofv3 kernel trace was cut short before ``<pid>_agent_info.csv`` was written, so no dispatch table was kept.
 PROFILE_TRACE_CUT = "profile_trace_cut"
-#: The output holds a link, a special file or a name the result bundle owns (``hyperloom.measure.runner.inventory``),
+#: The output holds a link, a special file or a name the result bundle owns (``hyperloom.measure.runner.output``),
 #: so the runner signs no result of it: a program error.
 UNSAFE_OUTPUT = "unsafe_output"
 #: The runner raised an error it has no class for; its message names where. A defect of the runner: a program error.
@@ -541,20 +541,16 @@ def _named_by_logs(
     """
     if _PORT_IN_USE.search(text):
         return _infra(PORT_IN_USE_REASON)
-    full = log_causes.disk_full(text)
-    if full:
-        # Before the signatures: a full disk breaks whatever was writing, and the traceback it leaves can match one.
-        return _infra(f"{DISK_FULL}: {full}")
-    refused_cache = _hf_cache_refusal(parts)
-    if refused_cache:
-        # Before the signatures: the evaluation that could not take the lock dies on it with a Python exception.
-        return _infra(f"{HF_CACHE_PERMISSION}: {refused_cache}")
-    stalled_fetch = log_causes.git_fetch_timeout(text)
-    if stalled_fetch:
-        return _infra(f"{GIT_FETCH_TIMEOUT}: {stalled_fetch}")
-    hang = log_causes.jit_build_timeout(text)
-    if hang:
-        return _infra(f"{JIT_BUILD_TIMEOUT}: {hang}")
+    for kind, cause in (
+        # Before the signatures: a full disk breaks whatever was writing, and the traceback it leaves can match one;
+        # the evaluation that could not take a cache's lock dies on it with a Python exception.
+        (DISK_FULL, log_causes.disk_full(text)),
+        (HF_CACHE_PERMISSION, _hf_cache_refusal(parts)),
+        (GIT_FETCH_TIMEOUT, log_causes.git_fetch_timeout(text)),
+        (JIT_BUILD_TIMEOUT, log_causes.jit_build_timeout(text)),
+    ):
+        if cause:
+            return _infra(f"{kind}: {cause}")
     signature = classify_failure(text)
     if signature.kind == RESOURCE_CONSTRAINT:
         capacity = log_causes.engine_capacity(text)

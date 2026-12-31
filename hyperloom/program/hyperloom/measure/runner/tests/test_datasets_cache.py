@@ -7,6 +7,7 @@ lock for writing on every load, so a read-only cache would fail every AgentX rep
 from __future__ import annotations
 
 import errno
+import logging
 import os
 import pwd
 import subprocess
@@ -167,6 +168,47 @@ def test_a_corpus_the_registry_does_not_name_is_unresolved(tmp_path: Path) -> No
     assert needed == DatasetsNeeded((), ("sharegpt", "acme/own-traces"))
     without_staging = datasets_needed(points[:1], base_client_env={}, accuracy=True, staged_root=None)
     assert without_staging == DatasetsNeeded((), ("sharegpt",))
+
+
+def test_a_staging_whose_registry_and_task_cannot_be_read_names_nothing_and_says_which_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    staged = tmp_path / "staged"
+    point = _point(agentx=True, envs={"WEKA_LOADER_OVERRIDE": TRACE})
+
+    with caplog.at_level(logging.WARNING, logger=datasets_cache.log.name):
+        needed = datasets_needed([point], base_client_env={}, accuracy=True, staged_root=staged)
+
+    assert needed == DatasetsNeeded((), (TRACE,))
+    registry, task = staged / CLIENT_SITE_PACKAGES / "aiperf/plugin/plugins.yaml", staged / GSM8K_TASK
+    said = [record.getMessage() for record in caplog.records]
+    assert len(said) == 2
+    assert said[0].startswith(f"the AgentX client's loader registry {registry} is unreadable: ")
+    assert said[1].startswith(f"the staged GSM8K task {task} is unreadable: ")
+
+
+def test_a_registry_that_lists_no_loaders_names_no_repository_and_a_point_without_a_corpus_loads_none(
+    tmp_path: Path,
+) -> None:
+    staged = _staged(tmp_path)
+    (staged / CLIENT_SITE_PACKAGES / "aiperf/plugin/plugins.yaml").write_text(
+        "public_dataset_loader: [not, a, mapping]\n", encoding="utf-8"
+    )
+    points = [_point(agentx=True, envs={"WEKA_LOADER_OVERRIDE": TRACE}), _point(agentx=True)]
+
+    assert datasets_needed(points, base_client_env={}, accuracy=False, staged_root=staged) == DatasetsNeeded(
+        (), (TRACE,)
+    )
+
+
+def test_a_point_variable_set_to_nothing_leaves_the_corpus_to_the_base(tmp_path: Path) -> None:
+    point = _point(agentx=True, envs={"WEKA_LOADER_OVERRIDE": None, "TP": 8})
+
+    needed = datasets_needed(
+        [point], base_client_env={"WEKA_LOADER_OVERRIDE": CAPPED}, accuracy=False, staged_root=_staged(tmp_path)
+    )
+
+    assert needed == DatasetsNeeded((CAPPED_REPO,), ())
 
 
 # --- the cache datasets uses ------------------------------------------------------------------------------------------

@@ -140,6 +140,39 @@ def test_a_sheet_that_breaks_the_contract_is_refused_by_the_reader_and_by_the_sc
     assert list(VALIDATOR.iter_errors(document)) != [], "the schema accepts what the reader refuses"
 
 
+def _twice(items: list[Any]) -> None:
+    items.append(copy.deepcopy(items[0]))
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: _twice(d["environment"]["roots"][0]["entries"]), r"roots\[0\]\.entries: a path appears twice"),
+        (lambda d: _twice(d["environment"]["roots"]), r"spec\.environment\.roots: an id appears twice"),
+        (lambda d: _twice(d["attachments"]), r"spec\.attachments: an id appears twice"),
+        (lambda d: d.update(unset_envs="PYTHONPATH"), r"spec\.unset_envs: expected an array"),
+        (lambda d: d.update(unset_envs=["A-B"]), r"spec\.unset_envs\[0\]: not an environment variable name"),
+    ],
+    ids=["entry-path", "root-id", "attachment-id", "unset-not-a-list", "unset-not-a-name"],
+)
+def test_a_sheet_that_names_one_thing_twice_or_unsets_no_list_of_names_is_refused(change: Any, message: str) -> None:
+    with pytest.raises(DocumentError, match=message):
+        MeasurementSpec.from_document(_edit(change))
+
+
+def test_an_optional_key_that_is_null_reads_as_one_that_is_absent() -> None:
+    def nulled(d: dict[str, Any]) -> None:
+        d["hardware"].update(card=None, perf_level=None, allow_shared_npm_node=None)
+        d["procedure"].update(server_pins=None, checkpoint=None, boot_budget_sec=None)
+        d["meta"].update(priority=None)
+
+    spec = MeasurementSpec.from_document(_edit(nulled))
+    plain = MeasurementSpec.from_document(_edit(lambda d: d["meta"].update(priority=None)))
+
+    assert spec == plain and spec.to_bytes() == plain.to_bytes()
+    assert (spec.procedure.server_pins, spec.procedure.checkpoint, spec.hardware.card) == (ServerPins(), None, None)
+
+
 def test_a_config_whose_hash_does_not_match_its_text_is_refused() -> None:
     document = _edit(lambda d: d["config"][0].update(yaml=d["config"][0]["yaml"] + "# edited\n"))
     with pytest.raises(DocumentError, match="does not match the YAML text"):
@@ -349,6 +382,7 @@ def test_the_schema_lists_the_levels_states_and_modes_the_reader_takes() -> None
         lambda d: d["hardware"].update(partition_mode="CPX"),
         lambda d: d["image"].update(digest="sha256:" + "99" * 32),
         _other_staging,
+        lambda d: d["tools"]["inferencex"].update(commit="c" * 40),
         lambda d: d["process_env"].update(AITER_LOG_LEVEL="DEBUG"),
         lambda d: d["platform_env"].update(NCCL_IB_SL="4"),
         lambda d: d["unset_envs"].append("OTHER"),
@@ -364,6 +398,7 @@ def test_the_schema_lists_the_levels_states_and_modes_the_reader_takes() -> None
         "declared partition mode",
         "image",
         "staging",
+        "inferencex commit",
         "process_env",
         "platform_env",
         "unset_envs",

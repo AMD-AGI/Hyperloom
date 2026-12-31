@@ -14,6 +14,7 @@ from hyperloom.common.perf_metric import (
     GRADED_INTVTY_P50_CHECKPOINT,
     graded_axes_of,
 )
+from hyperloom.measure.checkpoint import read_ruling
 from hyperloom.rounds.grid import grid_runner as gr
 from hyperloom.rounds.workload.agentx_checkpoint import (
     CHECKPOINT_ARTIFACT_NAME,
@@ -174,8 +175,6 @@ async def test_grid_records_a_round_its_checkpoint_stopped(tmp_path, monkeypatch
 
     monkeypatch.setattr(gr, "suite_route", lambda session_dir: object())
     monkeypatch.setattr(gr, "run_grid_suite_round", _stopped_at_checkpoint)
-    # A checkpoint judges an AgentX round, and an AgentX point is measured once: no discarded bench precedes it.
-    monkeypatch.setattr(gr, "warms_up", lambda config_path: False)
     result = await run_grid(
         variant=GridVariant("vA"),
         output_root=tmp_path / "out",
@@ -183,9 +182,6 @@ async def test_grid_records_a_round_its_checkpoint_stopped(tmp_path, monkeypatch
         checkpoint=checkpoint,
     )
     assert seen == [checkpoint]
-    assert (result.name, result.error_class, result.error, result.intvty_p50_checkpoint) == (
-        "vA",
-        AGENTX_EARLY_STOP_ERROR_CLASS,
-        _SUMMARY,
-        20.0,
-    )
+    assert (result.name, result.error_class, result.error) == ("vA", AGENTX_EARLY_STOP_ERROR_CLASS, _SUMMARY)
+    ruling = read_ruling(tmp_path / "out")
+    assert ruling is not None and (ruling.candidate_p50, ruling.stopped) == (20.0, True)

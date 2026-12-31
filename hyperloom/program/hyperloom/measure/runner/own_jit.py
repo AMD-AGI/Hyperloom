@@ -9,34 +9,20 @@ gets no JIT directory from the cache (none is configured, or the aiter kinds are
 the image, where every later test on the node loads it. Such a server is told ``AITER_JIT_DIR`` of a directory of the
 test's own, holding links to the image's prebuilt modules (as the cache's directory does), so it builds only what the
 image lacks and what the test's tuned tables or build variables make stale, a module hyperloom's prewarm built under
-other variables than the server's among them (:func:`~hyperloom.measure.jit.prewarmed.unlike_prewarmed`).
+other variables than the server's among them (:class:`~hyperloom.measure.runner.jit.ServerAiter`).
 
 The directory only names a location: the cache's key leaves ``AITER_JIT_DIR`` out (``measure.jit.key``), so no key moves.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
-
-from hyperloom.measure.farm import Farm, FarmError, load_point, locate_package, server_environment, server_python
-from hyperloom.measure.framework.table_modules import stale_table_modules
-from hyperloom.measure.jit.key import AITER_PACKAGE
-from hyperloom.measure.jit.modules import (
-    config_path,
-    env_touched_entries,
-    prebuilt_names,
-    read_config,
-    touched_entries,
-)
-from hyperloom.measure.jit.prewarmed import unlike_prewarmed
 from hyperloom.measure.jit.session import link_prebuilt
 from hyperloom.measure.jit_kinds import AITER_JIT
-from hyperloom.measure.socket import TestCall
+from hyperloom.measure.runner.jit import JitSetup
 
-__all__ = ["OWN_AITER_JIT_DIR", "own_aiter_jit", "point_configs", "server_environments", "stale_entries"]
+__all__ = ["OWN_AITER_JIT_DIR", "own_aiter_jit"]
 
 #: The directory below the test's compile directory, beside the cache's private root, not below it: seeding empties that.
 OWN_AITER_JIT_DIR = "aiter_jit"
@@ -44,92 +30,27 @@ OWN_AITER_JIT_DIR = "aiter_jit"
 _JIT_DIR = "jit"
 
 
-def own_aiter_jit(
-    call: TestCall,
-    farm: Farm | None,
-    environ: Mapping[str, str],
-    directory: Path,
-    gfx_arch: str | None = None,
-) -> dict[str, str]:
-    """``{AITER_JIT_DIR: directory}`` with the image's prebuilt modules linked into ``directory``, for a server that
-    would otherwise build into the image; empty when the cache's session (``call.jit``) gives aiter its directory, the
-    farm rebuilds aiter (its ``jit`` is the farm's own: the links to the image's modules its tuned tables or build
-    variables make stale are taken out of it, so the server builds them from the farm's tables and under its own
-    variables), something already sets the variable, or the server's interpreter has no aiter.
+def own_aiter_jit(setup: JitSetup, directory: Path) -> dict[str, str]:
+    """``{AITER_JIT_DIR: directory}`` with the image's prebuilt modules linked into ``directory``, the stale ones left
+    out, for a server that would otherwise build into the image.
 
-    ``environ`` is what the server inherits, before the sheet's ``call.env_overrides`` and ``call.unset_envs``;
-    ``gfx_arch`` the card's architecture, when known (``GPU_ARCHS`` naming it makes nothing stale).
+    Empty when the cache's session gives aiter its directory, a server's environment already sets the variable, or the
+    server's interpreter has no aiter. Empty too when the farm rebuilds aiter: its ``jit`` is the test's own, and the
+    links to the image's stale modules are taken out of it, so the server builds them from the farm's tables and under
+    its own variables (aiter builds a module only when its ``.so`` is missing).
     """
-    variable = AITER_JIT.env_var
-    if call.jit is not None and variable in call.jit.environment():
+    variable, aiter = AITER_JIT.env_var, setup.aiter
+    if setup.session is not None and variable in setup.session.environment():
         return {}
-    configs = point_configs(call)
-    servers = server_environments(call, configs, environ)
-    if any((server.get(variable) or "").strip() for server in servers):
+    if aiter is None or any((server.get(variable) or "").strip() for server in aiter.servers):
         return {}
-    try:
-        image = locate_package(AITER_PACKAGE, server_python(configs[0]), directory.parent)
-    except FarmError:
-        return {}
-    if farm is not None and AITER_PACKAGE in farm.packages:
-        _unlink_stale(farm.site / AITER_PACKAGE, image, servers, environ, gfx_arch)
+    stale = aiter.stale_prebuilt()
+    if aiter.package != aiter.image:
+        for name in stale:
+            link = aiter.package / _JIT_DIR / f"{name}.so"
+            if link.is_symlink():
+                link.unlink()
         return {}
     directory.mkdir(parents=True, exist_ok=True)
-    link_prebuilt(image / _JIT_DIR, directory, _stale(image, servers, environ, gfx_arch))
+    link_prebuilt(aiter.image / _JIT_DIR, directory, stale)
     return {variable: str(directory)}
-
-
-def point_configs(call: TestCall) -> list[dict]:
-    """The configuration of each of the test's points."""
-    return [load_point(Path(point)) for point in call.points]
-
-
-def server_environments(call: TestCall, configs: list[dict], environ: Mapping[str, str]) -> list[dict[str, str]]:
-    """The environment each point's server is launched with: ``environ`` without what the sheet unsets, then the sheet's
-    ``call.env_overrides``, then the point's own server environment."""
-    inherited = {name: value for name, value in environ.items() if name not in call.unset_envs}
-    return [
-        {**inherited, **call.env_overrides, **{str(k): str(v) for k, v in server_environment(config).items()}}
-        for config in configs
-    ]
-
-
-def stale_entries(
-    package: Path, image: Path, servers: list[dict[str, str]], environ: Mapping[str, str], gfx_arch: str | None
-) -> tuple[dict[str, Any], frozenset[str]]:
-    """The module config of the aiter package at ``package``, and its entries that the servers' tuned tables (as that
-    package resolves them), or the build variables they set otherwise than ``environ`` (or than the prewarm built a
-    module of the image under), make stale; an empty config and nothing stale when it cannot be read."""
-    try:
-        config = read_config(config_path(package))
-    except (OSError, ValueError):
-        return {}, frozenset()
-    return config, (
-        stale_table_modules(config, image, package, servers)
-        | env_touched_entries(config, servers, environ, gfx_arch)
-        | unlike_prewarmed(image / _JIT_DIR, servers, gfx_arch)
-    )
-
-
-def _stale(
-    image: Path, servers: list[dict[str, str]], environ: Mapping[str, str], gfx_arch: str | None
-) -> frozenset[str]:
-    """The image's prebuilt modules that :func:`stale_entries` makes stale; none when nothing is or the module config
-    cannot be read (the image's modules are then what the server would have loaded anyway)."""
-    config, stale = stale_entries(image, image, servers, environ, gfx_arch)
-    return touched_entries(stale, config, prebuilt_names(image)).names if stale else frozenset()
-
-
-def _unlink_stale(
-    package: Path, image: Path, servers: list[dict[str, str]], environ: Mapping[str, str], gfx_arch: str | None
-) -> None:
-    """Take out of the farm's ``jit`` (links to the image's modules) the modules :func:`stale_entries` makes stale, as
-    the farm's package resolves its tuned tables: aiter builds a module only when its ``.so`` is missing, and the image's
-    holds only the kernels the image's tables name, built under the image's variables."""
-    config, stale = stale_entries(package, image, servers, environ, gfx_arch)
-    if not stale:
-        return
-    for name in touched_entries(stale, config, prebuilt_names(image)).names:
-        link = package / _JIT_DIR / f"{name}.so"
-        if link.is_symlink():
-            link.unlink()

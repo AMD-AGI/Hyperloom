@@ -62,13 +62,9 @@ __all__ = [
 ]
 
 KNOB_TUNE_TOOL = "knob_tune"
-_KNOB_PARAM = "knob"
-_AXES_PARAM = "axes"
-_VALUES_PARAM = "values"
-_SHAPES_PARAM = "shapes"
-_ROUNDS_PARAM = "rounds"
-_COPIES_PARAM = "copies"
-_PARAMS = frozenset({_KNOB_PARAM, _AXES_PARAM, _VALUES_PARAM, _SHAPES_PARAM, _ROUNDS_PARAM, _COPIES_PARAM})
+#: The parameters a sweep takes, and no other.
+_PARAMS = ("knob", "axes", "values", "shapes", "rounds", "copies")
+_KNOB_PARAM, _AXES_PARAM, _VALUES_PARAM, _SHAPES_PARAM, _ROUNDS_PARAM, _COPIES_PARAM = _PARAMS
 _DEFAULT_ROUNDS = 5
 _CARDS = 1
 #: The holder prefix of a tool job's lease.
@@ -99,7 +95,7 @@ def _shapes(value: Any) -> list[tuple[int, int]]:
 
 def check_params(params: Mapping[str, Any]) -> SweepPlan:
     """The sweep the caller's parameters ask for; raises :class:`InvalidRequest` for one no sweep can run."""
-    if unknown := sorted(set(params) - _PARAMS):
+    if unknown := sorted(set(params).difference(_PARAMS)):
         raise InvalidRequest(f"{KNOB_TUNE_TOOL} takes {sorted(_PARAMS)}, not {unknown}")
     axes = params.get(_AXES_PARAM) or {}
     rounds = params.get(_ROUNDS_PARAM, _DEFAULT_ROUNDS)

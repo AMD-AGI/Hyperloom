@@ -15,6 +15,7 @@ import yaml
 from hyperloom_common.gpu_card import GpuCard
 from hyperloom.common.agentx_early_stop import EarlyStopMode
 from hyperloom.common.gpu_power_settings import DeclaredPowerSettings
+from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.launch.server_pins import ServerPins
 from hyperloom.measure.checkpoint import CheckpointPlan
 from hyperloom.measure.declared_hardware import DeclaredHardware
@@ -225,6 +226,76 @@ def test_a_first_point_the_sheet_cannot_read_its_gpus_from_is_refused(tmp_path, 
         _build(tmp_path, point)
 
     assert refused.value.reason == "point_unreadable"
+
+
+@pytest.mark.parametrize(
+    ("text", "detail"),
+    [
+        ("a: [unclosed\n", "point.yaml: not valid YAML (ParserError)"),
+        ("- benchmark\n", "point.yaml: the top level is not a mapping"),
+        ("benchmark:\n  envs:\n    TP: x\n", "TP='x' is not an integer"),
+        ("benchmark:\n  envs:\n    TP: 0\n", "TP=0 asks for no GPU"),
+    ],
+    ids=["not-yaml", "not-a-mapping", "tp-not-a-number", "tp-zero"],
+)
+def test_a_point_that_is_no_yaml_mapping_or_asks_for_no_gpu_is_refused_saying_which(tmp_path, text, detail):
+    point = tmp_path / "point.yaml"
+    point.write_text(text, encoding="utf-8")
+
+    with pytest.raises(SpecRefused) as refused:
+        _build(tmp_path, point)
+
+    assert (refused.value.reason, refused.value.detail) == ("point_unreadable", detail)
+    assert str(refused.value) == f"point_unreadable: {detail}"
+
+
+def _point(tmp_path, text):
+    point = tmp_path / "point.yaml"
+    point.write_text(text, encoding="utf-8")
+    return point
+
+
+_NO_TP = "benchmark:\n  envs:\n    TP: x\n"
+_NO_ATTACHMENT = "benchmark:\n  envs:\n    TP: x\n    TABLE: ${HL_ATTACH:nothing}\n"
+_NO_BLOB = AttachmentRef("case-1", "dir", "e" * 64)
+
+
+@pytest.mark.parametrize(
+    ("text", "overrides", "ctx", "reason"),
+    [
+        ("- benchmark\n", {"attachments": (_NO_BLOB,)}, {}, "attachment_missing"),
+        (_NO_ATTACHMENT, {}, {}, "placeholder_unknown"),
+        (_NO_TP, {"env_overrides": {"LD_PRELOAD": "/x.so"}}, {}, "point_unreadable"),
+        (None, {"env_overrides": {"LD_PRELOAD": "/x.so"}, "session_facts": None}, {}, "env_override_refused"),
+        (None, {"session_facts": None}, {"image_digest": "latest"}, "tools_unknown"),
+        (None, {"session_facts": SessionFacts(staging=STAGING)}, {"image_digest": "latest"}, "base_launch_missing"),
+        (None, {}, {"image_digest": "latest"}, "sheet_invalid"),
+    ],
+    ids=["attachment", "placeholder", "point", "override", "staging", "base", "sheet"],
+)
+def test_a_call_refused_for_two_reasons_names_the_one_found_first(tmp_path, text, overrides, ctx, reason):
+    call = replace(make_call(tmp_path, point=None if text is None else _point(tmp_path, text)), **overrides)
+
+    with pytest.raises(SpecRefused) as refused:
+        build_spec(call, request_id="req-1", ctx=spec_context(tmp_path, **ctx), deadline_unix=1234.0)
+
+    assert refused.value.reason == reason
+
+
+def test_an_empty_tp_asks_for_one_gpu(tmp_path):
+    point = tmp_path / "point.yaml"
+    point.write_text("benchmark:\n  envs:\n    TP: ''\n    RUN_EVAL: 'false'\n", encoding="utf-8")
+
+    assert _build(tmp_path, point).hardware.gpu_count == 1
+
+
+def test_a_later_point_that_is_no_yaml_mapping_is_refused_too(tmp_path):
+    second = tmp_path / "second.yaml"
+    second.write_text("- benchmark\n", encoding="utf-8")
+    call = replace(make_call(tmp_path), points=(point_yaml(tmp_path), second), prep="conc_sweep")
+
+    with pytest.raises(SpecRefused, match="point_unreadable: second.yaml: the top level is not a mapping"):
+        build_spec(call, request_id="req-1", ctx=spec_context(tmp_path), deadline_unix=1234.0)
 
 
 @pytest.mark.parametrize(("agentx", "warmup"), [(False, 1), (True, 0)], ids=["inferencex", "agentx"])

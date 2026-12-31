@@ -31,42 +31,34 @@ class TraceCutError(ValueError):
     """A rocprofv3 kernel trace was cut short before rocprofv3 finished writing it."""
 
 
-@dataclass(frozen=True)
-class _Window:
-    open_ns: int
-    close_ns: int
-
-
 @dataclass
 class _Kernel:
     count: int = 0
     total_ms: float = 0.0
 
 
-def _window(capture: Path) -> _Window | None:
-    """The measured window, or ``None`` when the round did not record both of its ends."""
+def _window(capture: Path) -> tuple[int, int] | None:
+    """When the measured window opened and closed, or ``None`` when the round did not record both of its ends."""
     if not capture.is_file():
         return None
     document = json.loads(capture.read_text(encoding=_ENCODING))
     ends = document["window_open_boottime_ns"], document["window_close_boottime_ns"]
-    return None if None in ends else _Window(*ends)
+    return None if None in ends else ends
 
 
-def _require_agent_info(trace: Path) -> None:
-    """Refuse a kernel CSV with no sibling ``<pid>_agent_info.csv`` (written right after the kernel CSV)."""
+def _add_kernels(trace: Path, window: tuple[int, int], kernels: dict[str, _Kernel]) -> None:
+    """Add the kernels of ``trace`` that ran inside ``window``; a kernel CSV with no sibling ``<pid>_agent_info.csv``
+    (written right after the kernel CSV), or one that ends inside a row, was cut short."""
     agent_info = trace.with_name(trace.name.replace(_KERNEL_TRACE_SUFFIX, _AGENT_INFO_SUFFIX))
     if not agent_info.is_file():
         raise TraceCutError(f"{trace.name} has no {agent_info.name} beside it")
-
-
-def _add_kernels(trace: Path, window: _Window, kernels: dict[str, _Kernel]) -> None:
-    _require_agent_info(trace)
+    opened, closed = window
     with trace.open(encoding=_ENCODING, newline="") as handle:
         for row in csv.DictReader(handle):
             if None in row.values():
                 raise TraceCutError(f"{trace.name} ends inside a row")
             start, end = int(row["Start_Timestamp"]), int(row["End_Timestamp"])
-            if window.open_ns <= start and end <= window.close_ns:
+            if opened <= start and end <= closed:
                 kernel = kernels[row["Kernel_Name"]]
                 kernel.count += 1
                 kernel.total_ms += (end - start) / _NS_PER_MS

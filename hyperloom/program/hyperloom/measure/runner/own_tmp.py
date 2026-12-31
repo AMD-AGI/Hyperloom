@@ -25,7 +25,8 @@ import tempfile
 from collections.abc import Iterator, MutableMapping
 from pathlib import Path
 
-from hyperloom.measure.runner.own_jit import point_configs, server_environments
+from hyperloom.measure.farm import load_point
+from hyperloom.measure.runner.jit import server_environments
 from hyperloom.measure.socket import TestCall
 
 __all__ = ["OWN_TMP_PREFIX", "TEMP_VARIABLES", "own_tmpdir"]
@@ -40,7 +41,8 @@ def own_tmpdir(call: TestCall, environ: MutableMapping[str, str]) -> Iterator[Pa
     """Set ``TMPDIR`` in ``environ`` (what the server inherits) to a new directory of the test's own while the test
     runs, then put ``environ`` back and remove the directory; yield it, or ``None`` when the environment of a point's
     server already names a temporary directory (that one is left as it is)."""
-    servers = server_environments(call, point_configs(call), environ)
+    configs = [load_point(Path(point)) for point in call.points]
+    servers = server_environments(configs, environ, call.unset_envs, call.env_overrides)
     if any((server.get(name) or "").strip() for server in servers for name in TEMP_VARIABLES):
         yield None
         return

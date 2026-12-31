@@ -19,10 +19,7 @@ from hyperloom.rounds.grid.grid_runner import (
 )
 from hyperloom.rounds.grid.grid_base import sync_benchmark_timeout
 from hyperloom.rounds.subprocess_kill import composed_benchmark_timeout_sec
-from hyperloom.rounds.subprocess_kill import (
-    resolve_benchmark_timeouts,
-    sync_agentx_phase_wait,
-)
+from hyperloom.rounds.subprocess_kill import resolve_benchmark_timeouts
 from hyperloom.rounds.workload.workload_envs import LaunchLayer
 
 
@@ -202,11 +199,3 @@ def test_a_rung_that_clears_the_operators_cap_falls_back_to_its_workloads_size(g
     monkeypatch.setenv("HYPERLOOM_BENCHMARK_TIMEOUT_SEC", "1234")
     variant = GridVariant("uncapped", unset_envs=["HYPERLOOM_BENCHMARK_TIMEOUT_SEC"])
     assert granted_cap({"CONC": "28"}, variant) == resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
-
-
-def test_the_client_phase_wait_is_exported_at_the_rungs_own_cap():
-    """The client's phase wait and the session's watchdog have to agree per rung, not per grid."""
-    cap = resolve_benchmark_timeouts(_canonical_env(CONC="28"))[1]
-    envs = {"AGENTX_PHASE_WAIT_TIMEOUT_S": "7800"}
-    sync_agentx_phase_wait(envs, cap)
-    assert envs["AGENTX_PHASE_WAIT_TIMEOUT_S"] == str(int(cap))

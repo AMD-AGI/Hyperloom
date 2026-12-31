@@ -20,7 +20,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
 
-from hyperloom.contracts.toolbox import RejectionCode
 from hyperloom.contracts.measurement import (
     AttachmentRef,
     FailureClass,
@@ -42,13 +41,14 @@ from hyperloom.contracts.blackboard.interfaces import (
     TestRecordSink,
     UnknownRequest,
 )
-from hyperloom.contracts.blackboard.records import BuildNotice, ClaimKey, Withdrawal
+from hyperloom.contracts.blackboard.records import ClaimKey, Withdrawal
 from hyperloom.contracts.toolbox import (
     BranchLease,
     CancelOutcome,
     LeaseCharge,
     MeasurementCapacity,
     QueueState,
+    RejectionCode,
     RequestRejected,
     TestProgress,
     TestWithdrawn,
@@ -57,7 +57,7 @@ from hyperloom.contracts.toolbox import (
 )
 from hyperloom.contracts.gate import ResultUnverified
 from hyperloom.toolbox.analysis import ANALYSIS_TOOLS, AnalysisAsk, analysis_request
-from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup, check_kind
+from hyperloom.toolbox.acceptance import Acceptance, AcceptanceSetup
 from hyperloom.toolbox.attachments import store_attachment
 from hyperloom.toolbox.attempts import (
     DEFAULT_MAX_INFRA_RETRIES,
@@ -92,14 +92,6 @@ TICK_SECONDS = 200.0
 WRITE_RETRIES = 3
 #: How long a native build that failed for the machine waits before it is tried again.
 BUILD_RETRY_SECONDS = 30.0
-
-
-def _same_commit_and_delta(entry: LogEntry, request: TestRequest) -> bool:
-    """Whether a logged request is of ``request``'s commit with the same delta: how a profile was keyed before the log
-    recorded the digest of the recipe it measures."""
-    if entry.request.get("parent_commit") != request.parent_commit:
-        return False
-    return TestRequest.from_document(entry.request).delta.fingerprint() == request.delta.fingerprint()
 
 
 @dataclass(frozen=True)
@@ -168,21 +160,13 @@ class RealToolbox:
         self._executor = executor
         self._queue = WorkQueue(tuning.policy or QueuePolicy())
         self._quarantine = Quarantine(stores.health)
-        self._acceptance = Acceptance(
-            acceptance,
-            is_accepted=self._is_accepted,
-            live_profile=self._live_profile,
+        self._acceptance = Acceptance(acceptance, is_accepted=self._is_accepted, live_profile=self._live_profile)
+        backoff = InfraBackoff(
+            tuning.infra_backoff_seconds, self._latest_retry_start, clock=tuning.clock, sleep=tuning.sleep
         )
-        self._runner = AttemptRunner(
-            executor,
-            on_node_failure=self._node_failed,
-            max_infra_retries=tuning.max_infra_retries,
-            backoff=InfraBackoff(
-                tuning.infra_backoff_seconds, self._latest_retry_start, clock=tuning.clock, sleep=tuning.sleep
-            ),
-        )
+        self._runner = AttemptRunner(executor, max_infra_retries=tuning.max_infra_retries, backoff=backoff)
         self._tick_seconds, self._clock = tuning.tick_seconds, tuning.clock
-        self._tools, self._repo, self._kinds = tools, acceptance.repo, acceptance.supported_kinds
+        self._tools, self._repo = tools, acceptance.repo
         self._closed = False
         self._tool_jobs: dict[str, list[str]] = {}
         self._kernel_variables = KernelVariables()
@@ -191,7 +175,9 @@ class RealToolbox:
         self._outcome_events: dict[str, asyncio.Event] = {}
         self._ticker: asyncio.Task[None] | None = None
         self._failure: BaseException | None = None
-        hooks = BuildHooks(ready=self._builds_ready, ended=self._builds_ended, notify=self._notify_build)
+        hooks = BuildHooks(
+            ready=self._builds_ready, ended=self._builds_ended, notify=lambda notice: self._sink.notify_build(notice)
+        )
         self._builds = PendingBuilds(
             stores.builds, hooks, max_infra_retries=tuning.max_infra_retries, retry_seconds=tuning.build_retry_seconds
         )
@@ -257,7 +243,6 @@ class RealToolbox:
 
     async def submit_test(self, request: TestRequest) -> str:
         self._raise_failure()
-        check_kind(request, self._kinds)
         async with self._lock:
             request = self._acceptance.with_required_accuracy(request)
             prepared = await self._acceptance.prepare(request)
@@ -315,9 +300,7 @@ class RealToolbox:
             self._builds.check_deadline(needs, deadline, test_seconds, start)
 
     async def cancel(self, request_id: str) -> CancelOutcome:
-        entry = self._log.get(request_id)
-        if entry is None or entry.aborted:
-            raise UnknownTestRequest(request_id)
+        entry = self._accepted(request_id)
         await self._withdraw(entry, "cancelled by the submitter")
         return CancelOutcome.WITHDRAWN if "withdrawal" in (entry.outcome or {}) else CancelOutcome.FINISHED
 
@@ -362,9 +345,10 @@ class RealToolbox:
 
         The cards leave the measurement pool until :meth:`release_branch_sandbox` or :meth:`close`; see
         :class:`~hyperloom.contracts.toolbox.BranchLease`. This toolbox has no cards of its own to lease and refuses
-        with ``unsupported_kind``; one that leases its cards (:class:`~hyperloom.toolbox.leased_toolbox.LeasedToolbox`)
-        raises ``lease_exists`` and ``lease_leaves_no_measurement`` as :class:`RequestRejected`, and ``invalid_request``
-        for fewer than one card or a ``wait_sec`` below zero.
+        with ``unsupported_kind``; one that leases its cards
+        (:class:`~hyperloom.toolbox.local_hosted.LocalHostedToolbox`) raises ``lease_exists`` and
+        ``lease_leaves_no_measurement`` as :class:`RequestRejected`, and ``invalid_request`` for fewer than one card or
+        a ``wait_sec`` below zero.
 
         While running tests hold the cards the lease waits for them to be given back, as long as ``wait_sec`` says:
         ``None`` as long as a measurement sandbox waits for its cards, ``0`` not at all (``SandboxUnavailable`` at once
@@ -400,24 +384,23 @@ class RealToolbox:
     async def put_attachment(self, attachment_id: str, kind: Literal["file", "dir"], data: bytes) -> AttachmentRef:
         """Keep ``data`` in the session's blob store for a repro request to carry; see the interface."""
 
-        if self.blobs is None:
-            raise RequestRejected(
-                "this toolbox has no blob store for attachments", RejectionCode.ATTACHMENTS_UNSUPPORTED
-            )
-        return store_attachment(self.blobs, attachment_id, kind, data)
+        return store_attachment(self._blob_store("attachments"), attachment_id, kind, data)
 
     async def put_kernel_artifact(
         self, kind: KernelKind, target: str | None, env: str, data: bytes, rows_only: bool = False
     ) -> KernelArtifact:
         """Keep a tuned table in the session's blob store, the one the experiment repository reads; see the interface."""
 
-        if self.blobs is None:
-            raise RequestRejected(
-                "this toolbox has no blob store for kernel artifacts", RejectionCode.ATTACHMENTS_UNSUPPORTED
-            )
+        blobs = self._blob_store("kernel artifacts")
         artifact = self._kernel_variables.put(kind, target, env, data, rows_only)
-        self.blobs.put(data)
+        blobs.put(data)
         return artifact
+
+    def _blob_store(self, kept: str) -> Any:
+        """The session's blob store; a toolbox that has none refuses to keep the ``kept`` it was asked for."""
+        if self.blobs is None:
+            raise RequestRejected(f"this toolbox has no blob store for {kept}", RejectionCode.ATTACHMENTS_UNSUPPORTED)
+        return self.blobs
 
     # --- beyond the interface ------------------------------------------------------------------------------------
 
@@ -429,15 +412,13 @@ class RealToolbox:
         may start, not whether it may run.
         """
 
-        check_kind(request, self._kinds)
         async with self._lock:
             await self._acceptance.prepare(self._acceptance.with_required_accuracy(request))
 
     async def set_policy(self, policy: QueuePolicy) -> None:
-        """The scheduler's quota and priority policy; takes effect for the next test that starts."""
+        """The scheduler's quota policy; takes effect for the next test that starts."""
 
         self._queue.set_policy(policy)
-        self._queue.reprioritise()
         self._pump()
 
     async def outcome(self, request_id: str) -> TestResult:
@@ -447,9 +428,7 @@ class RealToolbox:
         toolbox never accepted. A ``measurement_failed`` result is returned like any other: it is a result.
         """
 
-        entry = self._log.get(request_id)
-        if entry is None or entry.aborted:
-            raise UnknownTestRequest(request_id)
+        entry = self._accepted(request_id)
         while entry.outcome is None:
             await self._outcome_events.setdefault(request_id, asyncio.Event()).wait()
         if "result" in entry.outcome:
@@ -519,11 +498,14 @@ class RealToolbox:
         inbox through the blackboard, and a stopped branch's running jobs are cancelled with :meth:`cancel_branch`.
         """
 
-        if self._tools is None:
-            raise RequestRejected("this toolbox serves no asynchronous tools", RejectionCode.NO_TOOL_EXECUTOR)
-        job_id = self._tools.submit(request, job_id=job_id)
+        job_id = self._served_tools().submit(request, job_id=job_id)
         self._held_by(request.branch, job_id)
         return job_id
+
+    def _served_tools(self) -> ToolJobs:
+        if self._tools is None:
+            raise RequestRejected("this toolbox serves no asynchronous tools", RejectionCode.NO_TOOL_EXECUTOR)
+        return self._tools
 
     def _held_by(self, branch: str, job_id: str) -> None:
         held = self._tool_jobs.setdefault(branch, [])
@@ -539,15 +521,6 @@ class RealToolbox:
         """
         held = self._tools.tool_names if self._tools is not None else ()
         return tuple(tool for tool in ANALYSIS_TOOLS if tool in held)
-
-    def _analysis_jobs(self, tool: str) -> ToolJobs:
-        if self._tools is None:
-            raise RequestRejected("this toolbox serves no asynchronous tools", RejectionCode.NO_TOOL_EXECUTOR)
-        if tool in ANALYSIS_TOOLS and tool not in self.analysis_tools:
-            raise RequestRejected(
-                f"{tool!r} is not run by this toolbox's backend", RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND
-            )
-        return self._tools
 
     async def submit_analysis(
         self, branch: str, tool: str, params: Mapping[str, Any], profile_request_id: str = ""
@@ -566,7 +539,11 @@ class RealToolbox:
         the tool results (``ToolJobs.share``), so a restarted toolbox shares what the one before it finished.
         """
 
-        jobs = self._analysis_jobs(tool)
+        jobs = self._served_tools()
+        if tool in ANALYSIS_TOOLS and tool not in self.analysis_tools:
+            raise RequestRejected(
+                f"{tool!r} is not run by this toolbox's backend", RejectionCode.TOOL_UNAVAILABLE_ON_BACKEND
+            )
         request = await analysis_request(
             self._repo, self._records, AnalysisAsk(branch, tool, params, profile_request_id), self.trace_root
         )
@@ -577,22 +554,22 @@ class RealToolbox:
         self._held_by(branch, job_id)
         return job_id
 
-    def tool_status(self, job_id: str) -> JobStatus:
+    def _job_tools(self, job_id: str) -> ToolJobs:
+        """The registry the tool job ``job_id`` runs in; a toolbox that serves no tools knows no job."""
         if self._tools is None:
             raise UnknownTestRequest(job_id)
-        return self._tools.status(job_id)
+        return self._tools
+
+    def tool_status(self, job_id: str) -> JobStatus:
+        return self._job_tools(job_id).status(job_id)
 
     def tool_result(self, job_id: str) -> Mapping[str, Any]:
         """The tool's own result of the job ``job_id`` once it ended, its ``error_class`` included when it failed."""
-        if self._tools is None:
-            raise UnknownTestRequest(job_id)
-        return self._tools.result(job_id)
+        return self._job_tools(job_id).result(job_id)
 
     async def analysis_result(self, branch: str, job_id: str) -> Mapping[str, Any]:
         """The result record of the tool job ``job_id``, for a branch its result goes to (:meth:`ToolJobs.document`)."""
-        if self._tools is None:
-            raise UnknownTestRequest(job_id)
-        return self._tools.document(job_id, branch)
+        return self._job_tools(job_id).document(job_id, branch)
 
     def record_cold_start(self, seconds: float) -> None:
         self._queue.cold_start_seconds = seconds
@@ -634,37 +611,29 @@ class RealToolbox:
         entry = self._log.get(request_id)
         return entry is not None and not entry.aborted
 
-    def _live_profile(self, request: TestRequest, recipe_digest: str) -> str | None:
+    def _accepted(self, request_id: str) -> LogEntry:
+        """The log's entry of the request ``request_id`` this toolbox accepted; an aborted submit was never accepted."""
+        entry = self._log.get(request_id)
+        if entry is None or entry.aborted:
+            raise UnknownTestRequest(request_id)
+        return entry
+
+    def _live_profile(self, recipe_digest: str) -> str | None:
         """The id of the earliest PROFILE of the recipe whose digest is ``recipe_digest`` that the submit log holds as
         queued, running or measured successfully; ``None`` when there is none.
 
-        The recipe, not the commit, is the key: a merge commit whose recipe is its source's has the same profile. An
-        entry logged before the log recorded digests is matched by its commit and delta, as then. Read from the log,
-        never from a set of its own, so a restarted toolbox answers as the one before it did. A profile that failed, was
-        withdrawn or was aborted covers nothing, and so does one the log knows only as settled in the blackboard with no
-        outcome of its own. :meth:`submit_test` calls this under the lock that also logs the accepted request, so two
-        submits of one profile cannot both pass.
+        The recipe, not the commit, is the key: a merge commit whose recipe is its source's has the same profile. Read
+        from the log, never from a set of its own, so a restarted toolbox answers as the one before it did. A profile
+        that failed, was withdrawn or was aborted covers nothing, and so does one the log knows only as settled in the
+        blackboard with no outcome of its own. :meth:`submit_test` calls this under the lock that also logs the accepted
+        request, so two submits of one profile cannot both pass.
         """
 
         for entry in self._log.entries():
-            if entry.aborted or entry.request.get("kind") != TestKind.PROFILE.value or not self._holds_profile(entry):
-                continue
-            if entry.recipe_digest == recipe_digest or (
-                not entry.recipe_digest and _same_commit_and_delta(entry, request)
-            ):
+            profile = entry.request.get("kind") == TestKind.PROFILE.value and entry.recipe_digest == recipe_digest
+            if profile and not entry.aborted and _holds_profile(entry):
                 return entry.request_id
         return None
-
-    @staticmethod
-    def _holds_profile(entry: LogEntry) -> bool:
-        if entry.outcome is None:
-            return not entry.settled
-        result = entry.outcome.get("result")
-        return isinstance(result, Mapping) and result.get("validity") == Validity.SUCCEEDED.value
-
-    @staticmethod
-    def _key(request: TestRequest) -> ClaimKey:
-        return ClaimKey(request.parent_commit, request.intent_fingerprint or "")
 
     async def _publish(self, entry: LogEntry, accepted: TestRequest) -> None:
         """Write the request row and hand the claim to the test; undo the acceptance if either is refused."""
@@ -676,11 +645,12 @@ class RealToolbox:
             raise
         if self._claims is None or accepted.intent_fingerprint is None:
             return
+        key = ClaimKey(accepted.parent_commit, accepted.intent_fingerprint)
         # The row is written, so a request that fails here ends as withdrawn, logged like any outcome: it waits in no
         # queue, and a write the blackboard refuses is retried by the next tick and the next start. The claim a test
         # carries is held until its test has an outcome, so an aborted request would hold it for the session.
         try:
-            await self._claims.attach_request(self._key(accepted), entry.request_id)
+            await self._claims.attach_request(key, entry.request_id)
         except ClaimLost as error:
             await self._record_and_write(entry, {"withdrawal": f"claim lost: {error}"})
             raise RequestRejected(f"the claim of this request is not held: {error}") from error
@@ -718,7 +688,7 @@ class RealToolbox:
 
     def _parallel_limit(self) -> int | None:
         """The most tests the toolbox's own cards run at once: ``None`` here, as this toolbox has no cards of its own
-        to count; :class:`~hyperloom.toolbox.leased_toolbox.LeasedToolbox` reads it off its leases."""
+        to count; :class:`~hyperloom.toolbox.local_hosted.LocalHostedToolbox` reads it off its leases."""
 
         return None
 
@@ -751,8 +721,7 @@ class RealToolbox:
             self._check_deadline(item.request, (), self._clock() + wait, deadline)
         except RequestRejected as late:
             after = f", begun once the running tests have ended (expected to end in {wait:.0f} s)" if wait else ""
-            self._queue.remove(item.request_id)
-            self._builds.forget(item.request_id)
+            self._leave_queue(item.request_id)
             self._tasks[item.request_id] = self._spawn(self._withdraw_unstarted(item.request_id, f"{late}{after}"))
             return True
         return False
@@ -772,6 +741,12 @@ class RealToolbox:
                 end = item.started_at + longest
                 left = max(left, end - now if end > now else longest)
         return left
+
+    def _leave_queue(self, request_id: str) -> None:
+        """Take the test out of the queue, and with it what its builds hold for it: it waits for none any more, and
+        its charges are written or dropped."""
+        self._queue.remove(request_id)
+        self._builds.forget(request_id)
 
     async def _withdraw_unstarted(self, request_id: str, reason: str) -> None:
         try:
@@ -796,25 +771,23 @@ class RealToolbox:
                     "housekeeping after test %s ended failed; its result stands", item.request_id, exc_info=True
                 )
         finally:
-            self._queue.remove(item.request_id)
-            self._builds.forget(item.request_id)
+            self._leave_queue(item.request_id)
             self._tasks.pop(item.request_id, None)
             self._pump()
 
     async def _execute(self, item: QueuedTest) -> TestResult:
+        """The result of ``item``'s attempts, with when it was queued and what its builds charged it; an executor
+        that raises is an infrastructure failure of the test, which is never lost to it."""
         try:
-            environment = self._builds.resolved(item.environment)
-            job = TestJob(item.request, 1, (), item.priority, environment)
+            job = TestJob(item.request, 1, (), item.priority, self._builds.resolved(item.environment))
             result = await self._runner.run(job)
         except Exception as error:
             logger.exception("test %s failed in the executor", item.request_id)
-            return TestResult(
+            result = TestResult(
                 request_id=item.request_id,
                 validity=Validity.MEASUREMENT_FAILED,
                 failure_class=FailureClass.INFRA,
                 failure_reason=f"executor error: {error!r}",
-                queued_at=item.queued_at,
-                builds=self._builds.charges(item.request_id),
             )
         builds = self._builds.charges(item.request_id)
         return replace(result, request_id=item.request_id, queued_at=item.queued_at, builds=builds)
@@ -836,9 +809,6 @@ class RealToolbox:
         self._builds.forget(request_id)
         self._pump()
 
-    async def _notify_build(self, notice: BuildNotice) -> None:
-        await self._sink.notify_build(notice)
-
     async def _withdraw(self, entry: LogEntry, reason: str) -> bool:
         """Withdraw ``entry`` unless it has an outcome; whether this call withdrew it.
 
@@ -848,8 +818,7 @@ class RealToolbox:
         """
         if not entry.waiting:
             return False
-        self._queue.remove(entry.request_id)
-        self._builds.forget(entry.request_id)
+        self._leave_queue(entry.request_id)
         task = self._tasks.pop(entry.request_id, None)
         if task is not None:
             self._executor.withdraw(entry.request_id)  # the task's cancel cannot reach the thread that measures
@@ -892,15 +861,6 @@ class RealToolbox:
             return
         self._log.settle(entry.request_id)
 
-    # --- node failures -------------------------------------------------------------------------------------------
-
-    async def _node_failed(self, node: str, reason: str) -> None:
-        """Count and log a failure held against ``node``, which stays in service: every test runs on this machine's one
-        node."""
-
-        failures = self._quarantine.count_failure(node)
-        logger.info("node %s not quarantined: single node (%d failures counted; latest: %s)", node, failures, reason)
-
     async def _tick_loop(self) -> None:
         while True:
             await asyncio.sleep(self._tick_seconds)
@@ -908,6 +868,14 @@ class RealToolbox:
                 await self.tick()
             except OSError:  # the host could not be read; any other error ends the loop and the toolbox raises it
                 logger.warning("a tick failed; the next one runs in %.0f s", self._tick_seconds, exc_info=True)
+
+
+def _holds_profile(entry: LogEntry) -> bool:
+    """Whether the PROFILE test of ``entry`` still covers its recipe: it waits or runs, or was measured successfully."""
+    if entry.outcome is None:
+        return not entry.settled
+    result = entry.outcome.get("result")
+    return isinstance(result, Mapping) and result.get("validity") == Validity.SUCCEEDED.value
 
 
 __all__ = ["RealToolbox", "ToolboxStores", "ToolboxTuning"]

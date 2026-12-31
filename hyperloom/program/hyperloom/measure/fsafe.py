@@ -65,15 +65,24 @@ def open_root(root: Path) -> int:
         raise
 
 
+class closing:
+    """``fd`` for the length of a ``with`` block, closed when the block ends however it ends."""
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+
+    def __enter__(self) -> int:
+        return self._fd
+
+    def __exit__(self, *exc: object) -> None:
+        os.close(self._fd)
+
+
 def open_beneath(root_fd: int, rel: str) -> int:
     """Open the regular file ``rel`` below ``root_fd`` without following any symlink; the caller closes the result."""
     *parents, name = rel.split("/")
-    directory = open_dir_beneath(root_fd, parents) if parents else None
-    try:
-        fd = _open_step(name, _RDONLY | os.O_NONBLOCK, root_fd if directory is None else directory, rel)
-    finally:
-        if directory is not None:
-            os.close(directory)
+    with closing(open_dir_beneath(root_fd, parents)) as directory:
+        fd = _open_step(name, _RDONLY | os.O_NONBLOCK, directory, rel)
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise UnsafeEntry(rel, "not a regular file")
@@ -121,15 +130,10 @@ def exists_beneath(root_fd: int, rel: str) -> bool:
     """Whether ``rel`` exists below ``root_fd`` (a dangling symlink counts); a symlinked parent raises."""
     *parents, name = rel.split("/")
     try:
-        parent = open_dir_beneath(root_fd, parents)
-    except MissingEntry:
+        with closing(open_dir_beneath(root_fd, parents)) as parent:
+            os.stat(name, dir_fd=parent, follow_symlinks=False)
+    except (MissingEntry, FileNotFoundError):
         return False
-    try:
-        os.stat(name, dir_fd=parent, follow_symlinks=False)
-    except FileNotFoundError:
-        return False
-    finally:
-        os.close(parent)
     return True
 
 

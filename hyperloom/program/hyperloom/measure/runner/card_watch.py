@@ -195,16 +195,25 @@ class CardWatch:
         self._ended_early = False
 
     def check(self, when: str) -> None:
-        """Look at who holds the cards now; ``when`` says which stage of the test this is, for the record."""
+        """Look at who holds the cards now; ``when`` says which stage of the test this is, for the record.
+
+        Before the test, and during and after it under an enforcing guard, the look reads the cards again
+        (:meth:`_settled`). Before the test that last reading is the look's. During and after it the first reading is,
+        and what it found counts against the guard only when the last reading still finds it, or could not say;
+        observing, the look reads once and all it found counts.
+        """
         if not self._cards:
             return
         first_seen = self._clock()
         with self._lock:
             accounted = self._accounted
         reading, found = self._look(when, accounted)
+        last, still = reading, found
+        if when == BEFORE_TEST or self._guard is CardGuard.ENFORCE:
+            last, still = self._settled(when, reading, found, accounted)
         if when == BEFORE_TEST:
-            reading, found = self._settled(when, reading, found, accounted)
-        confirmed = self._confirmed(when, reading, found, accounted)
+            reading, found = last, still
+        confirmed = {intrusion.key for intrusion in (found if last.unavailable is not None else still)}
         with self._lock:
             if reading.unavailable is not None and reading.denied:
                 self._unobservable = self._unobservable or reading.unavailable
@@ -228,23 +237,7 @@ class CardWatch:
         elif sighting.confirmed and not known.confirmed:
             self._sightings[key] = dataclasses.replace(known, confirmed=True)
 
-    def _confirmed(
-        self, when: str, reading: CardReading, found: tuple[Intrusion, ...], accounted: frozenset[tuple[int, int]]
-    ) -> frozenset[tuple[str | int, ...]]:
-        """The keys of ``found`` that count against the guard. During and after the test an enforcing guard reads the cards
-        again (:meth:`_settled`, from this look's ``reading``) and only what it still finds counts, or everything when the
-        last read could not say; before the test (which settled already) and observing, all of ``found`` counts."""
-        keys = frozenset(intrusion.key for intrusion in found)
-        if when == BEFORE_TEST or self._guard is not CardGuard.ENFORCE or not found:
-            return keys
-        last, still = self._settled(when, reading, found, accounted)
-        if last.unavailable is not None:
-            return keys
-        return keys & frozenset(intrusion.key for intrusion in still)
-
-    def _look(
-        self, when: str, accounted: frozenset[tuple[int, int]] = frozenset()
-    ) -> tuple[CardReading, tuple[Intrusion, ...]]:
+    def _look(self, when: str, accounted: frozenset[tuple[int, int]]) -> tuple[CardReading, tuple[Intrusion, ...]]:
         """One reading of the cards and what on them is not the test's; ``accounted`` are the holders earlier looks found
         to be the test's own."""
         reading = card_occupancy.read_holders(self._cards)
@@ -360,11 +353,9 @@ class CardWatch:
         if found:
             return CardStatement(CARD_FOREIGN, _describe(found), checks, method)
         if unobservable:
-            return CardStatement(CARD_UNOBSERVABLE, unobservable, checks, method if checks else None)
-        if not checks:
-            return CardStatement(CARD_UNKNOWN, unavailable or _NEVER_LOOKED, 0)
-        if unavailable:
-            return CardStatement(CARD_UNKNOWN, unavailable, checks, method)
+            return CardStatement(CARD_UNOBSERVABLE, unobservable, checks, method)
+        if unavailable or not checks:
+            return CardStatement(CARD_UNKNOWN, unavailable or _NEVER_LOOKED, checks, method)
         return CardStatement(CARD_CLEAN, None, checks, method)
 
 

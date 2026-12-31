@@ -21,7 +21,7 @@ def _point(tmp_path: Path, document: object) -> Path:
 def test_launch_evidence_of_a_config_that_is_not_a_point_declares_nothing(tmp_path: Path) -> None:
     path = _point(tmp_path, _NO_BLOCK)
 
-    evidence = build_launch_evidence(RequestedLaunch(path, "vllm"), actual_server_log=None, slot=tmp_path)
+    evidence = build_launch_evidence(RequestedLaunch(path, "vllm"), actual_server_log=None)
 
     assert (evidence["framework"], evidence["model_path"], evidence["requested_server_env"]) == ("vllm", "", {})
     assert evidence["materialized_config_path"] == str(path)

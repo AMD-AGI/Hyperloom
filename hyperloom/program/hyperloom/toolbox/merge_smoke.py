@@ -206,53 +206,54 @@ class MergeSmoke:
         python = _resolved(named_python(config) or self.default_python)
         work = Path(tempfile.mkdtemp(prefix="hl-merge-smoke-"))
         try:
-            store = LocalBlobStore(environment.blob_root)
-            error = self._compile(python, environment, store, work)
-            if error is not None:
-                return error
-            return self._import(python, environment, store, config, work)
+            check = _Check(python, self.timeout_sec, work, environment, LocalBlobStore(environment.blob_root))
+            error = check.compile()
+            return error if error is not None else check.import_patched(config, self.gpu_archs)
         finally:
             shutil.rmtree(work, ignore_errors=True)
 
-    # -- step 1: byte-compile ----------------------------------------------------------------------------------------
 
-    def _compile(self, python: str, environment: CompiledEnvironment, store: LocalBlobStore, work: Path) -> str | None:
+@dataclass(frozen=True)
+class _Check:
+    """One check of one test's patch stack: the interpreter its children run with and how long each may run, its
+    working directory, and the compiled ``environment`` with the blob store its patched files are read from."""
+
+    python: str
+    timeout_sec: float
+    work: Path
+    environment: CompiledEnvironment
+    store: LocalBlobStore
+
+    def compile(self) -> str | None:
+        """The first error of byte-compiling every ``.py`` file the stack writes, or ``None``."""
         files: list[list[str]] = []
-        sources = work / "sources"
-        for root in environment.roots:
+        sources = self.work / "sources"
+        for root in self.environment.roots:
             for entry in _patched_py(root):
                 target = sources / str(len(files))
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(_blob(store, entry.blob or ""))
+                target.write_bytes(self._blob(entry.blob or ""))
                 files.append([f"{root.import_name}/{entry.path}", str(target)])
         if not files:
             return None
-        found = self._child(_COMPILE_STEP, python, files, work, os.environ)
+        found = self._child(_COMPILE_STEP, files, os.environ)
         return _one_line(str(found)) if found else None
 
-    # -- step 2: import ----------------------------------------------------------------------------------------------
-
-    def _import(
-        self,
-        python: str,
-        environment: CompiledEnvironment,
-        store: LocalBlobStore,
-        config: Mapping[str, Any],
-        work: Path,
-    ) -> str | None:
-        roots = [root for root in environment.roots if root.kind == PACKAGE_ROOT]
+    def import_patched(self, config: Mapping[str, Any], gpu_archs: str) -> str | None:
+        """The candidate's error of importing each patched package from a farm laid the way the runner lays it, or
+        ``None`` when they import, nothing is to be imported or the failure is not judged. The children get the
+        variables the point ``config`` launches its server with, over ``GPU_ARCHS`` naming ``gpu_archs``."""
+        roots = [root for root in self.environment.roots if root.kind == PACKAGE_ROOT]
         modules = list(dict.fromkeys(root.import_name for root in roots if root.import_name != AITER_META_WHEEL_DIR))
         if not modules:
             return None
         sheet = [SheetRoot.parse(root.to_document(), "environment.roots") for root in roots]
-        card = {GPU_ARCHS_ENV: self.gpu_archs} if self.gpu_archs else {}
+        card = {GPU_ARCHS_ENV: gpu_archs} if gpu_archs else {}
         served = {name: str(value) for name, value in server_environment(config).items() if value is not None}
         yaml_envs = {**card, **served}
         image_env = _smoke_env(os.environ, yaml_envs)
         try:
-            farm = build_farm(
-                sheet, work / "farm", python=python, read_blob=lambda a: _blob(store, a), inherited=image_env
-            )
+            farm = build_farm(sheet, self.work / "farm", python=self.python, read_blob=self._blob, inherited=image_env)
         except (FarmError, OSError) as exc:
             raise SmokeNotRun(f"the patched framework cannot be laid for the import: {_one_line(str(exc))}") from None
         if farm is None:
@@ -263,27 +264,20 @@ class MergeSmoke:
             patched_envs.setdefault(AITER_META_DIR_ENV, str(farm.aiter_meta))
         files = [str(farm.site / root.import_name / entry.path) for root in roots for entry in _patched_py(root)]
         argument = {"modules": modules, "patched": files}
-        failed = self._child(_IMPORT_STEP, python, argument, work, _smoke_env(os.environ, patched_envs))
+        failed = self._child(_IMPORT_STEP, argument, _smoke_env(os.environ, patched_envs))
         if not failed:
             return None
         site = f"{farm.site}{os.sep}"
         where = str(failed.get("where") or "").removeprefix(site)
         error = str(failed.get("error")).replace(site, "")
-        return self._verdict(python, environment, {**failed, "where": where, "error": error}, work, image_env)
+        return self._verdict({**failed, "where": where, "error": error}, image_env)
 
-    def _verdict(
-        self,
-        python: str,
-        environment: CompiledEnvironment,
-        failed: Mapping[str, Any],
-        work: Path,
-        image_env: Mapping[str, str],
-    ) -> str | None:
+    def _verdict(self, failed: Mapping[str, Any], image_env: Mapping[str, str]) -> str | None:
         """The candidate's error of the failed import ``failed`` (its ``where`` relative to the farm), or ``None``
         (logged) when it is not judged."""
         module = str(failed.get("module"))
         log.warning("merge smoke: importing %s failed:\n%s", module, failed.get("stack"))
-        why = self._not_judged(python, environment, failed, work, image_env)
+        why = self._not_judged(failed, image_env)
         if why is not None:
             log.warning(
                 "merge smoke: %s does not import here, but %s, so the import is not judged: %s",
@@ -295,38 +289,29 @@ class MergeSmoke:
         where = failed.get("where")
         return _one_line(f"import {module}: {failed.get('error')}" + (f" ({where})" if where else ""))
 
-    def _not_judged(
-        self,
-        python: str,
-        environment: CompiledEnvironment,
-        failed: Mapping[str, Any],
-        work: Path,
-        image_env: Mapping[str, str],
-    ) -> str | None:
+    def _not_judged(self, failed: Mapping[str, Any], image_env: Mapping[str, str]) -> str | None:
         """Why the failed import ``failed`` says nothing about the candidate, or ``None`` when it does."""
         if not failed.get("judged"):
             where = failed.get("where") or "no frame"
             return f"the error (at {where}) is not a name or attribute a patched module lacks, which no GPU could cause"
-        native = [root.import_name for root in environment.roots if root.kind in BUILT_ROOT_KINDS]
+        native = [root.import_name for root in self.environment.roots if root.kind in BUILT_ROOT_KINDS]
         if native:
             return f"the native stacks {', '.join(native)} are not laid until their builds are ready"
         image_import = {"modules": [str(failed.get("module"))], "patched": []}
-        if self._child(_IMAGE_IMPORT_STEP, python, image_import, work, image_env):
+        if self._child(_IMAGE_IMPORT_STEP, image_import, image_env):
             return "the image's own copy does not import here either"
         return None
 
-    # -- a child -----------------------------------------------------------------------------------------------------
-
-    def _child(self, step: _Step, python: str, argument: object, work: Path, env: Mapping[str, str]) -> Any:
-        """Run ``step`` with ``python`` on ``argument``; what it found (``None``: nothing). Raises :class:`SmokeNotRun`
-        when it cannot be started, times out or ends without an answer."""
+    def _child(self, step: _Step, argument: object, env: Mapping[str, str]) -> Any:
+        """Run ``step`` on ``argument`` in ``env``, every GPU hidden; what it found (``None``: nothing). Raises
+        :class:`SmokeNotRun` when it cannot be started, times out or ends without an answer."""
 
         name = step.name
-        directory = work / name
+        directory = self.work / name
         directory.mkdir(parents=True, exist_ok=True)
         argv_file, out = directory / "in.json", directory / "out.json"
         argv_file.write_text(json.dumps(argument), encoding=_UTF8)
-        command = [python, *step.flags, "-B", "-c", step.script, str(argv_file), str(out)]
+        command = [self.python, *step.flags, "-B", "-c", step.script, str(argv_file), str(out)]
         try:
             done = subprocess.run(
                 command,
@@ -342,13 +327,19 @@ class MergeSmoke:
         except subprocess.TimeoutExpired:
             raise SmokeNotRun(f"the {name} check timed out after {self.timeout_sec:g} s") from None
         except OSError as exc:
-            raise SmokeNotRun(f"the {name} check could not start {python}: {_one_line(str(exc))}") from None
+            raise SmokeNotRun(f"the {name} check could not start {self.python}: {_one_line(str(exc))}") from None
         try:
             answer = json.loads(out.read_text(encoding=_UTF8))
         except (OSError, ValueError):
             tail = _one_line(done.stderr.strip()[-_DETAIL_CHARS:]) or "no output"
             raise SmokeNotRun(f"the {name} check ended without an answer (exit {done.returncode}): {tail}") from None
         return answer.get("error") if isinstance(answer, dict) else None
+
+    def _blob(self, address: str) -> bytes:
+        try:
+            return self.store.get(address.removeprefix("sha256:"))
+        except BlobError as exc:
+            raise SmokeNotRun(f"a patched file cannot be read: {exc}") from None
 
 
 def merge_smoke_from(environ: Mapping[str, str], card: GpuCard | None = None) -> MergeSmoke | None:
@@ -384,13 +375,6 @@ def _resolved(python: str) -> str:
     return found
 
 
-def _blob(store: LocalBlobStore, address: str) -> bytes:
-    try:
-        return store.get(address.removeprefix("sha256:"))
-    except BlobError as exc:
-        raise SmokeNotRun(f"a patched file cannot be read: {exc}") from None
-
-
 def _patched_py(root: Any) -> list[Any]:
     """The ``.py`` files ``root`` writes."""
     return [entry for entry in root.entries if entry.op == _UPSERT and entry.path.endswith(".py")]
@@ -398,7 +382,7 @@ def _patched_py(root: Any) -> list[Any]:
 
 def _smoke_env(environ: Mapping[str, str], yaml_envs: Mapping[str, str]) -> dict[str, str]:
     """This host's environment, without its ``PYTHONPATH``, with every variable the point launches its server with over
-    it, so a module that reads a recipe's variable at import finds it. The GPUs stay hidden (:meth:`MergeSmoke._child`
+    it, so a module that reads a recipe's variable at import finds it. The GPUs stay hidden (:meth:`_Check._child`
     sets :data:`SMOKE_HIDDEN_DEVICES` last)."""
     env = {name: value for name, value in environ.items() if name != "PYTHONPATH"}
     env.update(yaml_envs)

@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -128,19 +128,25 @@ def one_line(text: str) -> str:
     return flat if len(flat) <= CAUSE_CHARS else flat[: CAUSE_CHARS - 3] + "..."
 
 
+def _last(text: str, matches: Callable[[str], object]) -> str | None:
+    """The last line of ``text`` that ``matches``, as the log holds it."""
+    return next((line for line in reversed(text.splitlines()) if matches(line)), None)
+
+
+def _last_matching(text: str, matches: Callable[[str], object]) -> str | None:
+    """The last line of ``text`` that ``matches``, as one bounded line."""
+    line = _last(text, matches)
+    return None if line is None else one_line(line)
+
+
+def _states_exception(line: str) -> bool:
+    """Whether ``line`` is ``SomeError: message`` (after an optional log prefix) or a bare ``SomeError``."""
+    return bool(_EXCEPTION_WITH_MESSAGE.search(line) or _EXCEPTION_ALONE.match(line))
+
+
 def last_line(text: str) -> str:
     """The last non-blank line of ``text`` as one bounded line; ``""`` when there is none."""
-    for line in reversed(text.splitlines()):
-        if line.strip():
-            return one_line(line)
-    return ""
-
-
-def _last_matching(text: str, matches) -> str | None:
-    for line in reversed(text.splitlines()):
-        if matches(line):
-            return one_line(line)
-    return None
+    return _last_matching(text, str.strip) or ""
 
 
 def argparse_error(text: str) -> str | None:
@@ -159,17 +165,17 @@ def bad_request(text: str) -> str | None:
 
 def import_error(text: str) -> str | None:
     """The ``ImportError``/``ModuleNotFoundError`` line a failed import ended the server with."""
-    return _last_matching(text, lambda line: bool(IMPORT_FAILURE_LINE.search(line)))
+    return _last_matching(text, IMPORT_FAILURE_LINE.search)
 
 
 def engine_capacity(text: str) -> str | None:
     """The line that says the card holds less than the launch asked for (Mamba cache blocks, KV cache memory)."""
-    return _last_matching(text, lambda line: bool(ENGINE_CAPACITY_LINE.search(line)))
+    return _last_matching(text, ENGINE_CAPACITY_LINE.search)
 
 
 def python_exception(text: str) -> str | None:
     """The last ``SomeError: message`` line of a traceback or of a logged exception."""
-    return _last_matching(text, lambda line: bool(_EXCEPTION_WITH_MESSAGE.search(line) or _EXCEPTION_ALONE.match(line)))
+    return _last_matching(text, _states_exception)
 
 
 def profiler_snapshot_failure(text: str) -> str | None:
@@ -184,7 +190,7 @@ def profiler_snapshot_failure(text: str) -> str | None:
         for after in lines[index + 1 :]:
             if not after.strip() or after[:1].isspace():
                 continue
-            if _EXCEPTION_WITH_MESSAGE.search(after) or _EXCEPTION_ALONE.match(after):
+            if _states_exception(after):
                 found = one_line(after)
             break
     return found
@@ -250,17 +256,17 @@ def _user_code_files(message: Iterator[str]) -> tuple[str, ...]:
 def git_fetch_timeout(text: str) -> str | None:
     """The line that says a ``git`` command of the benchmark's own set-up timed out, a stall of the network or of the
     remote that no candidate can cause."""
-    return _last_matching(text, lambda line: bool(_GIT_FETCH_TIMEOUT.search(line)))
+    return _last_matching(text, _GIT_FETCH_TIMEOUT.search)
 
 
 def disk_full(text: str) -> str | None:
     """The line that says a write failed because the disk or the quota was full."""
-    return _last_matching(text, lambda line: bool(_DISK_FULL.search(line)))
+    return _last_matching(text, _DISK_FULL.search)
 
 
 def missing_hip_kernel(text: str) -> str | None:
     """The line that says a compiled kernel or a symbol of it is absent (an undefined symbol, no image for this GPU)."""
-    return _last_matching(text, lambda line: bool(_MISSING_KERNEL.search(line)))
+    return _last_matching(text, _MISSING_KERNEL.search)
 
 
 def hip_error(text: str) -> str | None:
@@ -268,7 +274,7 @@ def hip_error(text: str) -> str | None:
     line that names the failed call, the HSA status the runtime aborted the queue with or the memory fault it aborted
     the process for."""
     named = (_HIP_ERROR_TOKEN, _HSA_STATUS_TOKEN, GPU_MEMORY_FAULT_LINE)
-    return _last_matching(text, lambda line: bool(_HIP_EXCEPTION.search(line))) or _last_matching(
+    return _last_matching(text, _HIP_EXCEPTION.search) or _last_matching(
         text, lambda line: any(pattern.search(line) for pattern in named)
     )
 
@@ -278,13 +284,13 @@ def jit_build_timeout(text: str) -> str | None:
     (a module rebuilt at the first prefill, past the watchdog); ``None`` when either is missing."""
     if not _JIT_BUILD_FRAME.search(text):
         return None
-    return _last_matching(text, lambda line: bool(_WATCHDOG_TIMEOUT.search(line)))
+    return _last_matching(text, _WATCHDOG_TIMEOUT.search)
 
 
 def hub_rate_limited(text: str) -> str | None:
     """The line that says the Hugging Face Hub refused a download for the rate limit, once the client's retries were spent:
     a limit of the egress address, which no candidate can cause."""
-    return _last_matching(text, lambda line: bool(_HUB_RATE_LIMITED.search(line)))
+    return _last_matching(text, _HUB_RATE_LIMITED.search)
 
 
 def warmup_context_overflow(text: str) -> str | None:
@@ -302,10 +308,7 @@ def warmup_context_overflow(text: str) -> str | None:
 def terminal_error(text: str) -> str | None:
     """The last exception line of ``text`` (:func:`python_exception`'s line, uncut): the error a log ended on, the final line
     of its last traceback when nothing failed after it."""
-    for line in reversed(text.splitlines()):
-        if _EXCEPTION_WITH_MESSAGE.search(line) or _EXCEPTION_ALONE.match(line):
-            return line
-    return None
+    return _last(text, _states_exception)
 
 
 def hf_cache_permission(line: str) -> str | None:

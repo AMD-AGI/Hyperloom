@@ -18,7 +18,6 @@ from pathlib import Path
 import pytest
 
 from hyperloom.contracts.measurement import Purpose, TestKind, TestResult, Validity
-from hyperloom.measure.tests._inferencex import stock_repo
 from hyperloom.measure.tests.gpu_free_host import IDLE_CARDS_PYTHON
 from hyperloom.measure.tests.hosted_fixtures import spec_context
 from hyperloom.contracts.blackboard import Role, Writer
@@ -34,7 +33,7 @@ from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.tests.helpers import IMAGE, FakeRepo, freeze_base_at, req, settled_result
 from hyperloom.toolbox.tests.test_analysis_route import _Analysis
 from hyperloom.toolbox.tests.test_hosted_executor import PointPlanner
-from hyperloom.toolbox.tests.test_local_hosted import _require_tool_checkout
+from hyperloom.toolbox.tests.test_local_hosted import _stage_for_runners
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 from hyperloom.toolbox.tools import op_shares as op_shares_module
 
@@ -63,7 +62,7 @@ def _runner_python(tmp_path: Path) -> str:
     return str(script)
 
 
-def _toolbox(tmp_path: Path, blackboard: LocalBlackboard, commit: str, repo: Path, point: str) -> LocalHostedToolbox:
+def _toolbox(tmp_path: Path, blackboard: LocalBlackboard, commit: str, point: str) -> LocalHostedToolbox:
     session = tmp_path / "session"
     freeze_base_at(session, commit)
     point_path = tmp_path / "profile-point.yaml"
@@ -75,10 +74,7 @@ def _toolbox(tmp_path: Path, blackboard: LocalBlackboard, commit: str, repo: Pat
         spec_context(tmp_path, blob_root=str(session / "hosted" / "blobs")),
         options=LocalOptions(
             policy=QueuePolicy(per_branch_k=2, global_concurrency=64),
-            runner_envs={
-                "INFERENCEX_REPO": str(repo),
-                "ROCM_PATH": str(tmp_path / "no-rocm"),
-            },
+            runner_envs={"ROCM_PATH": str(tmp_path / "no-rocm")},
             python=_runner_python(tmp_path),
             poll_interval_sec=0.1,
             timeout_sec=120,
@@ -93,20 +89,17 @@ async def _profile(toolbox: LocalHostedToolbox) -> TestResult:
 
 
 @pytest.fixture
-def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, str]:
-    """The InferenceX a runner fetches: the two files a profile test patches, as upstream ships them."""
-    repo = tmp_path / "inferencex"
-    commit = stock_repo(repo)
-    _require_tool_checkout(repo, commit, tmp_path / "home", monkeypatch)
-    return repo, commit
+def pinned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The commit the session's base is frozen at, on a host whose runners can start."""
+    return _stage_for_runners(tmp_path / "home", monkeypatch)
 
 
 async def test_a_profile_test_leaves_a_verified_trace_that_the_digest_is_started_on(
-    tmp_path: Path, checkout: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, pinned: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(op_shares_module, "read_op_shares", lambda result: {"gemm": 0.5})
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _toolbox(tmp_path, blackboard, checkout[1], checkout[0], PROFILE_POINT)
+    toolbox = _toolbox(tmp_path, blackboard, pinned, PROFILE_POINT)
     try:
         await toolbox.start()
         result = await _profile(toolbox)
@@ -125,11 +118,11 @@ async def test_a_profile_test_leaves_a_verified_trace_that_the_digest_is_started
 
 
 async def test_a_profile_point_that_does_not_turn_the_profiler_on_is_not_run_as_a_profile(
-    tmp_path: Path, checkout: tuple[Path, str]
+    tmp_path: Path, pinned: str
 ) -> None:
     point = PROFILE_POINT.replace("enabled: true", "enabled: false")
     blackboard = LocalBlackboard(tmp_path / "blackboard", Writer(Role.TOOLBOX, "toolbox"))
-    toolbox = _toolbox(tmp_path, blackboard, checkout[1], checkout[0], point)
+    toolbox = _toolbox(tmp_path, blackboard, pinned, point)
     try:
         await toolbox.start()
         result = await _profile(toolbox)

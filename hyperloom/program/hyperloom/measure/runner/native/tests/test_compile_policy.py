@@ -285,8 +285,8 @@ class _Planner:
     def __init__(self, lay) -> None:
         self.lay = lay
 
-    def planned(self, inputs: object) -> _Planner:
-        return self
+    def planned(self, inputs: object):
+        return self.lay
 
 
 def test_a_compile_bubblewrap_cannot_sandbox_fails_as_the_machines_and_nothing_runs(

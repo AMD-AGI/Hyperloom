@@ -5,8 +5,10 @@
 
 A tool is one coroutine: a request in, a JSON-serialisable result out. :class:`ToolJobs` accepts a request and returns
 a job id at once; when the tool ends, whatever way it ends (success, failure, cancellation), the runner writes the
-result file and pushes a :class:`~hyperloom.contracts.blackboard.records.ToolResultPointer` to the branch
-that asked. A push the sink refuses is retried; one that still fails is logged as an error.
+job's record to its result file (``<results>/<job id>/result.json``: the job, its tool and branch, how it ended, the
+summary, the tool's result and its error) and pushes a
+:class:`~hyperloom.contracts.blackboard.records.ToolResultPointer` to the branch that asked. A push the sink refuses
+is retried; one that still fails is logged as an error.
 
 Work whose answer is the same whoever asks is started once (:meth:`ToolJobs.share`, keyed by the caller): a branch that
 asks while the job runs joins it, and the job's pointer then goes to every branch that joined; one that asks after it
@@ -40,7 +42,7 @@ from hyperloom_common.shared_storage import make_shared_dirs
 from hyperloom.common.deadline import CancelScope, use_cancel_scope
 from hyperloom.rounds.subprocess_kill import COOPERATIVE_REAP_BUDGET_SEC
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
-from hyperloom.contracts.blackboard.records import BuildNotice, ToolResultPointer
+from hyperloom.contracts.blackboard.records import ToolResultPointer
 from hyperloom.toolbox.tools.shared_jobs import SHARED_JOBS_FILE, SharedEntry, SharedJobLedger
 
 log = logging.getLogger(__name__)
@@ -49,6 +51,7 @@ RESULT_FILE = "result.json"
 _SUMMARY_LIMIT = 400
 _JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$")
 _REAP_POLL_SECONDS = 0.05
+_CANCELLED_SUMMARY = "cancelled before it finished"
 
 
 class JobStatus(str, Enum):
@@ -81,7 +84,9 @@ class ToolRequest:
 
 @dataclass(frozen=True)
 class ToolOutput:
-    """What a tool returns. ``ok`` is False when the tool ran to the end but its own verdict is a failure."""
+    """What a tool returns. ``ok`` is False when the tool ran to the end but its own verdict is a failure. The
+    pointer carries ``op_shares`` with the ``commit_id`` they were profiled on and the ``profile_request_id`` of the
+    profile test they came from; without shares it names neither."""
 
     result: Mapping[str, Any]
     summary: str
@@ -102,13 +107,21 @@ class AsyncTool(Protocol):
 
 
 class ToolResultSink(Protocol):
-    """The inbox pushes; the blackboard's ``TestRecordSink`` satisfies it."""
+    """The inbox push; the blackboard's ``TestRecordSink`` satisfies it."""
 
     async def notify_tool_result(self, pointer: ToolResultPointer) -> None:
         """Push ``pointer``, the record of a finished tool job's result."""
 
-    async def notify_build(self, notice: BuildNotice) -> None:
-        """Push ``notice``: a build a waiting test needs became ready or is retried."""
+
+@dataclass(frozen=True)
+class _Ending:
+    """How a job ended: its status and summary, the tool's output when it returned one, and its error when it did
+    not."""
+
+    status: JobStatus
+    summary: str
+    output: ToolOutput | None = None
+    error: str = ""
 
 
 @dataclass
@@ -119,11 +132,10 @@ class _Job:
     status: JobStatus = JobStatus.RUNNING
     pointer: ToolResultPointer | None = None
     result: Mapping[str, Any] = field(default_factory=dict)
-    #: The branches the result goes to, in the order they asked, those whose push the sink accepted, and those whose push
-    #: is under way (a join meanwhile does not push to them again).
+    #: The branches the result goes to, in the order they asked, and those of them that have its pointer or are being
+    #: pushed it (a join meanwhile does not push to them again).
     recipients: list[str] = field(default_factory=list)
-    delivered: set[str] = field(default_factory=set)
-    pushing: set[str] = field(default_factory=set)
+    sent: set[str] = field(default_factory=set)
     #: The shared key this job answers (:meth:`ToolJobs.share`), or ``""``.
     key: str = ""
     cancel_requested: bool = False
@@ -137,14 +149,14 @@ def _short(text: str) -> str:
     return one_line if len(one_line) <= _SUMMARY_LIMIT else one_line[: _SUMMARY_LIMIT - 3] + "..."
 
 
-def _share_fields(output: ToolOutput | None) -> dict[str, Any]:
-    if output is None or not output.op_shares:
-        return {}
-    return {
-        "commit_id": output.commit_id,
-        "profile_request_id": output.profile_request_id,
-        "op_shares": dict(output.op_shares),
-    }
+async def _in_scope(job: _Job, tool: AsyncTool) -> ToolOutput:
+    """Run ``tool`` with the job's cancel scope published; the scope fires when the task is cancelled."""
+    with use_cancel_scope(job.scope):
+        try:
+            return await tool.run(job.request, job.workdir)
+        except asyncio.CancelledError:
+            job.scope.cancel(reason="tool_job_cancelled")
+            raise
 
 
 class ToolJobs:
@@ -179,11 +191,12 @@ class ToolJobs:
         """
         if self._closed:
             raise InvalidRequest("the tool runner is closed")
-        if request.tool not in self._tools:
+        tool = self._tools.get(request.tool)
+        if tool is None:
             raise UnknownTool(f"no tool named {request.tool!r}; known: {', '.join(self.tool_names)}")
         if not request.branch:
             raise InvalidRequest("a tool request names the branch that gets the result")
-        validate = getattr(self._tools[request.tool], "validate", None)
+        validate = getattr(tool, "validate", None)
         if validate is not None:
             validate(request)
         job_id = job_id or f"{request.tool}-{uuid.uuid4().hex[:12]}"
@@ -193,7 +206,7 @@ class ToolJobs:
             raise InvalidRequest(f"job id {job_id!r} is already in use")
         job = _Job(job_id, request, self._workdir(job_id), recipients=[request.branch])
         self._jobs[job_id] = job
-        job.task = asyncio.get_running_loop().create_task(self._run(job), name=f"tool-job-{job_id}")
+        job.task = asyncio.get_running_loop().create_task(self._run(job, tool), name=f"tool-job-{job_id}")
         return job_id
 
     def _workdir(self, job_id: str) -> Path:
@@ -234,7 +247,7 @@ class ToolJobs:
         assert entry.pointer is not None
         branch = entry.pointer.branch
         job = _Job(entry.job_id, ToolRequest(entry.tool, branch), self._workdir(entry.job_id), JobStatus.SUCCEEDED)
-        job.pointer, job.recipients, job.delivered = entry.pointer, [branch], {branch}
+        job.pointer, job.recipients, job.sent = entry.pointer, [branch], {branch}
         self._jobs[job.job_id] = job
         return job
 
@@ -303,8 +316,7 @@ class ToolJobs:
         self._closed = True
         jobs = list(self._jobs.values())
         for job in jobs:
-            if job.status is JobStatus.RUNNING:
-                self.cancel(job.job_id)
+            self.cancel(job.job_id)
         await asyncio.gather(*(job.task for job in jobs if job.task is not None), return_exceptions=True)
         loop = asyncio.get_running_loop()
         deadline = loop.time() + COOPERATIVE_REAP_BUDGET_SEC
@@ -324,92 +336,78 @@ class ToolJobs:
         except KeyError:
             raise LookupError(f"no job {job_id!r}") from None
 
-    async def _run(self, job: _Job) -> None:
-        output: ToolOutput | None = None
-        error = ""
-        if job.cancel_requested:
-            job.status = JobStatus.CANCELLED
-        else:
-            output, error = await self._execute(job)
+    async def _run(self, job: _Job, tool: AsyncTool) -> None:
+        """Run the job to its end, write its record, make its pointer and push it to the branches it goes to."""
         make_shared_dirs(job.workdir)
-        summary = self._settle(job, output, error)
+        ending = await self._ending(job, tool)
+        output, record_file = ending.output, job.workdir / RESULT_FILE
+        job.status = ending.status
         job.result = dict(output.result) if output is not None else {}
         record = {
             "job_id": job.job_id,
             "tool": job.request.tool,
             "branch": job.request.branch,
             "status": job.status.value,
-            "summary": summary,
+            "summary": ending.summary,
             "result": dict(output.result) if output is not None else None,
-            "error": error or None,
+            "error": ending.error or None,
         }
-        atomic_write_json(job.workdir / RESULT_FILE, record, options=shared_options(record))
-        job.pointer = ToolResultPointer(
-            branch=job.request.branch,
-            job_id=job.job_id,
-            location=str(job.workdir / RESULT_FILE),
-            summary=_short(f"{job.status.value}: {summary}"),
-            **_share_fields(output),
+        atomic_write_json(record_file, record, options=shared_options(record))
+        pointer = ToolResultPointer(
+            job.request.branch, job.job_id, str(record_file), _short(f"{job.status.value}: {ending.summary}")
         )
+        if output is not None and output.op_shares:
+            pointer = replace(
+                pointer,
+                commit_id=output.commit_id,
+                profile_request_id=output.profile_request_id,
+                op_shares=dict(output.op_shares),
+            )
+        job.pointer = pointer
         named = self._shared.get(job.key) if job.key else None
         if named is not None and named.job_id == job.job_id:  # a later job may answer the key of a cancelled one
-            pointer = job.pointer if job.status is JobStatus.SUCCEEDED else None
-            self._shared.record(job.key, SharedEntry(job.job_id, job.request.tool, job.status.value, pointer))
+            kept = pointer if job.status is JobStatus.SUCCEEDED else None
+            self._shared.record(job.key, SharedEntry(job.job_id, job.request.tool, job.status.value, kept))
         await self._push(job)
 
-    async def _execute(self, job: _Job) -> tuple[ToolOutput | None, str]:
-        make_shared_dirs(job.workdir)
-        tool = self._tools[job.request.tool]
-        job.inner = asyncio.get_running_loop().create_task(self._in_scope(job, tool))
+    async def _ending(self, job: _Job, tool: AsyncTool) -> _Ending:
+        """Run ``tool`` for the job, unless its cancellation was asked before it started, and say how it ended. A job
+        is cancelled only when its tool was: one that returns or fails although a cancel was asked ends as it did. The
+        cancellation of the runner's own task, not asked through :meth:`cancel`, is passed on: the loop is going away."""
+        if job.cancel_requested:
+            return _Ending(JobStatus.CANCELLED, _CANCELLED_SUMMARY)
+        job.inner = asyncio.get_running_loop().create_task(_in_scope(job, tool))
         try:
-            return await job.inner, ""
+            output = await job.inner
         except asyncio.CancelledError:
             if job.inner.cancelled() and job.cancel_requested:
-                job.status = JobStatus.CANCELLED
-                return None, "cancelled"
+                return _Ending(JobStatus.CANCELLED, _CANCELLED_SUMMARY, error="cancelled")
             raise
         except ToolFailure as exc:
-            return None, str(exc) or "the tool failed"
+            error = str(exc) or "the tool failed"
         except Exception as exc:
             log.exception("tool job %s crashed", job.job_id)
-            return None, f"{type(exc).__name__}: {exc}"
-
-    @staticmethod
-    async def _in_scope(job: _Job, tool: AsyncTool) -> ToolOutput:
-        """Run ``tool`` with the job's cancel scope published; the scope fires when the task is cancelled."""
-        with use_cancel_scope(job.scope):
-            try:
-                return await tool.run(job.request, job.workdir)
-            except asyncio.CancelledError:
-                job.scope.cancel(reason="tool_job_cancelled")
-                raise
-
-    @staticmethod
-    def _settle(job: _Job, output: ToolOutput | None, error: str) -> str:
-        if job.status is JobStatus.CANCELLED:
-            return "cancelled before it finished"
-        if output is None:
-            job.status = JobStatus.FAILED
-            return error
-        job.status = JobStatus.SUCCEEDED if output.ok else JobStatus.FAILED
-        return output.summary
+            error = f"{type(exc).__name__}: {exc}"
+        else:
+            return _Ending(JobStatus.SUCCEEDED if output.ok else JobStatus.FAILED, output.summary, output)
+        return _Ending(JobStatus.FAILED, error, error=error)
 
     async def _push(self, job: _Job) -> None:
-        """Push the job's pointer to every branch it goes to that has not accepted it and is not being pushed to, each with
-        its own branch. A branch is claimed before the push is awaited, so a join that runs meanwhile does not push to it
-        a second time."""
+        """Push the job's pointer to every branch it goes to that neither has it nor is being pushed it, each with
+        its own branch. A branch is claimed before the push is awaited, so a join that runs meanwhile does not push to
+        it a second time; one whose push the sink did not accept is pushed to again by the next join."""
         assert job.pointer is not None
         for branch in list(job.recipients):
-            if branch not in job.recipients or branch in job.delivered or branch in job.pushing:
+            if branch not in job.recipients or branch in job.sent:
                 continue  # it left, or a join that ran during an earlier await pushed to it
-            job.pushing.add(branch)
+            job.sent.add(branch)
+            accepted = False
             try:
                 accepted = await self._pushed(replace(job.pointer, branch=branch))
             finally:
-                job.pushing.discard(branch)
-            if accepted:
-                job.delivered.add(branch)
-            else:
+                if not accepted:
+                    job.sent.discard(branch)
+            if not accepted:
                 log.error("job %s ended but its result could not be pushed", job.job_id)
 
     async def _pushed(self, pointer: ToolResultPointer) -> bool:

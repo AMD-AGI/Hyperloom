@@ -52,7 +52,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -77,8 +77,8 @@ from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.record import COMPILE_ENV_PREFIX, FAILED, READY, OutputFile
 from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.jit.store import SnapshotInvalid, read_bounded
-from hyperloom.measure.runner.native.builder import LaidTree, children_cpu_seconds
-from hyperloom.measure.runner.native.planning import NativePlanner, PlannedBuild
+from hyperloom.measure.runner.native.builder import LaidTree, children_cpu_seconds, write_new
+from hyperloom.measure.runner.native.planning import Lay, NativePlanner
 from hyperloom.common.process_group import run_in_group
 from hyperloom.measure.runner.native.recipes import confined_environment
 from hyperloom.measure.runner.native.service import Build, Staged
@@ -143,11 +143,6 @@ sys.exit(child.main(sys.argv[2:]))
 _WORK = "work"
 _MARGIN_SEC = 300
 _STDERR_TAIL = 500
-_INFRA = "infra"
-#: The job is read by the compile alone, which owns it once the work directory is given to it (:func:`_give`).
-_JOB_MODE = 0o600
-#: The permission another user needs to reach a directory below one: search, not read.
-_PASS_THROUGH = stat.S_IXOTH
 #: All of ``/sys`` a compile reads under bubblewrap: the CPU tree (how many CPUs it may use), nothing of the GPUs.
 _COMPILE_SYS = (Path("/sys/devices/system/cpu"),)
 
@@ -301,13 +296,23 @@ class ChildInterpreter:
         return import_roots(self.source / "hyperloom")
 
     def command(self, work: Path) -> list[str]:
-        """The child's command line for the laid tree in ``work``.
+        """The child's command line for the laid tree in ``work``: ``nice`` to the lowest priority, behind ``taskset``
+        to ``cpus`` when there are any, then the interpreter.
 
         Raises:
-            BuildInfraError: ``nice``, or ``taskset`` where there are CPUs to pin to, is not on ``PATH``.
+            BuildInfraError: ``nice``, or ``taskset`` where there are CPUs to pin to, is not on ``PATH``: the compile
+                would contend with the measurement it must not slow.
         """
+        found = {tool: shutil.which(tool) for tool in (("taskset", "nice") if self.cpus else ("nice",))}
+        missing = [tool for tool, path in found.items() if path is None]
+        if missing:
+            raise BuildInfraError(
+                f"{', '.join(missing)} is not on PATH, and a compile runs under it; nothing was compiled"
+            )
+        pinned = [str(found["taskset"]), "-c", self.cpus] if self.cpus else []
         folders = os.pathsep.join(map(str, self.roots))
-        return [*_cpu_prefix(self.cpus), self.python, "-I", "-c", _CHILD_BOOTSTRAP, folders, str(work)]
+        child = [self.python, "-I", "-c", _CHILD_BOOTSTRAP, folders, str(work)]
+        return [*pinned, str(found["nice"]), "-n", _LOWEST_PRIORITY, *child]
 
 
 def compile_policy(work: Path, child: ChildInterpreter, laid: LaidTree, environ: Mapping[str, str]) -> BwrapPolicy:
@@ -364,16 +369,10 @@ def _laid_in(work: Path, path: Path) -> bool:
 def job_document(laid: LaidTree, factory: str) -> dict[str, Any]:
     """What the child needs to compile ``laid``: the recipe by the factory that makes it and the operator's configure arguments
     it carries, and the laid tree's facts."""
-    machine = laid.machine
     return {
         "factory": factory,
         "configure_args": list(laid.recipe.configure_args),
-        "machine": {
-            "image_digest": machine.image_digest,
-            "builder_image_digest": machine.builder_image_digest,
-            "gfx_arch": machine.gfx_arch,
-            "python": machine.python,
-        },
+        "machine": asdict(laid.machine),
         "tracked": str(laid.tracked),
         "image_root": str(laid.image_root),
         "laid": sorted(laid.laid),
@@ -382,35 +381,32 @@ def job_document(laid: LaidTree, factory: str) -> dict[str, Any]:
     }
 
 
+@dataclass(frozen=True)
 class IsolatedBuilds:
-    """``runner(inputs) -> Build`` for :class:`~hyperloom.toolbox.store_builds.StoreBuildDriver` (see the
+    """``runner(inputs) -> Build`` for :class:`~hyperloom.toolbox.native_builds.StoreBuildDriver` (see the
     module). ``isolation`` is how every compile is isolated, or what chooses it at each build (such as
     :func:`local_isolation` for a session that found none at its start: a bubblewrap whose probe gave no answer in time
-    may answer later); :class:`Unisolated` refuses every build, naming its reasons; ``factories`` name each component's recipe factory as ``module:function``; ``child`` says what
-    runs the child."""
+    may answer later); :class:`Unisolated` refuses every build, naming its reasons; ``factories`` name each component's
+    recipe factory as ``module:function``; ``child`` says what runs the child."""
 
-    def __init__(
-        self,
-        planner: NativePlanner,
-        blobs: BlobStore,
-        isolation: Isolation | Unisolated | Callable[[], Isolation | Unisolated],
-        factories: Mapping[str, str],
-        child: ChildInterpreter = ChildInterpreter(),
-    ) -> None:
-        self._planner, self._blobs, self._isolation = planner, blobs, isolation
-        self._factories, self._child = factories, child
+    planner: NativePlanner
+    blobs: BlobStore
+    isolation: Isolation | Unisolated | Callable[[], Isolation | Unisolated]
+    factories: Mapping[str, str]
+    child: ChildInterpreter = ChildInterpreter()
 
     def __call__(self, inputs: BuildInputs) -> Build:
-        return partial(self._build, self._planner.planned(inputs))
+        return partial(self._build, self.planner.planned(inputs))
 
-    def _build(self, planned: PlannedBuild, scratch: Path) -> Staged:
-        isolation = self._isolation() if callable(self._isolation) else self._isolation
+    def _build(self, lay: Lay, scratch: Path) -> Staged:
+        isolation = self.isolation() if callable(self.isolation) else self.isolation
         if isinstance(isolation, Unisolated):
             raise BuildInfraError(f"this host cannot isolate a native build: {isolation.why}; nothing was compiled")
         work = Path(scratch) / _WORK
         work.mkdir()
-        laid = planned.lay(self._blobs, work)
-        _write_job(work, job_document(laid, self._factories[laid.recipe.component]))
+        laid = lay(self.blobs, work)
+        job = job_document(laid, self.factories[laid.recipe.component])
+        write_new(work / JOB_FILE, json.dumps(job).encode("utf-8"))
         command, env = self._command(isolation, work, laid)
         started, cpu_before = time.monotonic(), children_cpu_seconds()
         try:
@@ -424,59 +420,41 @@ class IsolatedBuilds:
             tail = done.stderr.strip()[-_STDERR_TAIL:]
             raise BuildInfraError(f"the build runner exited {done.returncode}: {tail}")
         staged = staged_record(work, timing)
-        toolchain = _service_toolchain(staged.toolchain, laid, isolation.level, self._child.cpus)
-        return replace(staged, toolchain=toolchain)
+        return replace(staged, toolchain=self._toolchain(staged.toolchain, laid, isolation.level))
 
     def _command(self, isolation: Isolation, work: Path, laid: LaidTree) -> tuple[list[str], dict[str, str]]:
         """The child's command line under ``isolation`` and its environment; the work directory is given to the
         compile's user first, when it has one of its own."""
-        env, command = confined_environment(work), self._child.command(work)
+        env, command = confined_environment(work), self.child.command(work)
         if isolation.bwrap is None:
             if isolation.uid is not None:
                 _give(work, isolation.uid)
             return [*isolation.prefix, *command], env
         try:
-            return compile_policy(work, self._child, laid, env).argv(isolation.bwrap.probe, command), env
+            return compile_policy(work, self.child, laid, env).argv(isolation.bwrap.probe, command), env
         except BwrapPolicyError as refused:
             raise BuildInfraError(f"bubblewrap cannot sandbox this compile: {refused}; nothing was compiled") from None
 
-
-def _cpu_prefix(cpus: str) -> list[str]:
-    """``nice`` to the lowest priority, behind ``taskset`` to ``cpus`` when there are any; the machine's failure when
-    either tool is missing, since the compile would contend with the measurement it must not slow."""
-    tools = ("taskset", "nice") if cpus else ("nice",)
-    found = {tool: shutil.which(tool) for tool in tools}
-    missing = [tool for tool, path in found.items() if path is None]
-    if missing:
-        raise BuildInfraError(f"{', '.join(missing)} is not on PATH, and a compile runs under it; nothing was compiled")
-    prefix = [str(found["nice"]), "-n", _LOWEST_PRIORITY]
-    return [str(found["taskset"]), "-c", cpus, *prefix] if cpus else prefix
-
-
-def _service_toolchain(child: Mapping[str, str], laid: LaidTree, level: str, cpus: str) -> dict[str, str]:
-    """The record's toolchain: the child's facts, less any it wrote under the names this process writes (the variables of
-    the compile, its isolation and the CPUs it was pinned to), which a compile running candidate code must not be able
-    to claim."""
-    own = {f"{COMPILE_ENV_PREFIX}{name}": value for name, value in laid.environment.items()}
-    kept = {
-        name: value
-        for name, value in child.items()
-        if not name.startswith(COMPILE_ENV_PREFIX) and name not in (ISOLATION_KEY, BUILD_CPUS_KEY)
-    }
-    return {**kept, **own, ISOLATION_KEY: level, **({BUILD_CPUS_KEY: cpus} if cpus else {})}
-
-
-def _write_job(work: Path, job: Mapping[str, Any]) -> None:
-    descriptor = os.open(work / JOB_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, _JOB_MODE)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as out:
-        json.dump(job, out)
+    def _toolchain(self, child: Mapping[str, str], laid: LaidTree, level: str) -> dict[str, str]:
+        """The record's toolchain: the child's facts, less any it wrote under the names this process writes (the
+        variables of the compile, its isolation and the CPUs it was pinned to), which a compile running candidate code
+        must not be able to claim."""
+        cpus = self.child.cpus
+        own = {f"{COMPILE_ENV_PREFIX}{name}": value for name, value in laid.environment.items()}
+        kept = {
+            name: value
+            for name, value in child.items()
+            if not name.startswith(COMPILE_ENV_PREFIX) and name not in (ISOLATION_KEY, BUILD_CPUS_KEY)
+        }
+        return {**kept, **own, ISOLATION_KEY: level, **({BUILD_CPUS_KEY: cpus} if cpus else {})}
 
 
 def _give(work: Path, uid: int) -> None:
     """Make ``work`` and everything below it the compile user's, links included (never followed), and let that user pass
-    through the scratch directory above it (which the service made private to itself) without listing or reading it."""
+    through the scratch directory above it (which the service made private to itself) without listing or reading it:
+    the permission to search it, not to read it."""
     scratch = work.parent
-    os.chmod(scratch, stat.S_IMODE(os.stat(scratch).st_mode) | _PASS_THROUGH)
+    os.chmod(scratch, stat.S_IMODE(os.stat(scratch).st_mode) | stat.S_IXOTH)
     os.lchown(work, uid, uid)
     for directory, names, files in os.walk(work):
         for name in (*names, *files):
@@ -495,12 +473,11 @@ def staged_record(work: Path, timing: tuple[float, float]) -> Staged:
         os.close(root_fd)
     reader = Reader(document, "staged")
     try:
-        infra = reader.optional(_INFRA)
+        infra = reader.optional("infra")
         if infra is not None:
             raise BuildInfraError(f"the build runner failed: {str(infra)[:_STDERR_TAIL]}")
-        status = str(reader.choice("status", (READY, FAILED)))
         staged = Staged(
-            status=status,
+            status=str(reader.choice("status", (READY, FAILED))),
             outputs=reader.sequence("outputs", OutputFile.from_document),
             toolchain=dict(reader.section("toolchain", string_map)),
             cpu_seconds=timing[0],

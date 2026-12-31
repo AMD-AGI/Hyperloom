@@ -1,0 +1,1023 @@
+{
+ "checkout_built_agentx_with_option_reviews_serving_trace_and_knob_tune": [
+  {
+   "name": "submit_test",
+   "description": "Submit a test of a recipe change for this branch; returns the request id once accepted. A profile of a commit that already has one queued, running or measured is refused as profile_exists and names that request: wait_test on it, or read the commit's op shares from the blackboard. A test that changes server arguments is refused as options_unreviewed while your branch's review (option_review) leaves an option the launch does not set without a verdict.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "test",
+       "profile"
+      ]
+     },
+     "purpose": {
+      "enum": [
+       "explore",
+       "profile"
+      ],
+      "description": "explore (with kind test) for a change of yours, profile (with kind profile) for the profile of your head; any other pair is refused. The runtime retests a measured gain itself (confirm) and the session runs its own baselines, finals and integrations."
+     },
+     "parent_commit": {
+      "type": "string",
+      "minLength": 1
+     },
+     "delta": {
+      "type": "object",
+      "description": "The recipe delta document: config, components, kernels. A component the recipe has takes patches only: its upstream_ref and upstream_repo are refused as upstream_label_unsupported."
+     },
+     "intent_fingerprint": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "avoid_nodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "accuracy": {
+      "type": "boolean"
+     },
+     "concurrency": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "diff_ref": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "purpose",
+     "parent_commit"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "put_kernel_artifact",
+   "description": "Store a tuned table, a CSV the service loads from a file named by an environment variable, and get the kernel artifact to put in the add_kernels of the delta of submit_test. Put every shape of an operator in one table: a variable loads one file, so the first table put for an env, by any branch, binds the env to its target for the session. Any branch may then put its own table (new content, its own reference) under that target, and may leave target out to take it: the returned artifact names the bound target. Only a table of another target name for the same env is refused, as kernel_variable_taken, and its message names the bound target; an env no table was put for yet needs a target (target_required). The same table put twice, by any branch, is the same artifact. With rows_only the table is just the rows you tuned: the test reads the image's default table for the env and then your rows, a shape in both from your rows, so you need not upload the default's rows. A table replaces the one your head's recipe already loads for the same env, so when your head has one, put its rows as well as yours.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "gemm"
+      ]
+     },
+     "target": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The operator or shape the table serves, one path segment (letters, digits and ._=,+-); the merge slot of the artifact: two branches that put a table of one target compete for it. Optional when env is bound already in this session: leave it out to put under the bound target, which the returned artifact names. Required for an env no table has been put for yet (refused as target_required)."
+     },
+     "env": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The environment variable the service reads the table's path from: an aiter table, e.g. AITER_CONFIG_GEMM_A8W8, or a TunableOp results file, PYTORCH_TUNABLEOP_FILENAME (the delta must also set PYTORCH_TUNABLEOP_ENABLED=1 and PYTORCH_TUNABLEOP_TUNING=0)."
+     },
+     "content": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The table as UTF-8 text, a CSV: the whole table, or with rows_only just your tuned rows."
+     },
+     "rows_only": {
+      "type": "boolean",
+      "description": "Only for an aiter table (AITER_CONFIG_*). content is just the rows you tuned, under the header of the image's table. The test loads the image's default table for the env and then your rows, and a shape in both is read from your rows, so you need not carry the default's rows. Give each shape once and keep the columns that identify it (M, N, K and the rest of the key, cu_num; gfx may be left out), else the test is refused before its server starts."
+     }
+    },
+    "required": [
+     "kind",
+     "env",
+     "content"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wait_test",
+   "description": "The state and result of one test this branch submitted, of any branch's profile test, or of a baseline test of the session (blackboard_search for baseline names them): returns at once for a test that is over, else as soon as its result lands, or after wait_seconds with the test's progress; call it again to keep waiting. A test in state pending_build is waiting for the native builds its change needs (progress.builds, each with its eta_seconds), not stuck. timing_lines are the last lines each server log of the test timed its requests with, each led by the log's path below output_dir; a server that logs none has none. An AgentX test's request_classes has an entry for each measured round: how many requests the client marked failed, as failed_transport (the server did not serve it) and failed_no_content (it answered and the client found nothing in the answer; failed_empty and failed_short split these by output tokens when the export says, else null with the reason), and export, the round's per-request records (aiperf's profile_export.jsonl: input length, output length and TTFT of a served request, the error of a failed one) as a path relative to the result's output_dir. A null count was not computed; it is not zero. phases says where the test's wall time went, in the order it happened (the sandbox starting, the environment rebuilt, the server booting, each round, the result signed and landed): each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for. unaccounted_seconds is the part of the wall time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them. Every reply gives this branch's K (branch_k), the slots of it no running test of the branch takes (branch_free_slots) and the machine's test slots no test runs in or waits for (free_test_slots); the first call on a test returns at once while both are free, for the next candidate to be submitted before waiting.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "wait_seconds": {
+      "type": "integer",
+      "description": "Seconds to wait at most, held to 1..45; the most when omitted."
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "cancel_test",
+   "description": "Take back a test of this branch that has not finished.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "queue_state",
+   "description": "Queue lengths by priority, running tests by branch, and the sandbox cold start time.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "start_analysis",
+   "description": "Start trace (digest a trace: op shares by phase, hot kernels with their module, op and shapes, GEMM roofline; for Loom, HAL dispatches ranked by summed device time) or knob_tune (sweep a compile-time kernel knob on one card) for this branch; returns the job id at once. When the job ends its summary arrives in your inbox, and analysis_result with the job id returns its result. The commit analysed is this branch's head, set by the server; with a profile_request_id of any branch's profile test of its recipe the pointer carries its op shares. knob_tune: sweeps a compile-time launch parameter of a native kernel of a component the toolbox builds from its pinned checkout. params.knob names a knob the rule pack declares for such a component: a request that names none, or one the pack does not declare, is refused with the knobs it takes, each with its axes, their values and the values it may be given. A key is one value of each axis. params.axes maps an axis of the knob to the values of it to sweep (an axis left out takes all its values), params.values the values to force (all of the knob's when omitted). params.shapes is the weight shapes [m, k] of your model each key is timed at (required), params.copies the weights of each shape multiplied in one launch so they exceed the GPU's cache as a model's do (default 4), params.rounds the timed rounds (default 5). A case must be larger than the GPU's cache (copies times the weight's bytes): otherwise its repeats read a cached matrix and overstate the gain. It builds the pinned commit once per value, no card held, then times every key with the component's own operator benchmark on a card leased per round, the default build twice per round for the noise (refused with lease_leaves_no_measurement when no card can be spared). Your inbox shows the job's summary, how many keys beat the default; analysis_result returns its result: the ranked table, the noise, each key's winning value where it beat the default beyond the noise and matched the CPU backend, and the patch forcing the winners (a git patch over the pinned commit). Commit it on your branch and submit a test: the microbenchmark is advice only.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tool": {
+      "type": "string",
+      "description": "One of: trace, knob_tune.",
+      "enum": [
+       "trace",
+       "knob_tune"
+      ]
+     },
+     "params": {
+      "type": "object",
+      "description": "The tool's own parameters. trace_input, commit_id and profile_request_id are set by the server and refused here."
+     },
+     "profile_request_id": {
+      "type": "string",
+      "description": "The id of a profile test of this branch's head commit, run by any branch, whose trace is analysed; required for trace, checked by the server."
+     }
+    },
+    "required": [
+     "tool"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "analysis_result",
+   "description": "The result record of a job start_analysis started for this branch: its status and summary and, once it ended, the tool's whole result, of which your inbox shows the summary only, or the error it failed with. A job that still runs answers its status alone. A record over 45000 characters is returned in pages: page is a part of the record's JSON text, chars the length of the whole text and next_offset where the next page starts. Call again with it as offset until next_offset is null, and join the pages in order to have the record.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Where a page of a long record starts: the next_offset of the page before; 0 when left out."
+     }
+    },
+    "required": [
+     "job_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "option_review",
+   "description": "Record your verdict on options the session's server takes and the launch leaves unset (the inventory file your role names). Each entry names an option by any of its spellings, a verdict (candidate: you will test it; no_effect_on_step: it cannot change the time of a decode step of this workload; default_already: the launch already gets this behaviour by default, name the default you read in the source; changes_workload_or_weights: it would change what is served or measured; not_usable_here: this build, card or launch cannot run it) and a note of one line with the evidence, which is that option's own: a review in which two options share a note fails the call. Entries accumulate over calls, a later verdict on an option replacing your earlier one; the reply lists what is still without a verdict, and a call with no entry only reads that. A test that changes server arguments is refused until none is. An entry that cannot be taken fails the call, naming it, and nothing of that call is recorded.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "entries": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "option": {
+         "type": "string",
+         "minLength": 1,
+         "description": "Any spelling the server lists."
+        },
+        "verdict": {
+         "enum": [
+          "candidate",
+          "no_effect_on_step",
+          "default_already",
+          "changes_workload_or_weights",
+          "not_usable_here"
+         ]
+        },
+        "note": {
+         "type": "string",
+         "description": "One line, 240 characters at most."
+        }
+       },
+       "required": [
+        "option",
+        "verdict",
+        "note"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "entries"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "installed_inferencex": [
+  {
+   "name": "submit_test",
+   "description": "Submit a test of a recipe change for this branch; returns the request id once accepted. A profile of a commit that already has one queued, running or measured is refused as profile_exists and names that request: wait_test on it, or read the commit's op shares from the blackboard.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "test",
+       "profile"
+      ]
+     },
+     "purpose": {
+      "enum": [
+       "explore",
+       "profile"
+      ],
+      "description": "explore (with kind test) for a change of yours, profile (with kind profile) for the profile of your head; any other pair is refused. The runtime retests a measured gain itself (confirm) and the session runs its own baselines, finals and integrations."
+     },
+     "parent_commit": {
+      "type": "string",
+      "minLength": 1
+     },
+     "delta": {
+      "type": "object",
+      "description": "The recipe delta document: config, components, kernels. A component the recipe has takes patches only: its upstream_ref and upstream_repo are refused as upstream_label_unsupported."
+     },
+     "intent_fingerprint": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "avoid_nodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "accuracy": {
+      "type": "boolean"
+     },
+     "concurrency": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "diff_ref": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "purpose",
+     "parent_commit"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "put_kernel_artifact",
+   "description": "Store a tuned table, a CSV the service loads from a file named by an environment variable, and get the kernel artifact to put in the add_kernels of the delta of submit_test. Put every shape of an operator in one table: a variable loads one file, so the first table put for an env, by any branch, binds the env to its target for the session. Any branch may then put its own table (new content, its own reference) under that target, and may leave target out to take it: the returned artifact names the bound target. Only a table of another target name for the same env is refused, as kernel_variable_taken, and its message names the bound target; an env no table was put for yet needs a target (target_required). The same table put twice, by any branch, is the same artifact. With rows_only the table is just the rows you tuned: the test reads the image's default table for the env and then your rows, a shape in both from your rows, so you need not upload the default's rows. A table replaces the one your head's recipe already loads for the same env, so when your head has one, put its rows as well as yours.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "gemm"
+      ]
+     },
+     "target": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The operator or shape the table serves, one path segment (letters, digits and ._=,+-); the merge slot of the artifact: two branches that put a table of one target compete for it. Optional when env is bound already in this session: leave it out to put under the bound target, which the returned artifact names. Required for an env no table has been put for yet (refused as target_required)."
+     },
+     "env": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The environment variable the service reads the table's path from: an aiter table, e.g. AITER_CONFIG_GEMM_A8W8, or a TunableOp results file, PYTORCH_TUNABLEOP_FILENAME (the delta must also set PYTORCH_TUNABLEOP_ENABLED=1 and PYTORCH_TUNABLEOP_TUNING=0)."
+     },
+     "content": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The table as UTF-8 text, a CSV: the whole table, or with rows_only just your tuned rows."
+     },
+     "rows_only": {
+      "type": "boolean",
+      "description": "Only for an aiter table (AITER_CONFIG_*). content is just the rows you tuned, under the header of the image's table. The test loads the image's default table for the env and then your rows, and a shape in both is read from your rows, so you need not carry the default's rows. Give each shape once and keep the columns that identify it (M, N, K and the rest of the key, cu_num; gfx may be left out), else the test is refused before its server starts."
+     }
+    },
+    "required": [
+     "kind",
+     "env",
+     "content"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wait_test",
+   "description": "The state and result of one test this branch submitted, or of any branch's profile test: returns at once for a test that is over, else as soon as its result lands, or after wait_seconds with the test's progress; call it again to keep waiting. A test in state pending_build is waiting for the native builds its change needs (progress.builds, each with its eta_seconds), not stuck. An AgentX test's request_classes has an entry for each measured round: how many requests the client marked failed, as failed_transport (the server did not serve it) and failed_no_content (it answered and the client found nothing in the answer; failed_empty and failed_short split these by output tokens when the export says, else null with the reason), and export, the round's per-request records (aiperf's profile_export.jsonl: input length, output length and TTFT of a served request, the error of a failed one) as a path relative to the result's output_dir. A null count was not computed; it is not zero. phases says where the test's wall time went, in the order it happened (the sandbox starting, the environment rebuilt, the server booting, each round, the result signed and landed): each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for. unaccounted_seconds is the part of the wall time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "wait_seconds": {
+      "type": "integer",
+      "description": "Seconds to wait at most, held to 1..45; the most when omitted."
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "cancel_test",
+   "description": "Take back a test of this branch that has not finished.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "queue_state",
+   "description": "Queue lengths by priority, running tests by branch, and the sandbox cold start time.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "start_analysis",
+   "description": "This toolbox serves no analysis tool: every call is refused by name.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tool": {
+      "type": "string",
+      "description": "One of: none served here."
+     },
+     "params": {
+      "type": "object",
+      "description": "The tool's own parameters. trace_input, commit_id and profile_request_id are set by the server and refused here."
+     },
+     "profile_request_id": {
+      "type": "string",
+      "description": "The id of a profile test of this branch's head commit, run by any branch, whose trace is analysed; checked by the server."
+     }
+    },
+    "required": [
+     "tool"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "serving_knob_tune": [
+  {
+   "name": "submit_test",
+   "description": "Submit a test of a recipe change for this branch; returns the request id once accepted. A profile of a commit that already has one queued, running or measured is refused as profile_exists and names that request: wait_test on it, or read the commit's op shares from the blackboard.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "test",
+       "profile"
+      ]
+     },
+     "purpose": {
+      "enum": [
+       "explore",
+       "profile"
+      ],
+      "description": "explore (with kind test) for a change of yours, profile (with kind profile) for the profile of your head; any other pair is refused. The runtime retests a measured gain itself (confirm) and the session runs its own baselines, finals and integrations."
+     },
+     "parent_commit": {
+      "type": "string",
+      "minLength": 1
+     },
+     "delta": {
+      "type": "object",
+      "description": "The recipe delta document: config, components, kernels. A component the recipe has takes patches only: its upstream_ref and upstream_repo are refused as upstream_label_unsupported."
+     },
+     "intent_fingerprint": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "avoid_nodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "accuracy": {
+      "type": "boolean"
+     },
+     "concurrency": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "diff_ref": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "purpose",
+     "parent_commit"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "put_kernel_artifact",
+   "description": "Store a tuned table, a CSV the service loads from a file named by an environment variable, and get the kernel artifact to put in the add_kernels of the delta of submit_test. Put every shape of an operator in one table: a variable loads one file, so the first table put for an env, by any branch, binds the env to its target for the session. Any branch may then put its own table (new content, its own reference) under that target, and may leave target out to take it: the returned artifact names the bound target. Only a table of another target name for the same env is refused, as kernel_variable_taken, and its message names the bound target; an env no table was put for yet needs a target (target_required). The same table put twice, by any branch, is the same artifact. With rows_only the table is just the rows you tuned: the test reads the image's default table for the env and then your rows, a shape in both from your rows, so you need not upload the default's rows. A table replaces the one your head's recipe already loads for the same env, so when your head has one, put its rows as well as yours.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "gemm"
+      ]
+     },
+     "target": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The operator or shape the table serves, one path segment (letters, digits and ._=,+-); the merge slot of the artifact: two branches that put a table of one target compete for it. Optional when env is bound already in this session: leave it out to put under the bound target, which the returned artifact names. Required for an env no table has been put for yet (refused as target_required)."
+     },
+     "env": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The environment variable the service reads the table's path from: an aiter table, e.g. AITER_CONFIG_GEMM_A8W8, or a TunableOp results file, PYTORCH_TUNABLEOP_FILENAME (the delta must also set PYTORCH_TUNABLEOP_ENABLED=1 and PYTORCH_TUNABLEOP_TUNING=0)."
+     },
+     "content": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The table as UTF-8 text, a CSV: the whole table, or with rows_only just your tuned rows."
+     },
+     "rows_only": {
+      "type": "boolean",
+      "description": "Only for an aiter table (AITER_CONFIG_*). content is just the rows you tuned, under the header of the image's table. The test loads the image's default table for the env and then your rows, and a shape in both is read from your rows, so you need not carry the default's rows. Give each shape once and keep the columns that identify it (M, N, K and the rest of the key, cu_num; gfx may be left out), else the test is refused before its server starts."
+     }
+    },
+    "required": [
+     "kind",
+     "env",
+     "content"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wait_test",
+   "description": "The state and result of one test this branch submitted, or of any branch's profile test: returns at once for a test that is over, else as soon as its result lands, or after wait_seconds with the test's progress; call it again to keep waiting. A test in state pending_build is waiting for the native builds its change needs (progress.builds, each with its eta_seconds), not stuck. An AgentX test's request_classes has an entry for each measured round: how many requests the client marked failed, as failed_transport (the server did not serve it) and failed_no_content (it answered and the client found nothing in the answer; failed_empty and failed_short split these by output tokens when the export says, else null with the reason), and export, the round's per-request records (aiperf's profile_export.jsonl: input length, output length and TTFT of a served request, the error of a failed one) as a path relative to the result's output_dir. A null count was not computed; it is not zero. phases says where the test's wall time went, in the order it happened (the sandbox starting, the environment rebuilt, the server booting, each round, the result signed and landed): each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for. unaccounted_seconds is the part of the wall time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "wait_seconds": {
+      "type": "integer",
+      "description": "Seconds to wait at most, held to 1..45; the most when omitted."
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "cancel_test",
+   "description": "Take back a test of this branch that has not finished.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "queue_state",
+   "description": "Queue lengths by priority, running tests by branch, and the sandbox cold start time.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "start_analysis",
+   "description": "Start knob_tune (sweep a compile-time kernel knob on one card) for this branch; returns the job id at once. When the job ends its summary arrives in your inbox, and analysis_result with the job id returns its result. The commit analysed is this branch's head, set by the server; with a profile_request_id of any branch's profile test of its recipe the pointer carries its op shares. knob_tune: sweeps a compile-time launch parameter of a native kernel of a component the toolbox builds from its pinned checkout. params.knob names a knob the rule pack declares for such a component: a request that names none, or one the pack does not declare, is refused with the knobs it takes, each with its axes, their values and the values it may be given. A key is one value of each axis. params.axes maps an axis of the knob to the values of it to sweep (an axis left out takes all its values), params.values the values to force (all of the knob's when omitted). params.shapes is the weight shapes [m, k] of your model each key is timed at (required), params.copies the weights of each shape multiplied in one launch so they exceed the GPU's cache as a model's do (default 4), params.rounds the timed rounds (default 5). A case must be larger than the GPU's cache (copies times the weight's bytes): otherwise its repeats read a cached matrix and overstate the gain. It builds the pinned commit once per value, no card held, then times every key with the component's own operator benchmark on a card leased per round, the default build twice per round for the noise (refused with lease_leaves_no_measurement when no card can be spared). Your inbox shows the job's summary, how many keys beat the default; analysis_result returns its result: the ranked table, the noise, each key's winning value where it beat the default beyond the noise and matched the CPU backend, and the patch forcing the winners (a git patch over the pinned commit). Commit it on your branch and submit a test: the microbenchmark is advice only.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tool": {
+      "type": "string",
+      "description": "One of: knob_tune.",
+      "enum": [
+       "knob_tune"
+      ]
+     },
+     "params": {
+      "type": "object",
+      "description": "The tool's own parameters. trace_input, commit_id and profile_request_id are set by the server and refused here."
+     },
+     "profile_request_id": {
+      "type": "string",
+      "description": "The id of a profile test of this branch's head commit, run by any branch, whose trace is analysed; checked by the server."
+     }
+    },
+    "required": [
+     "tool"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "analysis_result",
+   "description": "The result record of a job start_analysis started for this branch: its status and summary and, once it ended, the tool's whole result, of which your inbox shows the summary only, or the error it failed with. A job that still runs answers its status alone. A record over 45000 characters is returned in pages: page is a part of the record's JSON text, chars the length of the whole text and next_offset where the next page starts. Call again with it as offset until next_offset is null, and join the pages in order to have the record.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Where a page of a long record starts: the next_offset of the page before; 0 when left out."
+     }
+    },
+    "required": [
+     "job_id"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "serving_no_analysis_tool": [
+  {
+   "name": "submit_test",
+   "description": "Submit a test of a recipe change for this branch; returns the request id once accepted. A profile of a commit that already has one queued, running or measured is refused as profile_exists and names that request: wait_test on it, or read the commit's op shares from the blackboard.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "test",
+       "profile"
+      ]
+     },
+     "purpose": {
+      "enum": [
+       "explore",
+       "profile"
+      ],
+      "description": "explore (with kind test) for a change of yours, profile (with kind profile) for the profile of your head; any other pair is refused. The runtime retests a measured gain itself (confirm) and the session runs its own baselines, finals and integrations."
+     },
+     "parent_commit": {
+      "type": "string",
+      "minLength": 1
+     },
+     "delta": {
+      "type": "object",
+      "description": "The recipe delta document: config, components, kernels. A component the recipe has takes patches only: its upstream_ref and upstream_repo are refused as upstream_label_unsupported."
+     },
+     "intent_fingerprint": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "avoid_nodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "accuracy": {
+      "type": "boolean"
+     },
+     "concurrency": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "diff_ref": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "purpose",
+     "parent_commit"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "put_kernel_artifact",
+   "description": "Store a tuned table, a CSV the service loads from a file named by an environment variable, and get the kernel artifact to put in the add_kernels of the delta of submit_test. Put every shape of an operator in one table: a variable loads one file, so the first table put for an env, by any branch, binds the env to its target for the session. Any branch may then put its own table (new content, its own reference) under that target, and may leave target out to take it: the returned artifact names the bound target. Only a table of another target name for the same env is refused, as kernel_variable_taken, and its message names the bound target; an env no table was put for yet needs a target (target_required). The same table put twice, by any branch, is the same artifact. With rows_only the table is just the rows you tuned: the test reads the image's default table for the env and then your rows, a shape in both from your rows, so you need not upload the default's rows. A table replaces the one your head's recipe already loads for the same env, so when your head has one, put its rows as well as yours.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "gemm"
+      ]
+     },
+     "target": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The operator or shape the table serves, one path segment (letters, digits and ._=,+-); the merge slot of the artifact: two branches that put a table of one target compete for it. Optional when env is bound already in this session: leave it out to put under the bound target, which the returned artifact names. Required for an env no table has been put for yet (refused as target_required)."
+     },
+     "env": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The environment variable the service reads the table's path from: an aiter table, e.g. AITER_CONFIG_GEMM_A8W8, or a TunableOp results file, PYTORCH_TUNABLEOP_FILENAME (the delta must also set PYTORCH_TUNABLEOP_ENABLED=1 and PYTORCH_TUNABLEOP_TUNING=0)."
+     },
+     "content": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The table as UTF-8 text, a CSV: the whole table, or with rows_only just your tuned rows."
+     },
+     "rows_only": {
+      "type": "boolean",
+      "description": "Only for an aiter table (AITER_CONFIG_*). content is just the rows you tuned, under the header of the image's table. The test loads the image's default table for the env and then your rows, and a shape in both is read from your rows, so you need not carry the default's rows. Give each shape once and keep the columns that identify it (M, N, K and the rest of the key, cu_num; gfx may be left out), else the test is refused before its server starts."
+     }
+    },
+    "required": [
+     "kind",
+     "env",
+     "content"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wait_test",
+   "description": "The state and result of one test this branch submitted, or of any branch's profile test: returns at once for a test that is over, else as soon as its result lands, or after wait_seconds with the test's progress; call it again to keep waiting. A test in state pending_build is waiting for the native builds its change needs (progress.builds, each with its eta_seconds), not stuck. An AgentX test's request_classes has an entry for each measured round: how many requests the client marked failed, as failed_transport (the server did not serve it) and failed_no_content (it answered and the client found nothing in the answer; failed_empty and failed_short split these by output tokens when the export says, else null with the reason), and export, the round's per-request records (aiperf's profile_export.jsonl: input length, output length and TTFT of a served request, the error of a failed one) as a path relative to the result's output_dir. A null count was not computed; it is not zero. phases says where the test's wall time went, in the order it happened (the sandbox starting, the environment rebuilt, the server booting, each round, the result signed and landed): each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for. unaccounted_seconds is the part of the wall time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "wait_seconds": {
+      "type": "integer",
+      "description": "Seconds to wait at most, held to 1..45; the most when omitted."
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "cancel_test",
+   "description": "Take back a test of this branch that has not finished.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "queue_state",
+   "description": "Queue lengths by priority, running tests by branch, and the sandbox cold start time.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "start_analysis",
+   "description": "This toolbox serves no analysis tool: every call is refused by name.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tool": {
+      "type": "string",
+      "description": "One of: none served here."
+     },
+     "params": {
+      "type": "object",
+      "description": "The tool's own parameters. trace_input, commit_id and profile_request_id are set by the server and refused here."
+     },
+     "profile_request_id": {
+      "type": "string",
+      "description": "The id of a profile test of this branch's head commit, run by any branch, whose trace is analysed; checked by the server."
+     }
+    },
+    "required": [
+     "tool"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "serving_trace": [
+  {
+   "name": "submit_test",
+   "description": "Submit a test of a recipe change for this branch; returns the request id once accepted. A profile of a commit that already has one queued, running or measured is refused as profile_exists and names that request: wait_test on it, or read the commit's op shares from the blackboard.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "test",
+       "profile"
+      ]
+     },
+     "purpose": {
+      "enum": [
+       "explore",
+       "profile"
+      ],
+      "description": "explore (with kind test) for a change of yours, profile (with kind profile) for the profile of your head; any other pair is refused. The runtime retests a measured gain itself (confirm) and the session runs its own baselines, finals and integrations."
+     },
+     "parent_commit": {
+      "type": "string",
+      "minLength": 1
+     },
+     "delta": {
+      "type": "object",
+      "description": "The recipe delta document: config, components, kernels. A component the recipe has takes patches only: its upstream_ref and upstream_repo are refused as upstream_label_unsupported."
+     },
+     "intent_fingerprint": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "avoid_nodes": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "accuracy": {
+      "type": "boolean"
+     },
+     "concurrency": {
+      "type": "array",
+      "items": {
+       "type": "integer",
+       "minimum": 1
+      }
+     },
+     "attachments": {
+      "type": "array",
+      "items": {
+       "type": "object"
+      }
+     },
+     "diff_ref": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "kind",
+     "purpose",
+     "parent_commit"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "put_kernel_artifact",
+   "description": "Store a tuned table, a CSV the service loads from a file named by an environment variable, and get the kernel artifact to put in the add_kernels of the delta of submit_test. Put every shape of an operator in one table: a variable loads one file, so the first table put for an env, by any branch, binds the env to its target for the session. Any branch may then put its own table (new content, its own reference) under that target, and may leave target out to take it: the returned artifact names the bound target. Only a table of another target name for the same env is refused, as kernel_variable_taken, and its message names the bound target; an env no table was put for yet needs a target (target_required). The same table put twice, by any branch, is the same artifact. With rows_only the table is just the rows you tuned: the test reads the image's default table for the env and then your rows, a shape in both from your rows, so you need not upload the default's rows. A table replaces the one your head's recipe already loads for the same env, so when your head has one, put its rows as well as yours.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "kind": {
+      "enum": [
+       "gemm"
+      ]
+     },
+     "target": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The operator or shape the table serves, one path segment (letters, digits and ._=,+-); the merge slot of the artifact: two branches that put a table of one target compete for it. Optional when env is bound already in this session: leave it out to put under the bound target, which the returned artifact names. Required for an env no table has been put for yet (refused as target_required)."
+     },
+     "env": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The environment variable the service reads the table's path from: an aiter table, e.g. AITER_CONFIG_GEMM_A8W8, or a TunableOp results file, PYTORCH_TUNABLEOP_FILENAME (the delta must also set PYTORCH_TUNABLEOP_ENABLED=1 and PYTORCH_TUNABLEOP_TUNING=0)."
+     },
+     "content": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The table as UTF-8 text, a CSV: the whole table, or with rows_only just your tuned rows."
+     },
+     "rows_only": {
+      "type": "boolean",
+      "description": "Only for an aiter table (AITER_CONFIG_*). content is just the rows you tuned, under the header of the image's table. The test loads the image's default table for the env and then your rows, and a shape in both is read from your rows, so you need not carry the default's rows. Give each shape once and keep the columns that identify it (M, N, K and the rest of the key, cu_num; gfx may be left out), else the test is refused before its server starts."
+     }
+    },
+    "required": [
+     "kind",
+     "env",
+     "content"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "wait_test",
+   "description": "The state and result of one test this branch submitted, or of any branch's profile test: returns at once for a test that is over, else as soon as its result lands, or after wait_seconds with the test's progress; call it again to keep waiting. A test in state pending_build is waiting for the native builds its change needs (progress.builds, each with its eta_seconds), not stuck. An AgentX test's request_classes has an entry for each measured round: how many requests the client marked failed, as failed_transport (the server did not serve it) and failed_no_content (it answered and the client found nothing in the answer; failed_empty and failed_short split these by output tokens when the export says, else null with the reason), and export, the round's per-request records (aiperf's profile_export.jsonl: input length, output length and TTFT of a served request, the error of a failed one) as a path relative to the result's output_dir. A null count was not computed; it is not zero. phases says where the test's wall time went, in the order it happened (the sandbox starting, the environment rebuilt, the server booting, each round, the result signed and landed): each phase's name, seconds, gpu_seconds and, for a round's phase, the measurement point it ran for. unaccounted_seconds is the part of the wall time no phase covers, so the phases and it add up to it; both are empty or null on a result recorded without them.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "wait_seconds": {
+      "type": "integer",
+      "description": "Seconds to wait at most, held to 1..45; the most when omitted."
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "cancel_test",
+   "description": "Take back a test of this branch that has not finished.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "request_id": {
+      "type": "string",
+      "minLength": 1
+     }
+    },
+    "required": [
+     "request_id"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "queue_state",
+   "description": "Queue lengths by priority, running tests by branch, and the sandbox cold start time.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "start_analysis",
+   "description": "Start trace (digest a trace: op shares by phase, hot kernels with their module, op and shapes, GEMM roofline; for Loom, HAL dispatches ranked by summed device time) for this branch; returns the job id at once. When the job ends its summary arrives in your inbox, and analysis_result with the job id returns its result. The commit analysed is this branch's head, set by the server; with a profile_request_id of any branch's profile test of its recipe the pointer carries its op shares.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tool": {
+      "type": "string",
+      "description": "One of: trace.",
+      "enum": [
+       "trace"
+      ]
+     },
+     "params": {
+      "type": "object",
+      "description": "The tool's own parameters. trace_input, commit_id and profile_request_id are set by the server and refused here."
+     },
+     "profile_request_id": {
+      "type": "string",
+      "description": "The id of a profile test of this branch's head commit, run by any branch, whose trace is analysed; required for trace, checked by the server."
+     }
+    },
+    "required": [
+     "tool"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "analysis_result",
+   "description": "The result record of a job start_analysis started for this branch: its status and summary and, once it ended, the tool's whole result, of which your inbox shows the summary only, or the error it failed with. A job that still runs answers its status alone. A record over 45000 characters is returned in pages: page is a part of the record's JSON text, chars the length of the whole text and next_offset where the next page starts. Call again with it as offset until next_offset is null, and join the pages in order to have the record.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "job_id": {
+      "type": "string",
+      "minLength": 1
+     },
+     "offset": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Where a page of a long record starts: the next_offset of the page before; 0 when left out."
+     }
+    },
+    "required": [
+     "job_id"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ]
+}

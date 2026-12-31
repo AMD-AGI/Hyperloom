@@ -5,10 +5,10 @@
 
 A line is appended, and flushed to disk, before the backend depends on what it says: ``submitted`` before anything is
 written into the sandbox, ``sent`` once the sheet and the ``READY`` marker are in, ``finished`` once the outcome is
-decided. After a restart the newest line of a request tells whether a sandbox may still be measuring it (``sent``:
-re-attach and wait; ``submitted``: re-attach and send the sheet again, it may never have arrived) or the attempt is over
-(``finished``: the next call is the next attempt). The sheet bytes of every attempt are kept beside the journal so a
-re-attached attempt is verified against exactly the sheet that was sent.
+decided. The newest line of a request tells whether an attempt of it runs (``submitted``, ``sent``: the sandbox the
+line names holds its live files) or is over (``finished``); the next call for the request is its next attempt, and
+closes a line an attempt that never reached its end left. The sheet bytes of every attempt are kept beside the journal
+so an accepted result is verified again against exactly the sheet that was sent.
 
 A failed attempt's ``finished`` line also keeps what was said about the failure, since a runner sandbox's ``/out`` goes
 with the sandbox: the runner's own ``status.json`` (only its ``state``, ``error_class`` and ``message``), or that it was
@@ -42,7 +42,6 @@ __all__ = [
     "bounded",
     "runner_status",
     "status_evidence",
-    "where",
 ]
 
 STATE_SUBMITTED = "submitted"
@@ -100,8 +99,8 @@ _PRIVATE_MODE = 0o600
 class MeasurementJournal:
     """An append-only journal plus the sheets of every attempt, under one directory.
 
-    Below shared storage the journal is ``664`` and the directories ``2775``: a restarted application re-attaches to
-    the sandboxes it lists, and its account may be another one of the group. Anywhere else the journal stays
+    Below shared storage the journal is ``664`` and the directories ``2775``: a process that takes the session up
+    again appends to it, and its account may be another one of the group. Anywhere else the journal stays
     owner-only (``600``): it names sandboxes and keeps runner failures, and no other account needs to read it."""
 
     def __init__(self, directory: Path) -> None:
@@ -191,25 +190,14 @@ def runner_status(status: Mapping[str, Any]) -> dict[str, str]:
     return {STATUS_JSON: _READ, **{name: bounded(status.get(name)) for name in _STATUS_FIELDS}}
 
 
-def status_evidence(handle: Sandbox | None, path: str) -> dict[str, str]:
+def status_evidence(handle: Sandbox, path: str) -> dict[str, str]:
     """What ``path`` in the sandbox says, read once more, or why it could not be read (a sandbox already gone, say)."""
-    if handle is None:
-        return {STATUS_JSON: f"{_UNREADABLE}: the sandbox has no handle"}
     try:
-        raw = handle.read_file(path)
+        document = json.loads(handle.read_file(path).decode("utf-8"))
     except FileNotFoundError:
         return {STATUS_JSON: _MISSING}
-    except (SandboxError, OSError) as exc:
-        return {STATUS_JSON: f"{_UNREADABLE}: {type(exc).__name__}"}
-    try:
-        document = json.loads(raw.decode("utf-8"))
-    except ValueError as exc:  # UnicodeDecodeError and JSONDecodeError both are
+    except (SandboxError, OSError, ValueError) as exc:  # UnicodeDecodeError and JSONDecodeError are ValueErrors
         return {STATUS_JSON: f"{_UNREADABLE}: {type(exc).__name__}"}
     if not isinstance(document, dict):
         return {STATUS_JSON: f"{_UNREADABLE}: not a JSON object"}
     return runner_status(document)
-
-
-def where(sandbox_id: str | None, node_name: str | None) -> str:
-    """``sandbox <id> on node <name>``: where a failure happened, for the reason a reader sees first."""
-    return f"sandbox {sandbox_id or 'unknown'} on node {node_name or 'unknown'}"

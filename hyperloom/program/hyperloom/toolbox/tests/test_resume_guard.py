@@ -164,6 +164,26 @@ def test_a_record_that_cannot_be_read_refuses_a_resume_on_its_own_cards(tmp_path
     assert BASELINE_ENVIRONMENT_FILE in unreadable.value.reason
 
 
+async def test_a_resume_that_cannot_name_its_image_or_read_its_frozen_base_is_refused_with_the_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _baselined(tmp_path)
+    frozen = tmp_path / "base_launch.json"
+    kept = frozen.read_bytes()
+
+    frozen.write_text("{}")
+    with pytest.raises(BaselineNotReusable) as unreadable:
+        check_local_baseline(tmp_path, NODE, len(CARDS))
+    frozen.write_bytes(kept)
+    monkeypatch.delenv(IMAGE_REF_VAR)
+    monkeypatch.delenv(IMAGE_DIGEST_VAR)
+    with pytest.raises(BaselineNotReusable) as unnamed:
+        check_local_baseline(tmp_path, NODE, len(CARDS))
+
+    assert unreadable.value.reason.startswith("the session's frozen base launch cannot be read: ")
+    assert unnamed.value.reason.startswith("the image this run measures in cannot be named: ")
+
+
 async def test_a_baseline_measured_again_on_another_node_is_recorded_as_that_node_s(tmp_path: Path) -> None:
     """The record names what the latest baseline was measured on, so the leg after this one, on the same node, has
     its baseline there, and one back on the first node does not."""

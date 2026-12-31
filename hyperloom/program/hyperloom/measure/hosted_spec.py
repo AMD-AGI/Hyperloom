@@ -5,8 +5,10 @@
 
 The sheet carries everything the runner needs and nothing it should not have: the materialised YAML, the attachments the
 call ships, a whitelist of process variables (never a credential), the platform variables of this process, the
-environment overlay, and the facts the application knows about the session. Anything the sheet
-cannot say exactly is refused with :class:`SpecRefused`, never approximated.
+environment overlay, and the facts the application knows about the session. Each section is written by the type
+:mod:`~hyperloom.measure.spec` reads it as, and the whole document is read back through the sheet's own reader, so a
+sheet is built only from what a runner would accept. Anything the sheet cannot say exactly is refused with
+:class:`SpecRefused`, never approximated.
 """
 
 from __future__ import annotations
@@ -15,8 +17,8 @@ import hashlib
 import io
 import os
 import tarfile
-from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -29,13 +31,26 @@ from hyperloom.contracts.measurement import AttachmentRef
 from hyperloom.common.env_safety import filter_untrusted_env_mapping, is_allowed_variant_env_key
 from hyperloom_common.credential_names import is_credential_env_name
 from hyperloom.measure.attachments import placeholder_ids
-from hyperloom.measure.compile import BlobError, CompiledEnvironment
+from hyperloom.measure.compile import BlobError
 from hyperloom.measure.declared_hardware import DeclaredHardware
 from hyperloom.measure.docs import DocumentError
 from hyperloom_common.jsonio import canonical_json
-from hyperloom.measure.spec import DEFAULT_MAX_TOTAL_BYTES, PLATFORM_ENV_NAMES, SPEC_SCHEMA, MeasurementSpec
-from hyperloom.measure.socket import TestCall
-from inference_suite.contracts import BaseLaunch
+from hyperloom.measure.spec import (
+    DEFAULT_MAX_TOTAL_BYTES,
+    PLATFORM_ENV_NAMES,
+    SPEC_SCHEMA,
+    Attachment,
+    Config,
+    Environment,
+    Hardware,
+    ImageRef,
+    MeasurementSpec,
+    Meta,
+    Outputs,
+    Procedure,
+    ToolCommits,
+)
+from hyperloom.measure.socket import SessionFacts, TestCall, TestMeta
 
 __all__ = [
     "MAX_ATTACHMENT_BYTES",
@@ -79,7 +94,8 @@ class SpecContext:
     """What the application knows about the session that a single call does not carry.
 
     ``blobs`` is the session's content-addressed blob store (``put``/``get``); attachments are read from it. A runner
-    holds its cards to ``card`` and to ``declared``, what the session says they run at.
+    holds its cards to ``card`` and to ``declared``, what the session says they run at. ``platform_env`` and
+    ``process_environ`` stand in for this process's environment when given.
     """
 
     image_ref: str
@@ -95,23 +111,21 @@ class SpecContext:
     declared: DeclaredHardware = DeclaredHardware()
 
 
-# -- reading the call ------------------------------------------------------------------------------------------------
-
-
-def _load_yaml(path: Path) -> tuple[str, dict[str, Any]]:
-    text = Path(path).read_text(encoding="utf-8")
+def _read_points(paths: tuple[Path, ...]) -> tuple[list[str], BenchmarkPoint]:
+    """The YAML text of each point, every one a mapping, and the first point as its rounds read it."""
+    texts, documents = [], []
+    for path in paths:
+        text = Path(path).read_text(encoding="utf-8")
+        try:
+            document = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise SpecRefused(_POINT_UNREADABLE, f"{path.name}: not valid YAML ({type(exc).__name__})") from None
+        if not isinstance(document, dict):
+            raise SpecRefused(_POINT_UNREADABLE, f"{path.name}: the top level is not a mapping")
+        texts.append(text)
+        documents.append(document)
     try:
-        document = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
-        raise SpecRefused(_POINT_UNREADABLE, f"{path.name}: not valid YAML ({type(exc).__name__})") from None
-    if not isinstance(document, dict):
-        raise SpecRefused(_POINT_UNREADABLE, f"{path.name}: the top level is not a mapping")
-    return text, document
-
-
-def _read_point(document: Mapping[str, Any], path: Path) -> BenchmarkPoint:
-    try:
-        return BenchmarkPoint.from_document(document, source=Path(path).name)
+        return texts, BenchmarkPoint.from_document(documents[0], source=Path(paths[0]).name)
     except BenchmarkPointError as exc:
         raise SpecRefused(_POINT_UNREADABLE, str(exc)) from None
 
@@ -129,6 +143,8 @@ def gpu_count_of(point: BenchmarkPoint) -> int:
 
 
 def _process_env(call: TestCall, ctx: SpecContext) -> dict[str, str]:
+    """The whitelisted variables of this process, under the overrides the call sets; an override that is not a variant
+    variable, or that names a credential, is refused."""
     source = os.environ if ctx.process_environ is None else ctx.process_environ
     env = {name: source[name] for name in PROCESS_ENV_WHITELIST if name in source}
     allowed, dropped = filter_untrusted_env_mapping(call.env_overrides, allow_predicate=is_allowed_variant_env_key)
@@ -137,25 +153,6 @@ def _process_env(call: TestCall, ctx: SpecContext) -> dict[str, str]:
         raise SpecRefused("env_override_refused", f"env_overrides may not set {sorted(dropped) + secret}")
     env.update(allowed)
     return env
-
-
-def _platform_env(ctx: SpecContext) -> dict[str, str]:
-    source = os.environ if ctx.platform_env is None else ctx.platform_env
-    return {name: source[name] for name in PLATFORM_ENV_NAMES if name in source}
-
-
-def _unset_envs(call: TestCall) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(call.unset_envs))
-
-
-def _warmup_rounds(call: TestCall, first: BenchmarkPoint) -> int:
-    if first.measured_once:
-        return 0
-    configured = call.rounds.warmup_rounds
-    return 1 if configured is None else int(configured)
-
-
-# -- attachments -----------------------------------------------------------------------------------------------------
 
 
 def dir_manifest_sha256(entries: list[tuple[str, int, str]]) -> str:
@@ -171,9 +168,9 @@ def _member_sha256(tar: tarfile.TarFile, member: tarfile.TarInfo) -> str:
     return digest.hexdigest()
 
 
-def _dir_entries(ref: AttachmentRef, data: bytes) -> list[tuple[str, int, str]]:
+def dir_entries(ref: AttachmentRef, data: bytes) -> list[tuple[str, int, str]]:
     """``(path, size, sha256)`` of each file of a directory attachment, hashed in chunks; what a request's archive
-    expands to is bounded here, before the sheet is built."""
+    expands to is bounded here, before the sheet is built or the attachment stored."""
     try:
         with tarfile.open(fileobj=io.BytesIO(data)) as tar:
             members = [m for m in tar.getmembers() if m.isfile()]
@@ -188,169 +185,112 @@ def _dir_entries(ref: AttachmentRef, data: bytes) -> list[tuple[str, int, str]]:
         ) from None
 
 
-dir_entries = _dir_entries  # public name for callers that vet a directory attachment before storing it
+def _attachment(ref: AttachmentRef, ctx: SpecContext) -> Attachment:
+    """``ref`` as the sheet names it: by its blob, and by its own hash or, for a directory, that of its file list."""
+    manifest = dir_manifest_sha256(dir_entries(ref, ctx.blobs.get(ref.sha256))) if ref.kind == "dir" else ref.sha256
+    return Attachment(ref.id, ref.kind, f"sha256:{ref.sha256}", manifest)
 
 
-def _attachment_entries(refs: Iterable[AttachmentRef], ctx: SpecContext) -> list[dict[str, str]]:
-    result = []
-    for ref in refs:
-        manifest = (
-            dir_manifest_sha256(_dir_entries(ref, ctx.blobs.get(ref.sha256))) if ref.kind == "dir" else ref.sha256
-        )
-        result.append({"id": ref.id, "kind": ref.kind, "blob": f"sha256:{ref.sha256}", "manifest_sha256": manifest})
-    return result
+def _attachments(call: TestCall, ctx: SpecContext) -> dict[str, Attachment]:
+    """The attachments the sheet ships, by id: the environment's, then the request's (a repro case).
 
-
-def _environment_attachments(environment: CompiledEnvironment | None, ctx: SpecContext) -> list[dict[str, str]]:
-    return _attachment_entries(environment.attachments if environment is not None else (), ctx)
-
-
-def _request_attachments(call: TestCall, ctx: SpecContext) -> list[dict[str, str]]:
-    """The attachments the request ships (a repro case).
-
-    A blob the store does not hold is refused, not sent; so is one that is too large, or a request whose attachments
-    together are: everything listed here is uploaded to the sandbox and unpacked there.
+    Everything the request ships is uploaded to the sandbox and unpacked there, so a blob the store does not hold is
+    refused, not sent, and so is a request whose attachments together pass the cap, or one with the id of an
+    environment attachment.
     """
+    compiled = () if call.environment is None else call.environment.attachments
+    shipped = {ref.id: _attachment(ref, ctx) for ref in compiled}
     total = 0
     for ref in call.attachments:
         try:
-            size = len(ctx.blobs.get(ref.sha256))
+            total += len(ctx.blobs.get(ref.sha256))
         except (BlobError, KeyError, OSError) as exc:
             raise SpecRefused("attachment_missing", f"attachment {ref.id}: {exc}") from None
-        total += size
         if total > MAX_ATTACHMENT_BYTES:
             raise SpecRefused("attachment_too_large", f"attachment {ref.id}: the request's attachments pass the cap")
-    return _attachment_entries(call.attachments, ctx)
-
-
-def _environment_document(environment: CompiledEnvironment | None, ctx: SpecContext) -> dict[str, Any]:
-    if environment is not None:
-        return environment.to_document()
-    return {"roots": [], "runtime": None, "blob_root": ctx.blob_root or "/"}
-
-
-# -- the sheet -------------------------------------------------------------------------------------------------------
-
-
-def _call_attachments(call: TestCall, ctx: SpecContext) -> dict[str, dict[str, str]]:
-    """The attachments the sheet ships, by id: the environment's, then the request's; one id may not name both."""
-    attachments = {a["id"]: a for a in _environment_attachments(call.environment, ctx)}
-    shipped = _request_attachments(call, ctx)
-    if any(a["id"] in attachments for a in shipped):
+    requested = {ref.id: _attachment(ref, ctx) for ref in call.attachments}
+    if shipped.keys() & requested.keys():
         raise SpecRefused("attachment_id_taken", "a request attachment has the id of an environment attachment")
-    attachments.update({a["id"]: a for a in shipped})
-    return attachments
+    return {**shipped, **requested}
 
 
-def _point_configs(call: TestCall) -> tuple[list[str], BenchmarkPoint]:
-    """Each point's YAML text, and the first point."""
-    loaded = [_load_yaml(point) for point in call.points]
-    return [text for text, _ in loaded], _read_point(loaded[0][1], call.points[0])
+def _meta(meta: TestMeta) -> Meta:
+    """The scheduling fields the call carries, a test that names none an exploration of no branch and no commit."""
+    return Meta(
+        purpose=meta.purpose or "explore",
+        branch_id=meta.branch_id or "none",
+        parent_commit=meta.parent_commit or "none",
+        priority=meta.priority,
+        retest_of=meta.retest_of,
+    )
 
 
-def _refuse_unknown_placeholders(configs: list[str], attachments: Mapping[str, object]) -> None:
-    unknown = sorted({p for text in configs for p in placeholder_ids(text)} - set(attachments))
-    if unknown:
-        raise SpecRefused("placeholder_unknown", f"the YAML names attachments {unknown} that nothing provides")
-
-
-def _meta_section(call: TestCall) -> dict[str, Any]:
-    meta = call.meta
-    return {
-        "purpose": meta.purpose or "explore",
-        "priority": meta.priority,
-        "branch_id": meta.branch_id or "none",
-        "parent_commit": meta.parent_commit or "none",
-        "retest_of": meta.retest_of,
-    }
-
-
-def _hardware_section(ctx: SpecContext, gpus: int) -> dict[str, Any]:
-    return {
-        "gpu_type": ctx.gpu_type,
-        "gpu_count": gpus,
-        **ctx.declared.to_document(),
-        "card": None if ctx.card is None else asdict(ctx.card),
-    }
-
-
-def _tools_section(call: TestCall) -> dict[str, Any]:
-    """The application's staging as its normalised manifest and that manifest's sha256, which the runner compares with
-    its own, and the InferenceX commit the carried base's client, or else the staging, is pinned at."""
-    staging = call.session_facts.staging if call.session_facts else None
-    if staging is None:
+def _tools(facts: SessionFacts) -> ToolCommits:
+    """The application's staging, which the runner compares with its own, and the InferenceX commit the carried base's
+    client, or else the staging, is pinned at."""
+    if facts.staging is None:
         raise SpecRefused("tools_unknown", "the test carries no inference_suite staging")
-    client = _frozen_base(call).client
-    return {
-        "inference_suite": {"staging": staging.sha256(), "normalised": staging.to_document()},
-        "inferencex": {"commit": staging.inferencex if client is None else client.commit},
-    }
-
-
-def _frozen_base(call: TestCall) -> BaseLaunch:
-    """The session's frozen base; a scriptable one runs a script the staging ships, or a file of the host's."""
-    base = call.session_facts.base_launch if call.session_facts else None
-    if base is None:
+    if facts.base_launch is None:
         raise SpecRefused("base_launch_missing", f"a {SPEC_SCHEMA} sheet carries the session's frozen base launch")
-    return base
+    client = facts.base_launch.client
+    return ToolCommits(facts.staging.inferencex if client is None else client.commit, facts.staging)
 
 
-def _procedure_section(call: TestCall, first: BenchmarkPoint, deadline_unix: float) -> dict[str, Any]:
-    section: dict[str, Any] = {
-        "prep": call.prep,
-        "base_launch": _frozen_base(call).to_document(),
-        "rounds": {"warmup": _warmup_rounds(call, first), "measure": int(call.rounds.measure_rounds)},
-        "accuracy": bool(call.accuracy),
-        "timeout_sec": float(call.timeout_sec),
-        "silence_timeout_sec": float(call.silence_timeout_sec or call.timeout_sec),
-        "deadline_unix": float(deadline_unix),
-    }
-    if call.session_facts is not None and call.session_facts.server_pins:
-        section["server_pins"] = call.session_facts.server_pins.to_document()
-    if call.boot_budget_sec is not None:
-        section["boot_budget_sec"] = float(call.boot_budget_sec)
-    if call.checkpoint is not None:
-        section["checkpoint"] = call.checkpoint.to_document()
-    return section
+def _procedure(call: TestCall, facts: SessionFacts, first: BenchmarkPoint, deadline_unix: float) -> Procedure:
+    """How the test runs: a point measured once is not warmed up, and any other once unless the call says otherwise."""
+    warmup = 1 if call.rounds.warmup_rounds is None else int(call.rounds.warmup_rounds)
+    return Procedure(
+        prep=call.prep,
+        warmup_rounds=0 if first.measured_once else warmup,
+        measure_rounds=int(call.rounds.measure_rounds),
+        accuracy=bool(call.accuracy),
+        timeout_sec=float(call.timeout_sec),
+        silence_timeout_sec=float(call.silence_timeout_sec or call.timeout_sec),
+        deadline_unix=float(deadline_unix),
+        base_launch=facts.base_launch,
+        server_pins=facts.server_pins,
+        checkpoint=call.checkpoint,
+        boot_budget_sec=None if call.boot_budget_sec is None else float(call.boot_budget_sec),
+    )
 
 
 def build_spec(call: TestCall, *, request_id: str, ctx: SpecContext, deadline_unix: float) -> MeasurementSpec:
     """The sheet for ``call`` (one YAML per point); any way it could differ from what was asked is a :class:`SpecRefused`.
 
     Raises:
-        SpecRefused: No point, an unreadable point, an environment override that
-            is not allowed, a missing staging, no frozen base launch, a placeholder with no
-            attachment, or a document the sheet schema refuses (a base launch over its size cap or holding a credential in
-            the clear among them).
+        SpecRefused: No point, an attachment the store does not hold or that is too large, an unreadable point, a
+            placeholder with no attachment, an environment override that is not allowed, a missing staging, no frozen
+            base launch, or a document the sheet schema refuses (a base launch over its size cap or holding a
+            credential in the clear among them).
     """
     if not call.points:
         raise SpecRefused("no_points", "a test needs at least one measurement point")
-    attachments = _call_attachments(call, ctx)
-    configs, first = _point_configs(call)
-    _refuse_unknown_placeholders(configs, attachments)
-    gpus = gpu_count_of(first)
+    attachments = _attachments(call, ctx)
+    configs, first = _read_points(call.points)
+    unknown = sorted({p for text in configs for p in placeholder_ids(text)} - set(attachments))
+    if unknown:
+        raise SpecRefused("placeholder_unknown", f"the YAML names attachments {unknown} that nothing provides")
+    facts = call.session_facts or SessionFacts()
+    platform = os.environ if ctx.platform_env is None else ctx.platform_env
+    environment = Environment(blob_root=ctx.blob_root or "/") if call.environment is None else call.environment
     sheet = {
         "schema": SPEC_SCHEMA,
         "request_id": request_id,
         "kind": call.kind,
-        "meta": _meta_section(call),
-        "hardware": _hardware_section(ctx, gpus),
-        "image": {"ref": ctx.image_ref, "digest": ctx.image_digest},
-        "config": [{"yaml": text, "sha256": hashlib.sha256(text.encode()).hexdigest()} for text in configs],
-        "attachments": list(attachments.values()),
+        "meta": _meta(call.meta).to_document(),
+        "hardware": Hardware(ctx.gpu_type, gpu_count_of(first), ctx.card, ctx.declared).to_document(),
+        "image": ImageRef(ctx.image_ref, ctx.image_digest).to_document(),
+        "config": [Config.of(text).to_document() for text in configs],
+        "attachments": [attachment.to_document() for attachment in attachments.values()],
         "process_env": _process_env(call, ctx),
-        "platform_env": _platform_env(ctx),
-        "unset_envs": list(_unset_envs(call)),
-        "tools": _tools_section(call),
-        "environment": _environment_document(call.environment, ctx),
-        "procedure": _procedure_section(call, first, deadline_unix),
-        "outputs": {"result_dir": _SHEET_RESULT_DIR, **_max_bytes(ctx)},
+        "platform_env": {name: platform[name] for name in PLATFORM_ENV_NAMES if name in platform},
+        "unset_envs": list(dict.fromkeys(call.unset_envs)),
+        "tools": _tools(facts).to_document(),
+        "environment": environment.to_document(),
+        "procedure": _procedure(call, facts, first, deadline_unix).to_document(),
+        "outputs": Outputs(_SHEET_RESULT_DIR, ctx.max_total_bytes or DEFAULT_MAX_TOTAL_BYTES).to_document(),
     }
     try:
         return MeasurementSpec.from_document(sheet)
     except DocumentError as exc:
         raise SpecRefused("sheet_invalid", str(exc)) from None
-
-
-def _max_bytes(ctx: SpecContext) -> dict[str, int]:
-    return {"max_total_bytes": ctx.max_total_bytes or DEFAULT_MAX_TOTAL_BYTES}

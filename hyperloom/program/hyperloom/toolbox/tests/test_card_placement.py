@@ -211,4 +211,4 @@ async def test_only_a_test_withdrawn_while_it_runs_is_withdrawn_from_the_executo
     await asyncio.sleep(0.05)
     assert last in executor.started
     await tb.toolbox.close()
-    assert executor.withdrawn == [running], "closing leaves the running test for the next start to re-attach to"
+    assert executor.withdrawn == [running], "closing leaves the running test for the next start"

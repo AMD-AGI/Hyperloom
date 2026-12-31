@@ -3,9 +3,9 @@
 
 """The one driver of native builds: equal keys are coalesced, each key is built at most once, and the service signs.
 
-:func:`ensure_build` holds the key's exclusive ``flock`` (:func:`hyperloom.measure.runner.cache_build_lock.exclusive`, the
-runner cache's own) around looking the key up and building it, so a second request of a key waits for the first and
-gets its entry with ``reused`` set: build seconds are charged once, to the request that built.
+:func:`ensure_build` holds the key's exclusive ``flock`` (:meth:`~hyperloom.measure.jit.native.store.BuildStore.
+locked`) around looking the key up and building it, so a second request of a key waits for the first and gets its entry
+with ``reused`` set: build seconds are charged once, to the request that built.
 
 The private key stays in this process. The ``build`` it is given must run the compile elsewhere: in the CPU build runner
 (a sandbox in the image's digest with no key, no credential and no view of this process or its files), returning what
@@ -23,11 +23,10 @@ from pathlib import Path
 from hyperloom_common.timeutil import now_iso
 from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.record import READY, BuildRecord, OutputFile
-from hyperloom.measure.jit.native.store import BuildInfraError, BuildStore
+from hyperloom.measure.jit.native.store import BuildStore
 from hyperloom.measure.jit.native.trust import Signer
-from hyperloom.measure.runner.cache_build_lock import CacheBuildError, exclusive
 
-__all__ = ["DEFAULT_LOCK_TIMEOUT_SEC", "Ensured", "Staged", "ensure_build"]
+__all__ = ["DEFAULT_LOCK_TIMEOUT_SEC", "Build", "Ensured", "Staged", "ensure_build"]
 
 #: Longer than the longest recipe budget, so a waiter outlives the build it waits for.
 DEFAULT_LOCK_TIMEOUT_SEC = 3 * 3600.0
@@ -75,32 +74,23 @@ def ensure_build(
         BuildRefused: When an entry is there and fails a check (it is not rebuilt over).
         BuildInfraError: When the build failed for machine reasons or the lock was not had in time; nothing is stored.
     """
-    lock = store.lock_path(inputs)
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with exclusive(lock, lock_timeout_sec):
-            store.clear_leftovers(inputs)
-            found = store.read(inputs)
-            if found is not None:
-                return Ensured(found, reused=True)
-            return Ensured(_build(store, inputs, build, signer), reused=False)
-    except CacheBuildError as exc:
-        raise BuildInfraError(str(exc)) from None
-
-
-def _build(store: BuildStore, inputs: BuildInputs, build: Build, signer: Signer) -> BuildRecord:
-    with tempfile.TemporaryDirectory(prefix="hl-native-") as scratch:
-        staged = build(Path(scratch))
-        record = BuildRecord(
-            key=inputs.key,
-            inputs=inputs,
-            status=staged.status,
-            outputs=staged.outputs if staged.status == READY else (),
-            toolchain=staged.toolchain,
-            built_at=now_iso(z_suffix=True),
-            build_seconds=round(staged.cpu_seconds, _SECOND_DIGITS),
-            wall_seconds=round(staged.wall_seconds, _SECOND_DIGITS),
-            failure=staged.failure,
-        )
-        store.publish(record, staged.staging, staged.log, signer)
-    return record
+    with store.locked(inputs, lock_timeout_sec):
+        store.clear_leftovers(inputs)
+        found = store.read(inputs)
+        if found is not None:
+            return Ensured(found, reused=True)
+        with tempfile.TemporaryDirectory(prefix="hl-native-") as scratch:
+            staged = build(Path(scratch))
+            record = BuildRecord(
+                key=inputs.key,
+                inputs=inputs,
+                status=staged.status,
+                outputs=staged.outputs if staged.status == READY else (),
+                toolchain=staged.toolchain,
+                built_at=now_iso(z_suffix=True),
+                build_seconds=round(staged.cpu_seconds, _SECOND_DIGITS),
+                wall_seconds=round(staged.wall_seconds, _SECOND_DIGITS),
+                failure=staged.failure,
+            )
+            store.publish(record, staged.staging, staged.log, signer)
+    return Ensured(record, reused=False)

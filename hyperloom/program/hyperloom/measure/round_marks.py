@@ -1,31 +1,37 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""What a round of a test left on disk about when its parts began, and the phases that follow from it.
+"""What a round of a test left on disk about when its parts began, and what follows from it.
 
 A round is one or two inference_suite runs (a warmup run whose result is discarded, then the measured one), each in a
-run_dir of its own (the caller finds them where the round's runner put them), and each run's run_dir holds ``server_ready_at`` (the instant the server reported ready and how long its boot took from the
-spawn) and ``kv_metrics.json`` (the instants the round's client began its evaluation, or, for an AgentX client, its
-warmup and measured phases began and ended; the file's own time is when the run ended), both written by the
-inference_suite round. This module reads those marks after the round and turns them into phase boundaries. A mark that
-is not there only makes a phase coarser: the boundaries tile the round's window, so the seconds the marks cannot place
-stay in the phase before them and none are dropped.
+run_dir of its own (the caller finds them where the round's runner put them). A run_dir holds ``server_ready_at`` (the
+instant the server reported ready and how long its boot took from the spawn), ``kv_metrics.json`` (the instants the
+round's client began its evaluation, or, for an AgentX client, its warmup and measured phases began and ended; the
+file's own time is when the run ended) and, for a profile round, ``phase_marks.json`` and ``profile/capture.json`` (when
+the profile window opened and closed, and what became of the request that closed it), all written by the
+inference_suite round. Two things are read off them after the round:
+
+* the phases of the round, as the boundaries between them (:func:`round_boundaries`). A mark that is not there only
+  makes a phase coarser: the boundaries tile the round's window, so the seconds the marks cannot place stay in the phase
+  before them and none are dropped;
+* for a round that failed, whether its profile window says what failed it (:func:`step_failure`): a server the
+  profiler hung or killed, a replay starved while the server wrote its trace.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
 
 import yaml
+from inference_suite.contracts import FailedStep, RunLayout, SuiteConfig, answered_with_status
 
 from hyperloom.measure import log_causes
-from hyperloom.measure.failures import StepFailure
 from hyperloom.measure.boot_watch import read_ready_stamp
+from hyperloom.measure.failures import StepFailure
 from hyperloom.measure.hosted_live import finite_number
 from hyperloom.measure.phases import (
     ACCURACY_EVAL,
@@ -38,7 +44,6 @@ from hyperloom.measure.phases import (
     TEARDOWN,
     WARMUP,
 )
-from inference_suite.contracts import FailedStep, ReadyStamp, RunLayout, SuiteConfig, answered_with_status
 
 __all__ = [
     "ROLE_BOOT",
@@ -78,10 +83,7 @@ _STOP_WAIT_SECONDS = 600.0
 #: How long after that wait a round may mark ``finished`` for a client that failed within it: its next look at the
 #: client, on a host slow enough to have left the request unanswered.
 _STOP_MARGIN_SECONDS = 60.0
-_MIB = 1 << 20
-#: How much of the end of a server log is read for its last line.
-_LOG_END_BYTES = 64 * 1024
-_KV_MAX_BYTES = 64 * _MIB
+_KV_MAX_BYTES = 64 * (1 << 20)
 
 
 class Boundary(NamedTuple):
@@ -129,52 +131,58 @@ class RoundShape:
 # -- reading the marks --------------------------------------------------------------------------------------------------
 
 
+def _first_marks(path: Path, clock: str, since: float = float("-inf")) -> dict[str, float]:
+    """The first instant, at or after ``since``, each phase is marked at in the ``phase_marks`` of the document at
+    ``path``, read on the marks' ``clock`` (``ts`` for the unix time, ``mono`` for the monotonic one).
+
+    Raises:
+        OSError, ValueError: The document cannot be read.
+    """
+    document = json.loads(path.read_text(encoding=_UTF8))
+    marks = document.get("phase_marks") if isinstance(document, dict) else None
+    instants: dict[str, float] = {}
+    for mark in marks if isinstance(marks, list) else []:
+        phase, at = (mark.get("phase"), finite_number(mark.get(clock))) if isinstance(mark, dict) else (None, None)
+        if isinstance(phase, str) and at is not None and at >= since:
+            instants.setdefault(phase, at)
+    return instants
+
+
 def read_runs(run_dirs: Iterable[Path], window: tuple[float, float]) -> list[RunMarks]:
     """The runs among the inference_suite ``run_dirs`` that began inside ``window``, in the order they were ready.
 
     A run is taken by its ready stamp, which holds the wall-clock instant the run's server was ready, so a run an
-    earlier round left beside this round's is not taken for this round's.
+    earlier round left beside this round's is not taken for this round's. A mark or a file time from before the window
+    is not this round's either, and a ``kv_metrics.json`` that is missing, broken or too large to be one gives none.
     """
     started, ended = window
     runs = []
     for directory in run_dirs:
         stamp = read_ready_stamp(directory)
-        if stamp is not None and started <= stamp.ready_unix <= ended + 1.0:
-            runs.append(_marks_of(directory, stamp, started))
+        if stamp is None or not started <= stamp.ready_unix <= ended + 1.0:
+            continue
+        kv = RunLayout(directory).kv_metrics
+        instants: dict[str, float] = {}
+        written = None
+        try:
+            if kv.stat().st_size <= _KV_MAX_BYTES:
+                instants = _first_marks(kv, "ts", started)
+                written = kv.stat().st_mtime
+        except (OSError, ValueError):
+            instants = {}
+        runs.append(
+            RunMarks(
+                directory,
+                stamp.ready_unix,
+                stamp.boot_sec,
+                eval_at=instants.get(_EVAL),
+                client_warmup_at=instants.get(_CLIENT_WARMUP),
+                client_measured_at=instants.get(_CLIENT_MEASURED),
+                client_finished_at=instants.get(_CLIENT_FINISHED),
+                ended=written if written is not None and written >= started else None,
+            )
+        )
     return sorted(runs, key=lambda run: run.ready)
-
-
-def _marks_of(directory: Path, stamp: ReadyStamp, since: float) -> RunMarks:
-    ready, boot = stamp.ready_unix, stamp.boot_sec
-    instants, ended = _kv_instants(RunLayout(directory).kv_metrics, since)
-    return RunMarks(
-        directory,
-        ready,
-        boot,
-        eval_at=instants.get(_EVAL),
-        client_warmup_at=instants.get(_CLIENT_WARMUP),
-        client_measured_at=instants.get(_CLIENT_MEASURED),
-        client_finished_at=instants.get(_CLIENT_FINISHED),
-        ended=ended,
-    )
-
-
-def _kv_instants(path: Path, since: float) -> tuple[dict[str, float], float | None]:
-    """The first instant (at or after ``since``) the run marked each phase begin, and when the file was written."""
-    try:
-        if path.stat().st_size > _KV_MAX_BYTES:
-            return {}, None
-        document = json.loads(path.read_text(encoding=_UTF8))
-        written = path.stat().st_mtime
-    except (OSError, ValueError):
-        return {}, None
-    marks = document.get("phase_marks") if isinstance(document, dict) else None
-    instants: dict[str, float] = {}
-    for mark in marks if isinstance(marks, list) else []:
-        phase, at = (mark.get("phase"), finite_number(mark.get("ts"))) if isinstance(mark, dict) else (None, None)
-        if isinstance(phase, str) and at is not None and at >= since:
-            instants.setdefault(phase, at)
-    return instants, written if written >= since else None
 
 
 # -- the boundaries -----------------------------------------------------------------------------------------------------
@@ -223,6 +231,40 @@ def _run_boundaries(run: RunMarks, shape: RoundShape, client: str) -> list[Bound
     if run.eval_at is not None and client != ACCURACY_EVAL:
         boundaries.append(Boundary(ACCURACY_EVAL, run.eval_at))
     return boundaries
+
+
+# -- the profile window of a round that failed --------------------------------------------------------------------------
+
+
+def _mono_marks(layout: RunLayout) -> dict[str, float]:
+    """The monotonic instant of the first mark of each phase in the round's ``phase_marks.json``; none when unreadable."""
+    try:
+        return _first_marks(layout.phase_marks, "mono")
+    except (OSError, ValueError):
+        return {}
+
+
+def _capture(layout: RunLayout) -> dict[str, object]:
+    """The round's ``profile/capture.json``; empty when it cannot be read or is not an object."""
+    try:
+        document = json.loads(layout.profile_capture.read_text(encoding=_UTF8))
+    except (OSError, ValueError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
+def _stop_error(capture: dict[str, object]) -> str | None:
+    """The error the capture records for the window's ``/stop_profile`` (``<path>: <error>``); ``None`` when it records
+    none, or one of another request."""
+    error = capture.get("error")
+    return error if isinstance(error, str) and error.partition(": ")[0] == _STOP_PROFILE else None
+
+
+def _unanswered_stop(layout: RunLayout) -> str | None:
+    """The ``/stop_profile`` the round's ``profile/capture.json`` records as never answered by its server, as the
+    capture states it; ``None`` when it records none. One the server answered with an error status was answered."""
+    error = _stop_error(_capture(layout))
+    return None if error is None or answered_with_status(error) else error
 
 
 def stalled_in_profile_window(run_dir: Path) -> bool:
@@ -280,39 +322,6 @@ def died_in_profile_window(run_dir: Path) -> bool:
     return opened <= finished and (closed is None or closed >= finished) and not _stop_answered(layout)
 
 
-def _mono_marks(layout: RunLayout) -> dict[str, float]:
-    """The monotonic instant of the first mark of each phase in the round's ``phase_marks.json``; none when unreadable."""
-    try:
-        document = json.loads(layout.phase_marks.read_text(encoding=_UTF8))
-    except (OSError, ValueError):
-        return {}
-    marks = document.get("phase_marks") if isinstance(document, dict) else None
-    instants: dict[str, float] = {}
-    for mark in marks if isinstance(marks, list) else []:
-        phase, at = (mark.get("phase"), finite_number(mark.get("mono"))) if isinstance(mark, dict) else (None, None)
-        if isinstance(phase, str) and at is not None:
-            instants.setdefault(phase, at)
-    return instants
-
-
-def _capture(layout: RunLayout) -> dict[str, object] | None:
-    """The round's ``profile/capture.json``; ``None`` when it cannot be read or is not an object."""
-    try:
-        document = json.loads(layout.profile_capture.read_text(encoding=_UTF8))
-    except (OSError, ValueError):
-        return None
-    return document if isinstance(document, dict) else None
-
-
-def _unanswered_stop(layout: RunLayout) -> str | None:
-    """The ``/stop_profile`` the round's ``profile/capture.json`` records as never answered by its server, as the
-    capture states it (``<path>: <error>``); ``None`` when it records none."""
-    error = (_capture(layout) or {}).get("error")
-    if not isinstance(error, str) or error.partition(": ")[0] != _STOP_PROFILE or answered_with_status(error):
-        return None
-    return error
-
-
 def _stop_timed_out_under_the_client(layout: RunLayout) -> str | None:
     """The ``/stop_profile`` that timed out while the client of the round was still running, as the capture states it;
     ``None`` when the round's files show none.
@@ -347,18 +356,18 @@ def _stop_timed_out_under_the_client(layout: RunLayout) -> str | None:
 
 def _stop_answered(layout: RunLayout) -> bool:
     """Whether the round's ``profile/capture.json`` records an AgentX window that closed and whose ``/stop_profile`` its
-    server answered: no error, or an error status as the error (as :func:`_unanswered_stop` reads it).
+    server answered: no error, or an error status as the error.
 
     Only an AgentX window reads that answer, and only its capture names the replay's first profiling request
     (``profiling_start_unix``); a fixed load's window ignores the answer, so its capture says nothing of it.
     """
-    capture = _capture(layout) or {}
+    capture = _capture(layout)
     if any(finite_number(capture.get(key)) is None for key in ("profiling_start_unix", "window_close_unix")):
         return False
-    error = capture.get("error")
-    if error is None:
+    if capture.get("error") is None:
         return True
-    return isinstance(error, str) and error.partition(": ")[0] == _STOP_PROFILE and answered_with_status(error)
+    error = _stop_error(capture)
+    return error is not None and answered_with_status(error)
 
 
 def profile_stall(run_dir: Path, step: FailedStep) -> str | None:
@@ -370,12 +379,7 @@ def profile_stall(run_dir: Path, step: FailedStep) -> str | None:
         return _stop_timed_out_under_the_client(RunLayout(run_dir))
     if step is not FailedStep.SERVER_STALLED or not stalled_in_profile_window(run_dir):
         return None
-    try:
-        with RunLayout(run_dir).server_log.open("rb") as handle:
-            handle.seek(max(0, handle.seek(0, os.SEEK_END) - _LOG_END_BYTES))
-            return log_causes.last_line(handle.read().decode(_UTF8, errors="replace"))
-    except OSError:
-        return ""
+    return log_causes.last_line(log_causes.log_tail(str(RunLayout(run_dir).server_log)))
 
 
 def profile_death(run_dir: Path, step: FailedStep) -> bool:

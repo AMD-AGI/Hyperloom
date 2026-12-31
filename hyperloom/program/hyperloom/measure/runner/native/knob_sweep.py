@@ -17,7 +17,8 @@ weights of its shape in one launch: a model's decode step reads far more weight 
 and one weight that fits there would time the cache instead. A round holds the GPU once
 (``hold``: the caller's lock or lease, released between rounds) and runs every arm in an order rotated each round,
 the default build twice, so slow drift spreads over all arms and the two default runs measure what no change makes
-(the A/A gap). A key's time in a round is the sum over its shapes; an arm's time is the median over the rounds. The
+(the A/A gap); a first round, whose times are not kept, warms every build up. A key's time in a round is the sum over
+its shapes; an arm's time is the median over the rounds. The
 noise of a comparison is the larger of the A/A gap and three standard errors of the difference of two medians (from
 the median absolute deviation of each arm); a gain within it is refused as a winner. The winners' builds are then
 checked against the CPU backend on the same cases, and a key whose case does not match is refused too.
@@ -36,7 +37,7 @@ import re
 import statistics
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, ContextManager
@@ -134,6 +135,15 @@ class SweepHooks:
     check: Callable[..., dict[str, str]]
 
 
+@dataclass(frozen=True)
+class SweepResult:
+    """The sweep's answer: its JSON ``document`` and the patch forcing each key's winning value (empty when no value
+    beat the default beyond the noise)."""
+
+    document: Mapping[str, Any]
+    patch: bytes
+
+
 def _declared_knobs() -> str:
     """Every knob the rule pack declares, as a refusal lists them: its component, its axes with their values, and the
     values a key may be given."""
@@ -173,18 +183,60 @@ def plan_sweep(name: str, where: Mapping[str, Sequence[str]], values: Sequence[s
     return SweepPlan(name, knob, keys, chosen, tuple(timing.shapes), timing.rounds, timing.copies)
 
 
-@dataclass(frozen=True)
-class _Arm:
-    name: str
-    value: str | None
-    patch: bytes
+def knob_patch(knob: KernelKnobSpec, source: str, settings: Mapping[KnobKey, str]) -> bytes:
+    """A git patch of ``knob``'s file over the pinned ``source`` that forces ``settings``; empty for none."""
+    if not settings:
+        return b""
+    after = knob.apply(source, settings)
+    path = knob.file
+    lines = difflib.unified_diff(
+        source.splitlines(keepends=True), after.splitlines(keepends=True), f"a/{path}", f"b/{path}"
+    )
+    return (f"diff --git a/{path} b/{path}\n" + "".join(lines)).encode()
 
 
 @dataclass
-class _Timed:
+class _Arm:
+    """One build of the sweep and its times: the pinned commit as it is (``value`` ``None``: the default, and its
+    replica, which is the same build timed again) or with ``value`` forced on every key. ``samples`` are the times of
+    each kept round, by case; ``detail`` says why its timing was given up."""
+
+    name: str
+    value: str | None
     build: TreeBuild
     samples: list[dict[str, float]] = field(default_factory=list)
     detail: str = ""
+
+    @property
+    def executable(self) -> Path | None:
+        """The microbenchmark of this arm's build; ``None`` for a build that failed."""
+        return self.build.bin and self.build.bin / LLAMACPP_BACKEND_OPS["executable"]
+
+    def totals(self, cases: Sequence[MulMatCase]) -> list[float]:
+        """The time of one key in each kept round: the sum over the key's ``cases``."""
+        return [sum(sample[case.name] for case in cases) for sample in self.samples]
+
+    def document(self) -> dict[str, Any]:
+        build = self.build
+        status = build.status.value if build.bin is None else _BENCH_FAILED if self.detail else _TIMED
+        return {
+            "arm": self.name,
+            "value": self.value,
+            "status": status,
+            "build_key": build.key,
+            "rounds": len(self.samples),
+            "detail": self.detail or build.detail,
+        }
+
+
+@dataclass(frozen=True)
+class _Baseline:
+    """What the two timings of the pinned commit say of one key: its median time, the gap between the two (A/A) and
+    the relative spread of its rounds."""
+
+    median_us: float
+    gap: float
+    sigma: float
 
 
 @dataclass(frozen=True)
@@ -198,50 +250,80 @@ class _Row:
 
 
 @dataclass(frozen=True)
-class SweepResult:
-    """The sweep's answer: its JSON ``document`` and the patch forcing each key's winning value (empty when no value
-    beat the default beyond the noise)."""
+class _Bench:
+    """The microbenchmark of one sweep: its cases by key, the file that holds them all, and what runs it."""
 
-    document: Mapping[str, Any]
-    patch: bytes
+    cases: Mapping[KnobKey, Sequence[MulMatCase]]
+    file: Path
+    hooks: SweepHooks
 
+    def names(self, keys: Sequence[KnobKey]) -> list[str]:
+        return [case.name for key in keys for case in self.cases[key]]
 
-def knob_patch(knob: KernelKnobSpec, source: str, settings: Mapping[KnobKey, str]) -> bytes:
-    """A git patch of ``knob``'s file over the pinned ``source`` that forces ``settings``; empty for none."""
-    if not settings:
-        return b""
-    after = knob.apply(source, settings)
-    path = knob.file
-    lines = difflib.unified_diff(
-        source.splitlines(keepends=True), after.splitlines(keepends=True), f"a/{path}", f"b/{path}"
-    )
-    return (f"diff --git a/{path} b/{path}\n" + "".join(lines)).encode()
+    def time_rounds(self, arms: Sequence[_Arm], rounds: int) -> None:
+        """One round that warms every build up, its times not kept, then ``rounds`` kept ones: each holds the GPU once
+        and times the arms in an order rotated from the round before."""
+        for kept in range(-1, rounds):
+            shift = max(kept, 0) % len(arms)
+            with self.hooks.hold() as env:
+                for arm in (*arms[shift:], *arms[:shift]):
+                    sample = self._sample(arm, env)
+                    if sample is not None and kept >= 0:
+                        arm.samples.append(sample)
 
+    def _sample(self, arm: _Arm, env: Mapping[str, str]) -> dict[str, float] | None:
+        """One timing of ``arm``; ``None`` for an arm that is not built or whose timing failed, now or in a round before."""
+        if arm.detail or arm.executable is None:
+            return None
+        try:
+            return self.hooks.time(arm.executable, self.file, self.names(tuple(self.cases)), env)
+        except BackendOpsError as failed:
+            if arm.value is None:
+                raise SweepError(f"the build of the pinned commit could not be timed: {failed}") from None
+            logger.warning("the sweep drops %s, whose timing failed: %s", arm.name, failed)
+            arm.detail = str(failed)
+            return None
 
-def _case_name(key: KnobKey, shape: tuple[int, int]) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]", "_", "_".join(key)) + f"_{shape[0]}x{shape[1]}"
+    def baseline(self, default: _Arm, replica: _Arm, key: KnobKey) -> _Baseline:
+        totals = default.totals(self.cases[key])
+        median = statistics.median(totals)
+        gap = abs(statistics.median(replica.totals(self.cases[key])) / median - 1)
+        return _Baseline(median, gap, _sigma(totals))
 
+    def rows(self, plan: SweepPlan, forced: Sequence[_Arm], baselines: Mapping[KnobKey, _Baseline]) -> list[_Row]:
+        """How each value that was timed compares with the default on each key, by key and then by value."""
+        rows = []
+        for key, arm in itertools.product(plan.keys, forced):
+            if arm.detail or not arm.samples:
+                continue
+            base, totals = baselines[key], arm.totals(self.cases[key])
+            median = statistics.median(totals)
+            gain = base.median_us / median - 1
+            noise = max(base.gap, _Z * _MEDIAN_SE * math.hypot(base.sigma, _sigma(totals)) / math.sqrt(plan.rounds))
+            verdict = Verdict.FASTER if gain > noise else Verdict.SLOWER if gain < -noise else Verdict.WITHIN_NOISE
+            rows.append(_Row(key, str(arm.value), median, gain, noise, verdict))
+        return rows
 
-def _cases(plan: SweepPlan) -> dict[KnobKey, list[MulMatCase]]:
-    cases = {}
-    for key in plan.keys:
-        bench = plan.knob.bench_case(key)
-        cases[key] = [
-            MulMatCase(_case_name(key, (m, k)), bench["type_a"], m, k, int(bench["n"]), plan.copies)
-            for m, k in plan.shapes
-        ]
-    return cases
-
-
-def _arms(plan: SweepPlan, source: str) -> list[_Arm]:
-    return [_Arm(_DEFAULT_ARM, None, b"")] + [
-        _Arm(f"value={value}", value, knob_patch(plan.knob, source, dict.fromkeys(plan.keys, value)))
-        for value in plan.values
-    ]
-
-
-def _totals(timed: _Timed, cases: Sequence[MulMatCase]) -> list[float]:
-    return [sum(sample[case.name] for case in cases) for sample in timed.samples]
+    def refused(self, forced: Sequence[_Arm], winners: Mapping[KnobKey, _Row]) -> dict[KnobKey, str]:
+        """Each winner's cases checked against the CPU backend on its own build: the reason of each key that failed."""
+        failed: dict[KnobKey, str] = {}
+        for value in sorted({row.value for row in winners.values()}):
+            keys = [key for key, row in winners.items() if row.value == value]
+            names = self.names(keys)
+            executable = next(arm.executable for arm in forced if arm.value == value)
+            with self.hooks.hold() as env:
+                try:
+                    verdicts = self.hooks.check(executable, self.file, names, env)
+                except BackendOpsError as unchecked:
+                    logger.warning("the check of value=%s against the CPU did not run: %s", value, unchecked)
+                    verdicts = dict.fromkeys(names, f"not checked: {unchecked}")
+            for key in keys:
+                bad = [
+                    f"{case.name}: {verdicts[case.name]}" for case in self.cases[key] if verdicts[case.name] != CHECK_OK
+                ]
+                if bad:
+                    failed[key] = "; ".join(bad)
+        return failed
 
 
 def _sigma(totals: Sequence[float]) -> float:
@@ -250,107 +332,35 @@ def _sigma(totals: Sequence[float]) -> float:
     return _MAD_TO_SIGMA * statistics.median(abs(total - middle) for total in totals) / middle
 
 
-class _Bench:
-    """The rounds of the timed arms (see the module)."""
-
-    def __init__(self, cases: Path, names: Sequence[str], time: Callable[..., dict[str, float]]) -> None:
-        self.cases, self.names, self.time = cases, names, time
-
-    def rounds(
-        self, arms: dict[str, _Timed], rounds: int, hold: Callable[[], ContextManager[Mapping[str, str]]]
-    ) -> None:
-        order = [*arms]
-        with hold() as env:
-            for name in order:
-                self._one(arms, name, env, keep=False)
-        for index in range(rounds):
-            shift = index % len(order)
-            with hold() as env:
-                for name in order[shift:] + order[:shift]:
-                    self._one(arms, name, env, keep=True)
-
-    def _one(self, arms: dict[str, _Timed], name: str, env: Mapping[str, str], *, keep: bool) -> None:
-        timed = arms[name]
-        if timed.detail or timed.build.bin is None:
-            return
-        executable = timed.build.bin / LLAMACPP_BACKEND_OPS["executable"]
-        try:
-            sample = self.time(executable, self.cases, self.names, env)
-        except BackendOpsError as failed:
-            if name in (_DEFAULT_ARM, _REPLICA_ARM):
-                raise SweepError(f"the build of the pinned commit could not be timed: {failed}") from None
-            logger.warning("the sweep drops %s, whose timing failed: %s", name, failed)
-            timed.detail = str(failed)
-            return
-        if keep:
-            timed.samples.append(sample)
+def _pct(share: float) -> float:
+    return round(100 * share, 2)
 
 
-def _built(arms: list[_Arm], build: Callable[[bytes], TreeBuild], parallel: int) -> dict[str, _Timed]:
-    with ThreadPoolExecutor(max_workers=parallel) as pool:
-        builds = list(pool.map(build, [arm.patch for arm in arms]))
-    if builds[0].bin is None:
-        raise SweepError(f"the build of the pinned commit failed ({builds[0].status.value}): {builds[0].detail}")
-    timed = {arm.name: _Timed(found) for arm, found in zip(arms, builds, strict=True)}
-    timed[_REPLICA_ARM] = _Timed(builds[0])
-    return timed
-
-
-def _rows(
-    plan: SweepPlan, arms: list[_Arm], timed: dict[str, _Timed], cases: dict[KnobKey, list[MulMatCase]]
-) -> list[_Row]:
-    rows = []
-    root = math.sqrt(plan.rounds)
+def _bench(plan: SweepPlan, read_source: Callable[[str], str], workdir: Path, hooks: SweepHooks) -> _Bench:
+    """The cases of ``plan``, written to the case file below ``workdir`` by the enums of the pinned tree's header."""
+    cases = {}
     for key in plan.keys:
-        base = _totals(timed[_DEFAULT_ARM], cases[key])
-        replica = _totals(timed[_REPLICA_ARM], cases[key])
-        middle = statistics.median(base)
-        gap = abs(statistics.median(replica) / middle - 1)
-        for arm in arms[1:]:
-            if timed[arm.name].detail or not timed[arm.name].samples:
-                continue
-            totals = _totals(timed[arm.name], cases[key])
-            median = statistics.median(totals)
-            gain = middle / median - 1
-            noise = max(gap, _Z * _MEDIAN_SE * math.hypot(_sigma(base), _sigma(totals)) / root)
-            verdict = Verdict.FASTER if gain > noise else Verdict.SLOWER if gain < -noise else Verdict.WITHIN_NOISE
-            rows.append(_Row(key, str(arm.value), median, gain, noise, verdict))
-    return rows
+        bench = plan.knob.bench_case(key)
+        stem = re.sub(r"[^A-Za-z0-9_.-]", "_", "_".join(key))
+        cases[key] = [
+            MulMatCase(f"{stem}_{m}x{k}", bench["type_a"], m, k, int(bench["n"]), plan.copies) for m, k in plan.shapes
+        ]
+    workdir.mkdir(parents=True, exist_ok=True)
+    found = _Bench(cases, workdir / _CASES_FILE, hooks)
+    every = [case for listed in cases.values() for case in listed]
+    found.file.write_text(case_file(every, read_source(LLAMACPP_BACKEND_OPS["enum_header"])), encoding="utf-8")
+    return found
 
 
-def _winners(rows: list[_Row]) -> dict[KnobKey, _Row]:
-    best: dict[KnobKey, _Row] = {}
-    for row in rows:
-        if row.verdict is Verdict.FASTER and (row.key not in best or row.gain > best[row.key].gain):
-            best[row.key] = row
-    return best
-
-
-def _checked(
-    winners: dict[KnobKey, _Row],
-    timed: dict[str, _Timed],
-    cases: dict[KnobKey, list[MulMatCase]],
-    cases_file: Path,
-    hooks: SweepHooks,
-) -> dict[KnobKey, str]:
-    """Each winner's cases checked against the CPU backend on its own build: the reason of each key that failed."""
-    failed: dict[KnobKey, str] = {}
-    executable = LLAMACPP_BACKEND_OPS["executable"]
-    for value in sorted({row.value for row in winners.values()}):
-        keys = [key for key, row in winners.items() if row.value == value]
-        names = [case.name for key in keys for case in cases[key]]
-        built = timed[f"value={value}"].build.bin
-        with hooks.hold() as env:
-            try:
-                verdicts = hooks.check(built / executable, cases_file, names, env)
-            except BackendOpsError as unchecked:
-                logger.warning("the check of value=%s against the CPU did not run: %s", value, unchecked)
-                verdicts = dict.fromkeys(names, f"not checked: {unchecked}")
-        for key in keys:
-            bad = [f"{case.name}: {verdicts[case.name]}" for case in cases[key] if verdicts[case.name] != CHECK_OK]
-            if bad:
-                failed[key] = "; ".join(bad)
-    return failed
+def _built(plan: SweepPlan, patches: Sequence[bytes], build: Callable[[bytes], TreeBuild], parallel: int) -> list[_Arm]:
+    """The arms, built ``parallel`` at a time, in the order the first round times them: the default, each value, and
+    the default's replica."""
+    with ThreadPoolExecutor(max_workers=parallel) as pool:
+        base, *forced = pool.map(build, patches)
+    if base.bin is None:
+        raise SweepError(f"the build of the pinned commit failed ({base.status.value}): {base.detail}")
+    values = [_Arm(f"value={value}", value, found) for value, found in zip(plan.values, forced, strict=True)]
+    return [_Arm(_DEFAULT_ARM, None, base), *values, _Arm(_REPLICA_ARM, None, base)]
 
 
 def run_sweep(
@@ -365,85 +375,53 @@ def run_sweep(
         BackendOpsError: The pinned tree's enum header does not name a type or the operation of a case.
     """
     source = read_source(plan.knob.file)
-    arms = _arms(plan, source)
-    cases = _cases(plan)
-    workdir.mkdir(parents=True, exist_ok=True)
-    cases_file = workdir / _CASES_FILE
-    cases_file.write_text(
-        case_file(
-            [case for listed in cases.values() for case in listed], read_source(LLAMACPP_BACKEND_OPS["enum_header"])
-        ),
-        encoding="utf-8",
-    )
-    timed = _built(arms, hooks.build, parallel)
-    names = [case.name for listed in cases.values() for case in listed]
-    _Bench(cases_file, names, hooks.time).rounds(timed, plan.rounds, hooks.hold)
-    rows = _rows(plan, arms, timed, cases)
+    patches = [b"", *(knob_patch(plan.knob, source, dict.fromkeys(plan.keys, value)) for value in plan.values)]
+    bench = _bench(plan, read_source, workdir, hooks)
+    default, *forced, replica = arms = _built(plan, patches, hooks.build, parallel)
+    bench.time_rounds(arms, plan.rounds)
+    baselines = {key: bench.baseline(default, replica, key) for key in plan.keys}
+    rows = bench.rows(plan, forced, baselines)
     if not rows:
-        untimed = [_arm_document(arm, timed[arm.name]) for arm in arms[1:]]
-        errors = "; ".join(f"{arm['arm']} {arm['status']}: {arm['detail']}" for arm in untimed)
+        errors = "; ".join(f"{arm['arm']} {arm['status']}: {arm['detail']}" for arm in map(_Arm.document, forced))
         raise SweepError(f"no value was timed: {errors}")
-    winners = _winners(rows)
-    refused = _checked(winners, timed, cases, cases_file, hooks)
+    winners: dict[KnobKey, _Row] = {}
+    for row in rows:
+        if row.verdict is Verdict.FASTER and (row.key not in winners or row.gain > winners[row.key].gain):
+            winners[row.key] = row
+    refused = bench.refused(forced, winners)
     rows = [
-        _Row(row.key, row.value, row.median_us, row.gain, row.noise, Verdict.CHECK_FAILED)
-        if row.key in refused and winners[row.key] is row
-        else row
+        replace(row, verdict=Verdict.CHECK_FAILED) if row.key in refused and winners[row.key] is row else row
         for row in rows
     ]
     chosen = {key: row.value for key, row in winners.items() if key not in refused}
     patch = knob_patch(plan.knob, source, chosen)
-    document = {**_measured(plan, arms, timed, cases, rows), **_recommended(plan, chosen, refused, patch)}
-    return SweepResult(document, patch)
-
-
-def _arm_document(arm: _Arm, timed: _Timed) -> dict[str, Any]:
-    build = timed.build
-    status = build.status.value if build.bin is None else _BENCH_FAILED if timed.detail else _TIMED
-    return {
-        "arm": arm.name,
-        "value": arm.value,
-        "status": status,
-        "build_key": build.key,
-        "rounds": len(timed.samples),
-        "detail": timed.detail or build.detail,
-    }
-
-
-def _pct(share: float) -> float:
-    return round(100 * share, 2)
+    measured = _measured(plan, [default, *forced], baselines, rows)
+    return SweepResult({**measured, **_recommended(plan, chosen, refused, patch)}, patch)
 
 
 def _measured(
-    plan: SweepPlan,
-    arms: list[_Arm],
-    timed: dict[str, _Timed],
-    cases: dict[KnobKey, list[MulMatCase]],
-    rows: list[_Row],
+    plan: SweepPlan, arms: Sequence[_Arm], baselines: Mapping[KnobKey, _Baseline], rows: Sequence[_Row]
 ) -> dict[str, Any]:
-    knob = plan.knob
-    defaults = {key: statistics.median(_totals(timed[_DEFAULT_ARM], cases[key])) for key in plan.keys}
-    gaps = [abs(statistics.median(_totals(timed[_REPLICA_ARM], cases[key])) / defaults[key] - 1) for key in plan.keys]
-    sigmas = [_sigma(_totals(timed[_DEFAULT_ARM], cases[key])) for key in plan.keys]
+    gaps = [baselines[key].gap for key in plan.keys]
     ranked = sorted(rows, key=lambda row: (plan.keys.index(row.key), -row.gain))
     return {
         "knob": plan.name,
-        "file": knob.file,
+        "file": plan.knob.file,
         "values": list(plan.values),
         "shapes": [{"m": m, "k": k} for m, k in plan.shapes],
         "rounds": plan.rounds,
         "copies": plan.copies,
-        "arms": [_arm_document(arm, timed[arm.name]) for arm in arms],
+        "arms": [arm.document() for arm in arms],
         "noise": {
             "aa_gap_median_pct": _pct(statistics.median(gaps)),
             "aa_gap_max_pct": _pct(max(gaps)),
-            "round_sigma_median_pct": _pct(statistics.median(sigmas)),
+            "round_sigma_median_pct": _pct(statistics.median(baselines[key].sigma for key in plan.keys)),
         },
         "table": [
             {
-                "key": knob.label(row.key),
+                "key": plan.knob.label(row.key),
                 "value": row.value,
-                "default_us": round(defaults[row.key], 2),
+                "default_us": round(baselines[row.key].median_us, 2),
                 "median_us": round(row.median_us, 2),
                 "gain_pct": _pct(row.gain),
                 "noise_pct": _pct(row.noise),

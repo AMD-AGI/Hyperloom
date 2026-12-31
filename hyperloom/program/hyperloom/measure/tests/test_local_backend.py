@@ -175,21 +175,14 @@ def test_a_test_whose_server_cannot_be_held_is_left_to_run_grid_whatever_warmup_
     assert [c["launch"] for c in grid.calls] == [GridLaunch()]
 
 
-def test_a_discarded_warmup_round_is_reported_as_its_own_round(grid, tmp_path):
-    grid.answers["test"] = grid.result("test", nonfatal_warnings=["run_grid_warmup_discarded_first"])
-
-    outcome = _run(_call(tmp_path))
-
-    assert [(r.phase, r.returncode) for r in outcome.rounds] == [("warmup", 0), ("measure", 0)]
-    assert outcome.rounds[0].output_dir == outcome.rounds[1].output_dir.parent / "warmup_round"
-
-
-def test_the_warnings_run_grid_wrote_ride_on_the_first_round_of_the_point_once(grid, tmp_path):
-    warnings = ["warmup_round_seed:1", "run_grid_warmup_discarded_first", "warmup_round_seed:1"]
+def test_the_warnings_run_grid_wrote_ride_on_the_first_round_of_the_point_once(grid, unheld, tmp_path):
+    warnings = ["warmup_round_seed:1", "served_slowly", "warmup_round_seed:1"]
     grid.answers["test"] = grid.result("test", nonfatal_warnings=warnings)
+    point = _point(tmp_path, "acc", run_eval="true")
 
-    outcome = _run(_call(tmp_path))
+    outcome = _run(_call(tmp_path, point, accuracy=True, kind="accuracy"))
 
+    assert [r.phase for r in outcome.rounds] == ["measure", "accuracy"]
     assert [r.nonfatal_warnings for r in outcome.rounds] == [tuple(warnings), ()]
     assert [w for r in outcome.rounds for w in r.nonfatal_warnings] == warnings
 
@@ -215,11 +208,11 @@ def _evaluated(run_dir: Path, score: float) -> None:
     write_run_dir(run_dir, scores={"exact_match,flexible-extract": score}, eval_code=0)
 
 
-def test_the_accuracy_round_carries_the_measured_rounds_scores_not_the_warmups(grid, unheld, tmp_path):
-    result = grid.result("test", nonfatal_warnings=["run_grid_warmup_discarded_first"])
-    workspace = Path(result.workspace)
-    _evaluated(workspace, 0.64)
-    _evaluated(workspace.parent / "warmup_round", 0.10)
+def test_the_accuracy_round_of_a_test_that_evaluates_in_its_one_round_carries_the_scores_not_the_measured_round(
+    grid, unheld, tmp_path
+):
+    result = grid.result("test")
+    _evaluated(Path(result.workspace), 0.64)
     grid.answers["test"] = result
     point = _point(tmp_path, "acc", run_eval="true")
 
@@ -227,18 +220,7 @@ def test_the_accuracy_round_carries_the_measured_rounds_scores_not_the_warmups(g
 
     by_phase = {r.phase: r.accuracy for r in outcome.rounds}
     assert by_phase["accuracy"] == (AccuracyValue("gsm8k", "exact_match,flexible-extract", 0.64, LM_EVAL_VERSION),)
-    assert by_phase["warmup"] == by_phase["measure"] == ()
-
-
-def test_an_accuracy_round_with_only_a_warmup_evaluation_carries_no_score(grid, tmp_path):
-    result = grid.result("test", nonfatal_warnings=["run_grid_warmup_discarded_first"])
-    _evaluated(Path(result.workspace).parent / "warmup_round", 0.10)
-    grid.answers["test"] = result
-    point = _point(tmp_path, "acc", run_eval="true")
-
-    outcome = _run(_call(tmp_path, point, accuracy=True, kind="accuracy"))
-
-    assert [r.accuracy for r in outcome.rounds if r.phase == "accuracy"] == [()]
+    assert by_phase["measure"] == ()
 
 
 # --- every test runs its rounds on one held server, the evaluation after the measured bench -------------------------
@@ -383,7 +365,7 @@ def test_the_rounds_file_of_a_graded_test_lists_its_rounds_in_the_order_they_ran
     ]
 
 
-def test_the_warmup_round_of_a_held_test_says_what_run_grid_says_of_a_discarded_one(grid, server, tmp_path):
+def test_the_warmup_round_of_a_held_test_says_its_bench_was_discarded_and_what_it_read(grid, server, tmp_path):
     _graded_answers(grid)
     grid.answers["warmup"].nonfatal_warnings.append("warmup_note")
     grid.answers["test"].nonfatal_warnings.append("served_slowly")
@@ -1344,7 +1326,7 @@ def test_a_dataset_sweep_boots_a_server_of_its_own_for_each_level(grid, server, 
 
     assert [c["variant"].name for c in grid.calls] == ["c8", "c4"]
     assert all(_lifecycle(c) is None and not c["launch"].lifecycle_boot_only for c in grid.calls)
-    assert all(c["launch"].measured_cold for c in grid.calls), "a level's one bench is its measured one"
+    assert [c["launch"] for c in grid.calls] == [GridLaunch(), GridLaunch()], "a level's one bench owns its server"
     assert COLD_SWEEP_NOTE in outcome.stderr
     assert outcome.returncode == 0 and server.teardowns == []
 

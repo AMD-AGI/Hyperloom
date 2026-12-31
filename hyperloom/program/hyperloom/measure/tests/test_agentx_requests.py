@@ -176,6 +176,8 @@ def test_two_exports_below_one_round_are_ambiguous_and_none_is_taken(tmp_path: P
         pytest.param("[1, 2, 3]", id="not-an-object"),
         pytest.param('{"metrics": {}}', id="no-metadata"),
         pytest.param('{"metadata": {}, "error": "boom"}', id="error-that-is-not-an-object"),
+        pytest.param('{"metadata": {}, "metrics": {}, "error": "boom"}', id="error-text-on-a-request-record"),
+        pytest.param('{"metadata": {}, "metrics": {}, "error": []}', id="error-list-on-a-request-record"),
         pytest.param("[" * 100_000, id="too-deeply-nested"),
         pytest.param('{"metadata": {"benchmark_phase": "profiling"}}', id="no-metrics"),
     ],

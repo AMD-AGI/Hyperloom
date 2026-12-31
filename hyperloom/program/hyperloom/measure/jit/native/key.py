@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from hyperloom.measure.docs import DocumentError, Reader
+from hyperloom.measure.docs import PREFIXED_SHA256_RE, SHA256_RE, DocumentError, Reader
 from hyperloom_common.jsonio import canonical_json
 from hyperloom.measure.jit.key import tree_identity
 from hyperloom.measure.jit.store import file_sha256
@@ -29,8 +29,15 @@ __all__ = ["BUILD_SCHEMA", "BuildInputs", "native_digest"]
 BUILD_SCHEMA = "hyperloom.native-build/v1"
 #: A component names a directory of the store, so it is one plain path segment.
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-_HEX = re.compile(r"[0-9a-f]{64}")
+#: Each input as the document names it: the field that holds it, and the form a document's value must have.
+_DOCUMENT_FIELDS = {
+    "image": ("image_digest", PREFIXED_SHA256_RE),
+    "builder_image": ("builder_image_digest", PREFIXED_SHA256_RE),
+    "component": ("component", _COMPONENT),
+    "gfx": ("gfx_arch", None),
+    "native_digest": ("native_digest", SHA256_RE),
+    "recipe_version": ("recipe_version", None),
+}
 
 
 @dataclass(frozen=True)
@@ -49,15 +56,7 @@ class BuildInputs:
             raise ValueError(f"{self.component!r} is not a component name")
 
     def document(self) -> dict[str, str]:
-        return {
-            "schema": BUILD_SCHEMA,
-            "image": self.image_digest,
-            "builder_image": self.builder_image_digest,
-            "component": self.component,
-            "gfx": self.gfx_arch,
-            "native_digest": self.native_digest,
-            "recipe_version": self.recipe_version,
-        }
+        return {"schema": BUILD_SCHEMA, **{name: getattr(self, field) for name, (field, _) in _DOCUMENT_FIELDS.items()}}
 
     @property
     def key(self) -> str:
@@ -65,22 +64,16 @@ class BuildInputs:
 
     @classmethod
     def from_document(cls, value: Any, path: str) -> BuildInputs:
+        """The inputs a record states. A field outside its form is refused as ``<path>: <path>.<field>: ...``."""
         reader = Reader(value, path)
         if reader.text("schema") != BUILD_SCHEMA:
             raise DocumentError(f"{reader.at('schema')}: expected {BUILD_SCHEMA}")
         try:
-            inputs = cls(
-                image_digest=str(reader.text("image", pattern=_DIGEST)),
-                builder_image_digest=str(reader.text("builder_image", pattern=_DIGEST)),
-                component=str(reader.text("component", pattern=_COMPONENT)),
-                gfx_arch=str(reader.text("gfx")),
-                native_digest=str(reader.text("native_digest", pattern=_HEX)),
-                recipe_version=str(reader.text("recipe_version")),
-            )
-        except ValueError as exc:
+            fields = {field: str(reader.text(name, pattern=form)) for name, (field, form) in _DOCUMENT_FIELDS.items()}
+        except DocumentError as exc:
             raise DocumentError(f"{path}: {exc}") from None
         reader.done()
-        return inputs
+        return cls(**fields)
 
 
 class ChangedFile(Protocol):

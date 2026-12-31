@@ -7,7 +7,7 @@ The shares come from the table the digest names (``kernel_shares_path``: the ker
 prefill steps weighted by the time each takes, :mod:`hyperloom.trace_analysis.hl_trace.phase_mix`), read from the
 trace's own GPU events. A digest that wrote no table, or whose request does not name the commit the profile ran on,
 reports no shares: they are never guessed, and none come from a table the digest itself found hollow
-(``window_degraded_reason``).
+(``window_degraded_reason``), which the summary then says.
 """
 
 from __future__ import annotations
@@ -39,40 +39,25 @@ PROFILE_REQUEST_PARAM = "profile_request_id"
 DEGRADED_NOTICE = "the trace digest gives no op shares"
 
 
-def degraded_reason(result: Mapping[str, Any]) -> str:
-    """Why the shares of the analysis ``result`` cannot be taken: the report's own finding about its kernel table; empty
-    if they can."""
-    return str(result.get(OWN_DEGRADED_KEY) or "").strip()
-
-
-def _table_rows(path: Path) -> list[dict[str, str]]:
-    if not path.is_file():
-        return []
-    try:
-        with path.open(encoding="utf-8", newline="") as handle:
-            return list(csv.DictReader(handle))
-    except (OSError, ValueError, csv.Error):
-        log.warning("op shares not read: %s is unreadable", path.name, exc_info=True)
-        return []
-
-
-def _share_table(result: Mapping[str, Any]) -> Path | None:
-    """The table the shares are read from: the one the report names; ``None`` when it names none."""
-    text = str(result.get(KERNEL_SHARES_KEY) or "").strip()
-    return Path(text) if text else None
-
-
 def read_op_shares(result: Mapping[str, Any], limit: int = MAX_OP_SHARES) -> dict[str, float]:
     """``Percentage (%)`` per name of the table the analysis ``result`` points at, the ``limit`` largest only.
 
-    A name the table lists in several rows has the rows' shares summed. Empty when the analysis wrote no table, or a
-    degraded one.
+    A name the table lists in several rows has the rows' shares summed, and a row without a name or a number is
+    skipped. Empty when the result names no table (a digest names none when its window is degraded), or one that is
+    not there or cannot be read.
     """
-    table = _share_table(result)
-    if table is None:  # the digest names no table when its window is degraded
+    named = str(result.get(KERNEL_SHARES_KEY) or "").strip()
+    table = Path(named)
+    if not named or not table.is_file():
+        return {}
+    try:
+        with table.open(encoding="utf-8", newline="") as handle:
+            rows = list(csv.DictReader(handle))
+    except (OSError, ValueError, csv.Error):
+        log.warning("op shares not read: %s is unreadable", table.name, exc_info=True)
         return {}
     shares: dict[str, float] = {}
-    for row in _table_rows(table):
+    for row in rows:
         name = str(row.get(NAME_COLUMN) or "").strip()
         try:
             share = float(row.get(SHARE_COLUMN) or "")
@@ -80,30 +65,28 @@ def read_op_shares(result: Mapping[str, Any], limit: int = MAX_OP_SHARES) -> dic
             continue
         if name and math.isfinite(share):
             shares[name] = shares.get(name, 0.0) + share
-    largest = sorted(shares.items(), key=lambda item: (-item[1], item[0]))[:limit]
-    return dict(largest)
+    return dict(sorted(shares.items(), key=lambda item: (-item[1], item[0]))[:limit])
 
 
 def with_op_shares(output: ToolOutput, request: ToolRequest) -> ToolOutput:
-    """``output`` carrying the shares of its analysis, on the commit the request names; unchanged when unknown."""
+    """``output`` carrying the shares of its analysis, on the commit the request names, its summary saying which
+    window stands for the wave alone and how many GPU events the shares leave out as misreported, when the analysis
+    says so. Without shares the summary says why the digest gives none, when it says so; an output that failed, or
+    whose request names no commit, is returned as it is."""
     commit = str(request.params.get(COMMIT_PARAM) or "").strip()
-    shares = read_op_shares(output.result) if commit and output.ok else {}
+    if not (commit and output.ok):
+        return output
+    result, summary = output.result, output.summary
+    shares = read_op_shares(result)
     if not shares:
-        reason = degraded_reason(output.result) if commit and output.ok else ""
-        return replace(output, summary=f"{output.summary} | {DEGRADED_NOTICE} ({reason})") if reason else output
-    profile = str(request.params.get(PROFILE_REQUEST_PARAM) or "").strip()
-    return replace(output, summary=_with_notes(output), commit_id=commit, profile_request_id=profile, op_shares=shares)
-
-
-def _with_notes(output: ToolOutput) -> str:
-    """The summary, saying which window stands for the wave alone and how many GPU events the shares leave out as
-    misreported, when the analysis says so."""
-    summary = output.summary
-    note = str(output.result.get(PHASE_NOTE_KEY) or "").strip()
+        reason = str(result.get(OWN_DEGRADED_KEY) or "").strip()
+        return replace(output, summary=f"{summary} | {DEGRADED_NOTICE} ({reason})") if reason else output
+    note = str(result.get(PHASE_NOTE_KEY) or "").strip()
     if note:
         summary = f"{summary} | {note}"
-    excluded = output.result.get(EXCLUDED_EVENTS_KEY)
+    excluded = result.get(EXCLUDED_EVENTS_KEY)
     if excluded:
-        claimed = output.result.get(EXCLUDED_CLAIMED_KEY)
+        claimed = result.get(EXCLUDED_CLAIMED_KEY)
         summary = f"{summary} | {excluded} GPU events the profiler misreported (claiming {claimed} ms) are left out of the shares"
-    return summary
+    profile = str(request.params.get(PROFILE_REQUEST_PARAM) or "").strip()
+    return replace(output, summary=summary, commit_id=commit, profile_request_id=profile, op_shares=shares)

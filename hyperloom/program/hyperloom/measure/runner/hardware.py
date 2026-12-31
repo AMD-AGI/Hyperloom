@@ -21,7 +21,7 @@ import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
 from hyperloom_common.amd_smi import NPM_ENABLED, AmdSmiError, gpu_rows, gpus_in_rocm_order, run_amd_smi
 from hyperloom_common.gpu_card import GpuCard, cards_of
@@ -64,8 +64,6 @@ __all__ = [
 _JSON = "--json"
 _PARTITION_MODE = "partition_mode"
 _UNREADABLE = "unreadable"
-#: The power settings of a card ``amd-smi`` did not report them for.
-_UNREAD_CARD: dict[str, Any] = dict.fromkeys((POWER_CAP_W, PERF_LEVEL, SCLK_MAX_MHZ))
 #: How long a visible card that holds memory before the test is read again. A server that crashed in the test before on
 #: the card frees its memory only once its processes are torn down, and a retry that starts at once finds the card still
 #: held and fails; a holder that lasts longer is not the last test's. The card watch's settle (``EXCESS_SETTLE_SEC``) is for
@@ -73,6 +71,7 @@ _UNREAD_CARD: dict[str, Any] = dict.fromkeys((POWER_CAP_W, PERF_LEVEL, SCLK_MAX_
 CARD_RELEASE_WAIT_SEC = 60.0
 _RELEASE_STEP_SEC = 1.0
 Runner = Callable[[Sequence[str]], str | None]
+_Read = TypeVar("_Read")
 
 
 @dataclass(frozen=True)
@@ -112,45 +111,38 @@ def _gpu_data(args: Sequence[str], run: Runner) -> list[dict[str, Any]] | None:
     return gpu_rows(data) if isinstance(data, list) else None
 
 
-def _amd_smi_cards(visible: Sequence[int]) -> dict[int, int] | None:
-    """The amd-smi index of each visible card amd-smi lists, or ``None`` when it cannot say how it numbers them."""
+def _visible_rows(args: Sequence[str], visible: Sequence[int], run: Runner) -> dict[int, dict[str, Any]] | None:
+    """The row ``amd-smi <args>`` prints of each visible card it lists, by the card's ROCm number; ``None`` when the
+    command gives no rows or amd-smi cannot say how it numbers the cards."""
+    data = _gpu_data(args, run)
+    if data is None:
+        return None
     try:
         order = gpus_in_rocm_order()
     except AmdSmiError as exc:
         log.warning("which amd-smi card each of GPUs %s is cannot be read: %s", list(visible), exc)
         return None
-    return {card: order[card] for card in visible if card < len(order)}
+    rows = {row["gpu"]: row for row in data}
+    return {card: rows[order[card]] for card in visible if card < len(order) and order[card] in rows}
 
 
 def read_gpu_facts(visible: Sequence[int], run: Runner = amd_smi_or_none) -> list[GpuFacts] | None:
     """The card, power cap and partition mode of each visible GPU, or ``None`` when ``amd-smi`` cannot say."""
-    static = _gpu_data(["static", _JSON], run)
-    indices = None if static is None else _amd_smi_cards(visible)
-    if indices is None:
+    rows = _visible_rows(["static", _JSON], visible, run)
+    if rows is None:
         return None
-    rows = {row["gpu"]: row for row in static}
-    visible_rows = {gpu: rows[index] for gpu, index in indices.items() if index in rows}
     try:
-        cards = cards_of(list(visible_rows.values()))
+        cards = cards_of(list(rows.values()))
     except AmdSmiError:
         return None
     partitions = {item["gpu"]: item.get("partition") for item in _gpu_data(["static", "--partition", _JSON], run) or []}
-    return [_facts(gpu, cards[row["gpu"]], row, partitions.get(row["gpu"])) for gpu, row in visible_rows.items()]
+    return [_facts(gpu, cards[row["gpu"]], row, partitions.get(row["gpu"])) for gpu, row in rows.items()]
 
 
 def _facts(gpu: int, card: GpuCard, row: dict[str, Any], partition: dict[str, Any] | None) -> GpuFacts:
     modes = partition or {}
     mode = "/".join(str(modes[k]) for k in ("accelerator_partition", "memory_partition") if modes.get(k))
     return GpuFacts(gpu, card, socket_power_cap_w(row.get("limit")), mode or None)
-
-
-def _every_card(
-    visible: Sequence[int], cards: dict[int, int], listed: dict[int, EccCounts]
-) -> dict[int, EccCounts] | None:
-    """The counts of each visible card, from ``listed`` by the tool's index of each of ``cards``; ``None`` unless every
-    visible card has them."""
-    counts = {card: listed[index] for card, index in cards.items() if index in listed}
-    return counts if counts and set(counts) == set(visible) else None
 
 
 def _ecc(item: dict[str, Any]) -> EccCounts | None:
@@ -164,11 +156,9 @@ def _ecc(item: dict[str, Any]) -> EccCounts | None:
 def ecc_counts(visible: Sequence[int], run: Runner = amd_smi_or_none) -> dict[int, EccCounts] | None:
     """Accumulated correctable and uncorrectable ECC counts per visible GPU from ``amd-smi metric --ecc``, or ``None``
     when it is missing or does not give every visible GPU."""
-    data = _gpu_data(["metric", "--ecc", _JSON], run)
-    cards = None if data is None else _amd_smi_cards(visible)
-    if cards is None:
-        return None
-    return _every_card(visible, cards, {item["gpu"]: counts for item in data if (counts := _ecc(item)) is not None})
+    rows = _visible_rows(["metric", "--ecc", _JSON], visible, run)
+    counts = {card: found for card, row in (rows or {}).items() if (found := _ecc(row)) is not None}
+    return counts if counts and set(counts) == set(visible) else None
 
 
 def busy_gpus(visible: Sequence[int]) -> list[int] | None:
@@ -238,6 +228,16 @@ class _Found:
         else:
             self.undeclared.append(f"the {what} ({why})")
 
+    def reading(
+        self, what: str, read: Callable[[], _Read], declared: object, unreadable: type[Exception] = AmdSmiError
+    ) -> _Read | None:
+        """``read()``, or ``None`` with ``what`` :meth:`unread` when it raises ``unreadable``."""
+        try:
+            return read()
+        except unreadable as exc:
+            self.unread(what, exc, declared)
+            return None
+
     def all_notes(self) -> tuple[str, ...]:
         """The notes, with the one that names every undeclared reading that failed."""
         if not self.undeclared:
@@ -249,32 +249,6 @@ def _reading(value: Any) -> float | None:
     """A numeric reading as the result states it: ``None`` unless it is a finite number that is not negative."""
     numeric = isinstance(value, (int, float)) and not isinstance(value, bool)
     return float(value) if numeric and math.isfinite(value) and value >= 0 else None
-
-
-def _power_rows(declared: DeclaredPowerSettings, found: _Found) -> dict[int, dict[str, Any]] | None:
-    """The power cap, performance level and clock limit of every card ``amd-smi`` lists; ``None`` when it cannot say."""
-    try:
-        settings = read_gpu_power_settings()
-    except AmdSmiError as exc:
-        found.unread("GPU power settings", exc, any(declared.card_row().values()))
-        return None
-    return {
-        gpu: {
-            POWER_CAP_W: _reading(row.get(POWER_CAP_W)),
-            PERF_LEVEL: row.get(PERF_LEVEL) or None,
-            SCLK_MAX_MHZ: _reading(row.get(SCLK_MAX_MHZ)),
-        }
-        for gpu, row in settings.items()
-    }
-
-
-def _partition_modes(declared: str, found: _Found) -> dict[int, str] | None:
-    """The compute-partition mode of every card ``amd-smi`` lists; ``None`` when it cannot say."""
-    try:
-        return read_partition_modes()
-    except PartitionError as exc:
-        found.unread("compute-partition mode", exc, declared)
-        return None
 
 
 def _mode_problems(rows: Mapping[int, Mapping[str, Any]], declared: str) -> list[str]:
@@ -300,16 +274,24 @@ def _mode_problems(rows: Mapping[int, Mapping[str, Any]], declared: str) -> list
 
 
 def _card_rows(cards: set[int] | None, declared: DeclaredHardware, found: _Found) -> dict[int, dict[str, Any]]:
-    """The settings of ``cards`` by ``amd-smi`` index, held to ``declared``: of every card listed for ``None``, and of
-    none when neither the power settings nor the partition modes can be read."""
-    power, modes = _power_rows(declared.power, found), _partition_modes(declared.partition_mode, found)
+    """The power cap, performance level, clock limit and compute-partition mode of ``cards`` by ``amd-smi`` index, held
+    to ``declared``: of every card listed for ``None``, and of none when neither the power settings nor the partition
+    modes can be read. A value ``amd-smi`` does not report for a card is ``None``."""
+    declares_power = any(declared.power.card_row().values())
+    power = found.reading("GPU power settings", read_gpu_power_settings, declares_power)
+    modes = found.reading("compute-partition mode", read_partition_modes, declared.partition_mode, PartitionError)
     if power is None and modes is None:
         return {}
     power_of, mode_of = power or {}, modes or {}
-    rows = {
-        gpu: {**_UNREAD_CARD, **power_of.get(gpu, {}), _PARTITION_MODE: mode_of.get(gpu)}
-        for gpu in sorted({*power_of, *mode_of} if cards is None else cards)
-    }
+    rows = {}
+    for gpu in sorted({*power_of, *mode_of} if cards is None else cards):
+        read = power_of.get(gpu, {})
+        rows[gpu] = {
+            POWER_CAP_W: _reading(read.get(POWER_CAP_W)),
+            PERF_LEVEL: read.get(PERF_LEVEL) or None,
+            SCLK_MAX_MHZ: _reading(read.get(SCLK_MAX_MHZ)),
+            _PARTITION_MODE: mode_of.get(gpu),
+        }
     if power is not None:
         found.problems += declared_setting_problems(rows, declared.power)
     if modes is not None:
@@ -319,10 +301,9 @@ def _card_rows(cards: set[int] | None, declared: DeclaredHardware, found: _Found
 
 def _node_row(declared: DeclaredPowerSettings, found: _Found) -> dict[str, Any]:
     """The node's power management state and limit, held to ``declared``; empty when ``amd-smi`` cannot read them."""
-    try:
-        node = read_node_power_settings()
-    except AmdSmiError as exc:
-        found.unread("node power management settings", exc, any(declared.node_row().values()))
+    declares_node = any(declared.node_row().values())
+    node = found.reading("node power management settings", read_node_power_settings, declares_node)
+    if node is None:
         return {}
     found.problems += declared_node_problems(node, declared)
     return {NPM: node.get(NPM) or None, NODE_POWER_LIMIT_W: _reading(node.get(NODE_POWER_LIMIT_W))}

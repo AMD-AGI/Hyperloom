@@ -40,7 +40,6 @@ import os
 import shutil
 import statistics
 from collections.abc import Callable, Collection, Iterable, Mapping
-from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -58,7 +57,7 @@ from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.needs import EnvRoot, ModuleBuild
 from hyperloom.measure.jit.native.record import READY, BuildRecord
 from hyperloom.measure.jit.native.store import BuildInfraError
-from hyperloom.measure.runner.native.builder import BuildMachine, LaidTree, tree_dir
+from hyperloom.measure.runner.native.builder import LaidTree, tree_dir, write_new
 from hyperloom.measure.runner.native.planning import NativePlanner
 from hyperloom.measure.runner.jit import interpreter_identity
 from hyperloom.rounds.runtime_environment import FRAMEWORK_PYTHON_ENV
@@ -79,8 +78,6 @@ AITER_COMPONENT = "aiter"
 _RECIPE_VERSION = "aiter_jit/2"
 #: The file below the laid tree that names the modules to build and where the tree's parts are.
 MODULES_FILE = "hyperloom-aiter-modules.json"
-#: Read by the compile alone, which owns the laid tree once the build runner gives it the work directory.
-_MODULES_FILE_MODE = 0o600
 #: The copy of :mod:`hyperloom.measure.aiter_merge_hook` below the laid tree, and the directory there that aiter merges
 #: tables into.
 _MERGE_HOOK = "hyperloom-aiter-merge-hook.py"
@@ -199,16 +196,15 @@ class AiterModules:
         machine = self._planner.site.machine
         aiter = tuple(root for root in roots if root.import_name in (AITER_PACKAGE, AITER_META_WHEEL_DIR))
         variables = self._build_variables(machine.python, config, modules)
-        digest = _digest(aiter, modules, variables)
         inputs = BuildInputs(
             machine.image_digest,
             machine.builder_image_digest,
             AITER_COMPONENT,
             machine.gfx_arch,
-            digest,
+            _digest(aiter, modules, variables),
             _RECIPE_VERSION,
         )
-        self._planner.remember(inputs, _Planned(self._recipe, machine, aiter, modules, variables))
+        self._planner.remember(inputs, partial(self._lay, aiter, modules, variables))
         return ModuleBuild(inputs, modules)
 
     def seconds(self, modules: Collection[str], config: Mapping[str, Any]) -> float:
@@ -243,6 +239,39 @@ class AiterModules:
                 raise BuildInfraError(f"the image's aiter cannot be found: {exc}") from None
         return self._package
 
+    def _lay(
+        self,
+        aiter: tuple[EnvRoot, ...],
+        modules: frozenset[str],
+        variables: Mapping[str, str],
+        blobs: BlobStore,
+        work: Path,
+    ) -> LaidTree:
+        """Lay one planned build as the test's farm is laid: the farm below ``work``'s tree from aiter's roots as a sheet
+        carries them, with no meta directory inherited, and the file that names the modules to build. The farm's
+        untouched files are links into the image's aiter (``linked``)."""
+        machine, tree = self._planner.site.machine, tree_dir(work)
+        tree.mkdir()
+        roots = [SheetRoot.parse(root.to_document(), f"roots[{index}]") for index, root in enumerate(aiter)]
+        try:
+            farm = build_farm(roots, tree, python=machine.python, read_blob=partial(_blob, blobs), inherited={})
+        except FarmError as exc:
+            raise BuildInfraError(f"the tree of aiter's modules cannot be laid: {exc}") from None
+        if farm is None or farm.aiter_meta is None:
+            raise BuildInfraError("the tree of aiter's modules has no meta directory")
+        plan = {
+            "modules": sorted(modules),
+            "jit": _JIT_DIR,
+            "package": (farm.site / AITER_PACKAGE).relative_to(tree).as_posix(),
+            "meta": farm.aiter_meta.relative_to(tree).as_posix(),
+            "merge_hook": _MERGE_HOOK,
+            "merged": _MERGED_DIR,
+        }
+        write_new(tree / MODULES_FILE, json.dumps(plan).encode("utf-8"))
+        shutil.copyfile(Path(aiter_merge_hook.__file__), tree / _MERGE_HOOK)
+        image_modules = farm.site / AITER_PACKAGE / _JIT_DIR
+        return LaidTree(self._recipe, machine, tree, image_modules, frozenset(), dict(variables), farm.mirrored)
+
 
 def _blob(blobs: BlobStore, address: str) -> bytes:
     return blobs.get(address.removeprefix(DIGEST_PREFIX))
@@ -256,45 +285,3 @@ def _digest(roots: Iterable[EnvRoot], modules: Collection[str], variables: Mappi
     )
     document = {"files": files, "modules": sorted(modules), "environment": dict(sorted(variables.items()))}
     return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()
-
-
-@dataclass(frozen=True)
-class _Planned:
-    """One planned build of aiter's modules, laid as the test's farm is."""
-
-    recipe: NativeRecipe
-    machine: BuildMachine
-    roots: tuple[EnvRoot, ...]
-    modules: frozenset[str]
-    variables: Mapping[str, str]
-
-    def lay(self, blobs: BlobStore, work: Path) -> LaidTree:
-        """Lay the farm below ``work``'s tree from the roots as a sheet carries them, with no meta directory inherited,
-        and name the modules to build. The farm's untouched files are links into the image's aiter (``linked``)."""
-        tree = tree_dir(work)
-        tree.mkdir()
-        roots = [SheetRoot.parse(root.to_document(), f"roots[{index}]") for index, root in enumerate(self.roots)]
-        try:
-            farm = build_farm(roots, tree, python=self.machine.python, read_blob=partial(_blob, blobs), inherited={})
-        except FarmError as exc:
-            raise BuildInfraError(f"the tree of aiter's modules cannot be laid: {exc}") from None
-        if farm is None or farm.aiter_meta is None:
-            raise BuildInfraError("the tree of aiter's modules has no meta directory")
-        plan = {
-            "modules": sorted(self.modules),
-            "jit": _JIT_DIR,
-            "package": (farm.site / AITER_PACKAGE).relative_to(tree).as_posix(),
-            "meta": farm.aiter_meta.relative_to(tree).as_posix(),
-            "merge_hook": _MERGE_HOOK,
-            "merged": _MERGED_DIR,
-        }
-        descriptor = os.open(
-            tree / MODULES_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, _MODULES_FILE_MODE
-        )
-        with os.fdopen(descriptor, "w", encoding="utf-8") as out:
-            json.dump(plan, out)
-        shutil.copyfile(Path(aiter_merge_hook.__file__), tree / _MERGE_HOOK)
-        image_modules = farm.site / AITER_PACKAGE / _JIT_DIR
-        return LaidTree(
-            self.recipe, self.machine, tree, image_modules, frozenset(), dict(self.variables), farm.mirrored
-        )

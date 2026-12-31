@@ -482,6 +482,16 @@ it.
   profiler fix. See
   [Upgrade](reference/upgrade.md#required-setup-no-longer-applies-the-rocm-72-profiler-hotfix).
 
+- **A test fetches no InferenceX.** Each test checked its sheet's InferenceX commit out into its own scratch, from
+  `<runner cache>/tools/InferenceX.git` or from `INFERENCEX_REPO` or upstream, and no round ran that checkout: a round
+  runs the client of the published inference_suite staging. The checkout and the store are gone, so a test starts
+  without the fetch and no longer ends as `runner_start_failed: git fetch failed` where the repository cannot be
+  reached. `INFERENCEX_REPO` is read by `install.sh` alone; `<runner cache>/tools/` can be deleted. Inside a test,
+  `INFERENCEX_PATH` names the InferenceX of the staging, which holds what a round runs and not the repository: an
+  operator's benchmark script that read another file below it no longer finds it. A sheet's fingerprint and the commit
+  a result records are unchanged. See
+  [Upgrade](reference/upgrade.md#recommended-a-test-fetches-no-inferencex-and-inferencex_repo-is-read-by-installsh-alone).
+
 - **Smaller removals.** `scripts/partition_mode_sweep.py` (compare partition modes with `amd-smi` and a benchmark per
   mode by hand), the `python -m hyperloom.measure.runner.native.prewarm` command line (the module stays, so the command
   now prints nothing, builds nothing and exits 0; before each test the runner still checks aiter's serving modules and

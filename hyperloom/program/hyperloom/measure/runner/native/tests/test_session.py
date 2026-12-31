@@ -8,6 +8,7 @@ failure, and the environment a test of a built stack runs in."""
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,11 +19,14 @@ from hyperloom.measure.compile import (
     CompileError,
     LocalBlobStore,
     PatchApplyError,
+    UnsupportedComponentError,
 )
 from hyperloom.common.outside_facts.component_layout import ComponentLayoutSpec
 from hyperloom.measure.jit.native.config import BuildStoreConfigError
+from hyperloom.measure.jit.native.key import BuildInputs
 from hyperloom.measure.jit.native.needs import BuildNotReady
 from hyperloom.measure.jit.native.record import FAILED, LOG_NAME
+from hyperloom.measure.jit.native.store import BuildInfraError
 from hyperloom.measure.runner.native import recipes as recipes_module
 from hyperloom.measure.runner.native.builder import BuildMachine
 from hyperloom.measure.runner.native.isolated import (
@@ -52,6 +56,7 @@ from hyperloom.measure.runner.native.tests._native import (
     executable_recipe,
     image_root,
     stepped_recipe,
+    unready_recipe,
     upstream_tree,
 )
 from hyperloom.measure.tests._native_llamacpp import git, llama_checkout
@@ -117,6 +122,21 @@ def test_a_host_that_cannot_isolate_the_compile_fails_the_build_as_the_machines_
     assert bench.store.read(outcome.inputs) is None
 
 
+def test_a_build_child_that_fails_its_preflight_fails_the_build_as_the_machines_and_stores_nothing(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(
+        recipes_module.RECIPE_FACTORIES, COMPONENT, f"{native_bench.__name__}:{unready_recipe.__name__}"
+    )
+    session = _session(bench)
+
+    outcome = session.build(_stack(bench.patch({KERNEL: "int kernel(void) { return 8; }\n"})))
+
+    assert (outcome.status, outcome.record) == (BuildStatus.INFRA, None)
+    assert outcome.detail == "the build runner failed: the builder failed its preflight: preflight_disk: 1 GB free"
+    assert bench.store.read(outcome.inputs) is None
+
+
 def test_a_test_of_a_stack_runs_in_its_build_once_the_build_is_ready(
     bench: Bench, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -153,6 +173,72 @@ def test_a_stack_may_change_a_file_outside_the_package_beside_a_native_source(be
 
     assert planned is not None and readme not in {entry.path for entry in planned.entries}
     assert session.build(stack).status is BuildStatus.BUILT
+
+
+@pytest.mark.parametrize(
+    ("path", "says"),
+    [
+        ("native/CMakeLists.txt", "'native/CMakeLists.txt' is a build definition (CMakeLists.txt) of fakepkg"),
+        (
+            "native/cmake/flags.txt",
+            "'native/cmake/flags.txt' is below the build definition directory cmake/ of fakepkg",
+        ),
+    ],
+    ids=["by-name", "by-directory"],
+)
+def test_a_stack_that_changes_how_its_component_is_built_is_refused_naming_the_path(
+    bench: Bench, path: str, says: str
+) -> None:
+    session = _session(bench)
+    stack = _stack(
+        bench.patch({KERNEL: "int kernel(void) { return 6; }\n", path: "b\n"}, {KERNEL: BASE_SOURCE, path: "a\n"})
+    )
+
+    with pytest.raises(PatchApplyError) as refused:
+        session.build(stack)
+
+    assert str(refused.value).endswith(
+        f"patch/0001.patch: {says}; a native build does not take a change to how it is built"
+    )
+
+
+def test_a_stack_that_changes_a_build_product_is_refused_naming_the_pattern(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(COMPONENT_LAYOUTS, COMPONENT, replace(LAYOUT, refuse=("*.so",)))
+    session = _session(bench)
+    product = f"native/python/{COMPONENT}/kernel.so"
+
+    with pytest.raises(PatchApplyError) as refused:
+        session.build(_stack(bench.patch({product: "b\n"}, {product: "a\n"})))
+
+    assert str(refused.value).endswith(
+        f"patch/0001.patch: {product!r} is a build product of fakepkg (*.so), never a source a native build takes "
+        "from a patch"
+    )
+
+
+def test_a_key_nothing_was_planned_under_in_this_process_is_the_machines_failure(bench: Bench) -> None:
+    session = _session(bench)
+    inputs = BuildInputs(IMAGE, BUILDER_IMAGE, COMPONENT, "gfx942", "0" * 64, "fake/1")
+
+    with pytest.raises(BuildInfraError) as failed:
+        session.runner(inputs)
+
+    assert str(failed.value) == f"no stack of {COMPONENT} was planned under {inputs.key} in this process"
+
+
+def test_a_component_whose_pinned_commit_has_no_checkout_cannot_be_built(bench: Bench) -> None:
+    session = _session(bench)
+    moved = replace(_stack(bench.patch({KERNEL: "int kernel(void) { return 7; }\n"})), upstream_ref="e" * 40)
+
+    with pytest.raises(UnsupportedComponentError) as refused:
+        session.build(moved)
+
+    assert str(refused.value) == (
+        f"{COMPONENT} at {'e' * 40} has no upstream checkout to build from; its native files cannot be measured until "
+        "one is staged"
+    )
 
 
 @pytest.fixture()
@@ -286,6 +372,38 @@ def test_a_component_built_from_a_pinned_checkout_is_built_at_the_head_of_the_fr
     found = pinned_checkouts(native_recipes(), {"FRAMEWORK_REPO_PATH": str(checkout)})
 
     assert found == [PinnedCheckout("llamacpp", git(checkout, "rev-parse", "HEAD"), checkout.resolve())]
+
+
+def test_a_framework_checkout_that_git_cannot_read_or_that_is_not_at_a_clean_commit_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    checkout = llama_checkout(tmp_path / "llama.cpp")
+    environ, shown = {"FRAMEWORK_REPO_PATH": str(checkout)}, checkout.resolve()
+    (checkout / "ggml" / "a.c").write_text("int a = 2;\n")
+    with pytest.raises(BuildStoreConfigError) as refused:
+        pinned_checkouts(native_recipes(), environ)
+    assert str(refused.value) == (
+        f"the framework checkout {shown} has changes to tracked files (M ggml/a.c ...); its builds would be of its "
+        "HEAD, not of what is there: commit or stash them"
+    )
+
+    git(checkout, "checkout", "--", "ggml/a.c")
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    monkeypatch.setenv("PATH", str(tools))
+    with pytest.raises(BuildStoreConfigError, match=f"git cannot read the framework checkout {shown}: "):
+        pinned_checkouts(native_recipes(), environ)
+
+    (tools / "git").write_text("#!/bin/sh\necho abc\n")
+    (tools / "git").chmod(0o755)
+    with pytest.raises(BuildStoreConfigError) as refused:
+        pinned_checkouts(native_recipes(), environ)
+    assert str(refused.value) == f"the framework checkout {shown} has no commit at HEAD to build: 'abc'"
+
+    (tools / "git").write_text("#!/bin/sh\necho 'fatal: not a git repository' >&2\nexit 128\n")
+    with pytest.raises(BuildStoreConfigError) as refused:
+        pinned_checkouts(native_recipes(), environ)
+    assert str(refused.value) == f"git cannot read the framework checkout {shown}: fatal: not a git repository"
 
 
 def test_no_component_is_pinned_without_a_framework_checkout_that_is_its(tmp_path: Path) -> None:

@@ -7,7 +7,7 @@ import hashlib
 
 import pytest
 
-from hyperloom.measure.runner.inventory import OutputRejected, drop_agentx_runtime, inventory
+from hyperloom.measure.runner.output import OutputRejected, drop_agentx_runtime, inventory
 
 
 def test_every_file_is_listed_with_its_size_and_hash(tmp_path):

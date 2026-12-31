@@ -9,30 +9,29 @@ attempts into the request's single result:
 * ``infra`` failure: another sandbox, asked to avoid the node the attempt just before it failed on when that failure
   is held against its node (:func:`_facts_nodes`: that one node only, not every node an earlier attempt failed on, plus
   the node of an earlier unclear failure), which this machine's one node takes anyway (``same_node``), up to
-  ``max_infra_retries`` retries, then ``measurement_failed``; the node is reported as an infrastructure failure.
+  ``max_infra_retries`` retries, then ``measurement_failed``.
   A retry after a failure that is not the node's (:data:`WAITED_INFRA_REASONS`: cards a process outside the test held,
   a platform short of sandboxes, a failure never held against its node) waits first, longer each time
   (:class:`InfraBackoff`), so a minute in which the cards or the platform are busy does not spend every attempt; the
   wait never runs past the time its branch can still have a test measured (``latest_start``). Of those, a failure that
   clearly says nothing about the node (:data:`UNAVOIDED_INFRA_REASONS`) does not put its node in the avoid set, so the
   retry may land on the same node again; a runner that did not start in time, could not start or was lost still does,
-  since a slow, faulty or dead node is one way to get there. Cards a process outside the test held do not report their
-  node either, and their retry waits on the same cards, unless the two attempts just before it were both refused that
+  since a slow, faulty or dead node is one way to get there. The retry after cards a process outside the test held
+  waits on the same cards, unless the two attempts just before it were both refused that
   way on one node (:func:`_held_foreign_node`): a holder that stays, which the next attempt is asked to avoid. A retry
   after any other infrastructure failure goes at once, in a fresh sandbox. An infrastructure failure every sandbox
-  repeats (:data:`UNRETRIED_INFRA_REASONS`) ends as ``measurement_failed`` at once, and its node
-  is not reported; one it likely repeats (:data:`ONCE_RETRIED_INFRA_REASONS`: an aiter build past the watchdog, a
+  repeats (:data:`UNRETRIED_INFRA_REASONS`) ends as ``measurement_failed`` at once; one it
+  likely repeats (:data:`ONCE_RETRIED_INFRA_REASONS`: an aiter build past the watchdog, a
   sandbox that failed before it ran, a merge smoke that could not run, a profile's server that died in its window or
-  left the window's close unanswered) is retried once, and its node is not reported either. One that says nothing about
+  left the window's close unanswered) is retried once. One that says nothing about
   the node (:data:`NODE_BLAMELESS_INFRA_REASONS`: a runner that could not start, a runner lost, a Hub download refused
-  for its rate limit, a result file whose download came back short) is retried like any other, and its node is not
-  reported.
+  for its rate limit, a result file whose download came back short) is retried like any other, after its wait.
 * ``candidate`` failure (a known failure signature): ``candidate_failed`` at once.
 * ``unclear`` failure: one rerun, asked to avoid the first node, as every later attempt of the request is, which this
   machine's one node takes anyway (``same_node``). A second failure is ``candidate_failed``; a success is the
-  result, and the first attempt is re-labelled an infrastructure failure of its node and reported as a failure that
-  did not reproduce. A sweep that ran out of its time (:data:`TEST_TIMEOUT_REASON`) is not rerun: ``measurement_failed``
-  at once (:func:`_outran`).
+  result, and the first attempt is re-labelled an infrastructure failure of its node that did not reproduce. A sweep
+  that ran out of its time (:data:`TEST_TIMEOUT_REASON`) is not rerun: ``measurement_failed`` at once
+  (:func:`_outran`).
 * an executor that raises :class:`MeasurementRefused` (a rejected spec, a result that fails verification): no retry,
   ``measurement_failed``.
 
@@ -47,7 +46,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from typing import NamedTuple, Protocol
+from typing import Protocol
 
 from hyperloom.measure.failures import (
     FRAMEWORK_VERSION_MISMATCH,
@@ -118,7 +117,7 @@ UNRETRIED_INFRA_REASONS: frozenset[str] = frozenset(
         PROFILE_TRACE_CUT,
     }
 )
-#: Infrastructure failures a fresh sandbox likely repeats but may not, retried once only and not held against the node:
+#: Infrastructure failures a fresh sandbox likely repeats but may not, retried once only:
 #: an aiter module rebuilt past the server's watchdog builds again in the next sandbox, unless the shared compiled-code
 #: cache took the first build. A sandbox that failed before it ran most often failed on its template or on what the
 #: platform mounts into it, which the next sandbox meets the same way; one more sandbox (seconds, a new key) still
@@ -146,7 +145,7 @@ ONCE_RETRIED_INFRA_REASONS: frozenset[str] = frozenset(
 #: A download the Hugging Face Hub refused for its rate limit is refused for the egress address every node shares, and a
 #: Hugging Face cache that refused the test is the shared volume's permissions, not the node's. A framework of another
 #: version than the candidate's files were compiled against is the image's, which every node runs alike.
-#: A result file whose download came back short after the re-copies (:data:`RESULT_DOWNLOAD_INCOMPLETE`) is the
+#: A result file whose download came back short (:data:`RESULT_DOWNLOAD_INCOMPLETE`) is the
 #: platform's file API, not the node.
 NODE_BLAMELESS_INFRA_REASONS: frozenset[str] = frozenset(
     {
@@ -160,19 +159,12 @@ NODE_BLAMELESS_INFRA_REASONS: frozenset[str] = frozenset(
         RESULT_DOWNLOAD_INCOMPLETE,
     }
 )
-#: Infrastructure failures whose node is not reported: those retried once, the blameless ones, and cards a process
-#: outside the test held (:data:`FOREIGN_PROCESS_ON_CARD`), which the retry waits out, since a result measured beside
-#: such a process is refused on any node.
-_UNREPORTED_INFRA_REASONS = (
-    ONCE_RETRIED_INFRA_REASONS | NODE_BLAMELESS_INFRA_REASONS | frozenset({FOREIGN_PROCESS_ON_CARD})
-)
 #: Infrastructure failures a retry waits out first (:class:`InfraBackoff`): the ones that are not the node's. Cards a
 #: process outside the test held (:data:`FOREIGN_PROCESS_ON_CARD`) or a platform with no sandbox to give
 #: (:data:`RUNNER_START_TIMEOUT`) may be free a minute later, and a failure never held
 #: against its node (:data:`NODE_BLAMELESS_INFRA_REASONS`) is not escaped by moving elsewhere. The retry after any other
 #: infrastructure failure goes at once, in a fresh sandbox: a wait would only keep the test's dispatch slot and its
-#: branch's K idle. Of those, the ones retried once (:data:`ONCE_RETRIED_INFRA_REASONS`) are not held against their
-#: node (:data:`_UNREPORTED_INFRA_REASONS`); the rest are.
+#: branch's K idle.
 WAITED_INFRA_REASONS: frozenset[str] = NODE_BLAMELESS_INFRA_REASONS | frozenset(
     {FOREIGN_PROCESS_ON_CARD, RUNNER_START_TIMEOUT}
 )
@@ -181,7 +173,7 @@ WAITED_INFRA_REASONS: frozenset[str] = NODE_BLAMELESS_INFRA_REASONS | frozenset(
 #: whose retry waits and may run on the same node unless two attempts in a row were refused that way on it
 #: (:func:`_held_foreign_node`), and the failures never held against their node that are the image's, the platform's or
 #: a shared service's (:data:`NODE_BLAMELESS_INFRA_REASONS` less the two below). A runner that could not start
-#: (:data:`RUNNER_START_FAILED`) or was lost (:data:`RUNNER_LOST`) does not report its node but still avoids it for
+#: (:data:`RUNNER_START_FAILED`) or was lost (:data:`RUNNER_LOST`) still avoids its node for
 #: the next attempt, since a lost runner cannot be told from a node that died; a runner that did not start in time
 #: (:data:`RUNNER_START_TIMEOUT`) avoids it too.
 UNAVOIDED_INFRA_REASONS: frozenset[str] = (
@@ -257,18 +249,18 @@ class Executor(Protocol):
 
         Cancelling the task that awaits :meth:`run` does not do this: the measurement runs in a worker thread no cancel
         reaches, so a withdrawn test would keep its cards to the end. The toolbox calls it for a test it withdraws while
-        it runs, never when it only closes (a restart re-attaches to what is still measuring).
+        it runs, never when it only closes (the test stays in the submit log, and the next start runs it).
         """
-
-
-NodeFailure = Callable[[str, str], Awaitable[None]]
-"""Hears ``(node, reason)`` of an infrastructure failure the executor classified, or of an unclear failure that did not
-recur on its rerun."""
 
 
 def _reason_name(reason: str | None) -> str:
     """The name a failure's ``reason`` starts with, before its ``: <detail>``."""
     return (reason or "").partition(":")[0].strip()
+
+
+def _infra_reason(attempt: Attempt) -> str | None:
+    """The name of the infrastructure failure ``attempt`` ended on; ``None`` for an attempt that ended otherwise."""
+    return _reason_name(attempt.failure_reason) if attempt.failure_class is FailureClass.INFRA else None
 
 
 def _retry_refused(reason: str | None, attempts: list[Attempt]) -> bool:
@@ -288,96 +280,58 @@ def _outran(request: TestRequest, reason: str | None) -> bool:
     return request.kind is TestKind.SWEEP and _reason_name(reason) == TEST_TIMEOUT_REASON
 
 
-def _attempt_of(result: TestResult) -> Attempt:
-    return Attempt(
-        sandbox=result.sandbox,
-        failure_class=result.failure_class,
-        failure_reason=result.failure_reason,
-        started_at=result.started_at,
-        finished_at=result.finished_at,
-    )
-
-
-def _mark_same_node(result: TestResult, avoided: set[str]) -> TestResult:
-    sandbox = result.sandbox
-    if sandbox is None or sandbox.node_name not in avoided or sandbox.same_node:
-        return result
-    return replace(result, sandbox=replace(sandbox, same_node=True))
-
-
 def _facts_nodes(attempts: list[Attempt]) -> list[str]:
     """The nodes the next attempt avoids: the node of the attempt just before it, unless its infrastructure failure said
     nothing about the node (:data:`UNAVOIDED_INFRA_REASONS`), whose retry may run on the same node; that node is still
     avoided when a process outside the test held cards on it for the two attempts just before (:func:`_held_foreign_node`).
     The node of an unclear failure stays in the list until the request ends, since its rerun must run away from it
-    (:func:`_unclear_node`; one node, as a request reruns once). Any other earlier attempt's node is not carried on:
-    it is free again for any attempt after the next one."""
+    (the first attempt that failed unclear; one node, as a request reruns once). Any other earlier attempt's node is
+    not carried on: it is free again for any attempt after the next one."""
     nodes: list[str] = []
     last = attempts[-1] if attempts else None
-    if last is not None and last.node and (not _unavoided(last) or _held_foreign_node(attempts) == last.node):
-        nodes.append(last.node)
-    unclear = _unclear_node(attempts)
+    if last is not None and last.node:
+        if _infra_reason(last) not in UNAVOIDED_INFRA_REASONS or _held_foreign_node(attempts) == last.node:
+            nodes.append(last.node)
+    unclear = next((a.node for a in attempts if a.failure_class is FailureClass.UNCLEAR and a.node), None)
     if unclear is not None and unclear not in nodes:
         nodes.append(unclear)
     return nodes
 
 
-def _unclear_node(attempts: list[Attempt]) -> str | None:
-    """The node of the first attempt of ``attempts`` that failed unclear, or ``None``."""
-    return next((a.node for a in attempts if a.failure_class is FailureClass.UNCLEAR and a.node), None)
-
-
 def _held_foreign_node(attempts: list[Attempt]) -> str | None:
     """The node the last two of ``attempts`` were both refused on for cards a process outside the test held
     (:data:`FOREIGN_PROCESS_ON_CARD`), or ``None``. A holder that outlasts a wait likely stays, so the next attempt
-    avoids that node; that one attempt only, since an attempt after it no longer has both refusals just before it. The
-    node is still not reported."""
+    avoids that node; that one attempt only, since an attempt after it no longer has both refusals just before it."""
     if len(attempts) < 2:
         return None
     previous, last = attempts[-2], attempts[-1]
-    if last.node and previous.node == last.node and _foreign(previous) and _foreign(last):
-        return last.node
-    return None
+    refused = _infra_reason(previous) == _infra_reason(last) == FOREIGN_PROCESS_ON_CARD
+    return last.node if refused and last.node and previous.node == last.node else None
 
 
-def _foreign(attempt: Attempt) -> bool:
-    return (
-        attempt.failure_class is FailureClass.INFRA and _reason_name(attempt.failure_reason) == FOREIGN_PROCESS_ON_CARD
-    )
-
-
-def _unavoided(attempt: Attempt) -> bool:
-    return (
-        attempt.failure_class is FailureClass.INFRA and _reason_name(attempt.failure_reason) in UNAVOIDED_INFRA_REASONS
-    )
-
-
-def _waited(attempt: Attempt) -> bool:
-    return attempt.failure_class is FailureClass.INFRA and _reason_name(attempt.failure_reason) in WAITED_INFRA_REASONS
-
-
-class _Ending(NamedTuple):
-    """How a request ends: its validity and, when it failed, the failure class and the reason."""
-
-    validity: Validity
-    failure: FailureClass | None
-    reason: str | None
+def _ended(
+    result: TestResult,
+    attempts: list[Attempt],
+    validity: Validity,
+    failure: FailureClass | None = None,
+    reason: str | None = None,
+) -> TestResult:
+    """``result``, the request's last attempt, as the request's one result: ending as ``validity``, for ``failure``
+    and ``reason`` when it failed, with every one of its ``attempts``."""
+    return replace(result, validity=validity, failure_class=failure, failure_reason=reason, attempts=tuple(attempts))
 
 
 class AttemptRunner:
-    """Runs a request's attempts with ``executor``; ``on_node_failure`` hears of a node that failed, ``backoff`` paces
-    the infrastructure retries."""
+    """Runs a request's attempts with ``executor``; ``backoff`` paces the infrastructure retries."""
 
     def __init__(
         self,
         executor: Executor,
         *,
-        on_node_failure: NodeFailure,
         max_infra_retries: int = DEFAULT_MAX_INFRA_RETRIES,
         backoff: InfraBackoff = InfraBackoff(),
     ) -> None:
         self._executor = executor
-        self._on_node_failure = on_node_failure
         self._max_infra_retries = max_infra_retries
         self._backoff = backoff
 
@@ -386,86 +340,77 @@ class AttemptRunner:
         infra_retries, reran = 0, False
         last: TestResult | None = None
         while True:
-            avoided = set(job.request.avoid_nodes) | set(_facts_nodes(attempts))
-            attempt_job = replace(job, attempt=len(attempts) + 1, avoid_nodes=tuple(sorted(avoided)))
-            if attempts:
-                log.info(
-                    "test %s: attempt %d starts after %s (%s)",
-                    job.request.request_id,
-                    attempt_job.attempt,
-                    attempts[-1].failure_class.value if attempts[-1].failure_class else "a failure",
-                    attempts[-1].failure_reason or "no reason given",
-                )
             try:
-                result = await self._executor.run(attempt_job)
+                last = result = await self._attempt(job, attempts)
             except MeasurementRefused as error:
-                ending = _Ending(Validity.MEASUREMENT_FAILED, FailureClass.INFRA, f"measurement refused: {error}")
-                return self._final(job, last, attempts, ending)
-            result = _mark_same_node(result, avoided)
-            attempts.append(_attempt_of(result))
-            last = result
-            failure = result.failure_class
+                if last is None:
+                    last = TestResult(request_id=job.request.request_id or "", validity=Validity.MEASUREMENT_FAILED)
+                reason = f"measurement refused: {error}"
+                return _ended(last, attempts, Validity.MEASUREMENT_FAILED, FailureClass.INFRA, reason)
+            failure, reason = result.failure_class, result.failure_reason
             if result.validity is Validity.SUCCEEDED:
-                return await self._succeeded(job, result, attempts)
+                return _ended(result, _reproduced(attempts), result.validity)
             if failure is FailureClass.CANDIDATE:
-                return self._final(
-                    job, result, attempts, _Ending(Validity.CANDIDATE_FAILED, failure, result.failure_reason)
-                )
+                return _ended(result, attempts, Validity.CANDIDATE_FAILED, failure, reason)
             if failure is FailureClass.UNCLEAR:
-                if reran or _outran(job.request, result.failure_reason):
+                if reran or _outran(job.request, reason):
                     validity = Validity.CANDIDATE_FAILED if reran else Validity.MEASUREMENT_FAILED
-                    return self._final(job, result, attempts, _Ending(validity, failure, result.failure_reason))
+                    return _ended(result, attempts, validity, failure, reason)
                 reran = True
                 continue
-            if _retry_refused(result.failure_reason, attempts):
-                return self._final(
-                    job,
-                    result,
-                    attempts,
-                    _Ending(Validity.MEASUREMENT_FAILED, FailureClass.INFRA, result.failure_reason),
-                )
-            if _reason_name(result.failure_reason) not in _UNREPORTED_INFRA_REASONS:
-                await self._report(attempts[-1], result.failure_reason)
+            if _retry_refused(reason, attempts):
+                return _ended(result, attempts, Validity.MEASUREMENT_FAILED, FailureClass.INFRA, reason)
             if infra_retries >= self._max_infra_retries:
-                reason = f"{infra_retries + 1} attempts failed for infrastructure reasons: {result.failure_reason}"
-                return self._final(
-                    job, result, attempts, _Ending(Validity.MEASUREMENT_FAILED, FailureClass.INFRA, reason)
-                )
+                reason = f"{infra_retries + 1} attempts failed for infrastructure reasons: {reason}"
+                return _ended(result, attempts, Validity.MEASUREMENT_FAILED, FailureClass.INFRA, reason)
             infra_retries += 1
             await self._back_off(job.request, attempts)
+
+    async def _attempt(self, job: TestJob, attempts: list[Attempt]) -> TestResult:
+        """Run the next attempt of ``job`` away from the nodes its request and the ``attempts`` before it name, and
+        add it to ``attempts``; its result says ``same_node`` when a node to avoid carried it anyway."""
+        avoided = set(job.request.avoid_nodes) | set(_facts_nodes(attempts))
+        if attempts:
+            log.info(
+                "test %s: attempt %d starts after %s (%s)",
+                job.request.request_id,
+                len(attempts) + 1,
+                attempts[-1].failure_class.value if attempts[-1].failure_class else "a failure",
+                attempts[-1].failure_reason or "no reason given",
+            )
+        result = await self._executor.run(replace(job, attempt=len(attempts) + 1, avoid_nodes=tuple(sorted(avoided))))
+        sandbox = result.sandbox
+        if sandbox is not None and sandbox.node_name in avoided and not sandbox.same_node:
+            result = replace(result, sandbox=replace(sandbox, same_node=True))
+        attempts.append(
+            Attempt(
+                sandbox=result.sandbox,
+                failure_class=result.failure_class,
+                failure_reason=result.failure_reason,
+                started_at=result.started_at,
+                finished_at=result.finished_at,
+            )
+        )
+        return result
 
     async def _back_off(self, request: TestRequest, attempts: list[Attempt]) -> None:
         """Wait before the next infrastructure retry when the last attempt failed for a reason that is not its node's
         (:data:`WAITED_INFRA_REASONS`), the ``n``-th such wait of the request for the ``n``-th such failure; after any
         other failure the retry goes at once."""
-        waited = [a for a in attempts if _waited(a)]
-        if not waited or waited[-1] is not attempts[-1]:
+        if _infra_reason(attempts[-1]) not in WAITED_INFRA_REASONS:
             return
-        retry = len(waited)
+        retry = sum(_infra_reason(attempt) in WAITED_INFRA_REASONS for attempt in attempts)
         wait = self._backoff.before(retry, request)
         if wait > 0:
             log.info("test %s: infrastructure retry %d waits %.0f s first", request.request_id, retry, wait)
             await self._backoff.sleep(wait)
 
-    async def _succeeded(self, job: TestJob, result: TestResult, attempts: list[Attempt]) -> TestResult:
-        first = attempts[0]
-        if len(attempts) > 1 and first.failure_class is FailureClass.UNCLEAR:
-            reason = f"unclear failure did not reproduce on a rerun: {first.failure_reason or 'no reason given'}"
-            attempts[0] = replace(first, failure_class=FailureClass.INFRA, failure_reason=reason)
-            await self._report(attempts[0], reason)
-        return self._final(job, result, attempts, _Ending(result.validity, None, None))
 
-    async def _report(self, attempt: Attempt, reason: str | None) -> None:
-        if attempt.node:
-            await self._on_node_failure(attempt.node, reason or "infrastructure failure")
-
-    @staticmethod
-    def _final(job: TestJob, result: TestResult | None, attempts: list[Attempt], ending: _Ending) -> TestResult:
-        base = result or TestResult(request_id=job.request.request_id or "", validity=ending.validity)
-        return replace(
-            base,
-            validity=ending.validity,
-            failure_class=ending.failure,
-            failure_reason=ending.reason,
-            attempts=tuple(attempts),
-        )
+def _reproduced(attempts: list[Attempt]) -> list[Attempt]:
+    """``attempts`` of a request that succeeded, its first one re-labelled when it failed unclear: an infrastructure
+    failure of its node that did not reproduce on the rerun."""
+    first = attempts[0]
+    if len(attempts) > 1 and first.failure_class is FailureClass.UNCLEAR:
+        reason = f"unclear failure did not reproduce on a rerun: {first.failure_reason or 'no reason given'}"
+        attempts[0] = replace(first, failure_class=FailureClass.INFRA, failure_reason=reason)
+    return attempts

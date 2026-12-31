@@ -4,11 +4,10 @@
 """Shared value types and helpers for a grid run.
 
 A grid round of a session that froze a base launch (:func:`..suite.rounds.suite_route`) runs through
-:func:`run_grid_suite_round`: as a round of the held test it names (:class:`..suite.held_test.HeldPass`), or else on a
-server held as the point's ``server_lifecycle`` block says (:func:`..suite.rounds.point_server`). Either way the round
-is handed back the way the grid reads a finished benchmark process: a round a cancel stopped exits with the sentinel
-the grid reads as the run's own stop, any other failed step exits ``1``, and the grid records it under that step's
-error class (:func:`failed_step_class`).
+:func:`run_grid_suite_round`, on a server held as the point's ``server_lifecycle`` block says
+(:func:`..suite.rounds.point_server`). The round is handed back the way the grid reads a finished benchmark process: a
+round a cancel stopped exits with the sentinel the grid reads as the run's own stop, any other failed step exits ``1``,
+and the grid records it under that step's error class (:func:`failed_step_class`).
 """
 
 from __future__ import annotations
@@ -37,8 +36,6 @@ from inference_suite.contracts import FailedStep
 from ..workload.agentx_checkpoint import AgentxCheckpoint, read_checkpoint
 from ..failed_step import failed_step_error_class
 from ..round_stops import AGENTX_EARLY_STOP_RETURNCODE, STOPPED_BY_FAILED_STEP
-from ..subprocess_kill import sync_agentx_phase_wait
-from ..suite.held_test import HeldPass, HeldRound
 from ..suite.rounds import RUN_DIR_PREFIX, SuiteRound, SuiteRoute, point_server
 from ..suite.rounds import run_suite_round
 
@@ -47,8 +44,6 @@ log = logging.getLogger(__name__)
 
 #: The point YAML a grid variant's rounds run from, in the variant's slot beside the rounds' workspaces.
 VARIANT_CONFIG_FILE = "config.yaml"
-#: The directory of a variant's slot that its discarded warmup round runs in.
-WARMUP_ROUND_DIR = "warmup_round"
 _SLOT_PREFIX = "variant_"
 #: The index every slot name carries, as the slots of landed tests spell it.
 _SLOT_INDEX = "00"
@@ -68,13 +63,12 @@ def grid_run_dirs(output_root: Path) -> list[Path]:
     """Every inference_suite run_dir the rounds of ``run_grid`` calls left below ``output_root``, in no promised order.
 
     A round runs in a run_dir of its own below the directory it is given (``suite.rounds``), and ``run_grid`` gives it
-    a variant's slot, or for a discarded warmup pass a directory of the slot's; so the run_dirs are those directories'
-    ``suite_run_*`` children. A directory that cannot be listed holds none.
+    a variant's slot; so the run_dirs are the slots' ``suite_run_*`` children. A directory that cannot be listed holds
+    none.
     """
     found: list[Path] = []
     for slot in _subdirectories(output_root, f"{_SLOT_PREFIX}*"):
-        for parent in (slot / WARMUP_ROUND_DIR, slot):
-            found.extend(_subdirectories(parent, f"{RUN_DIR_PREFIX}*"))
+        found.extend(_subdirectories(slot, f"{RUN_DIR_PREFIX}*"))
     return found
 
 
@@ -94,7 +88,6 @@ def sync_benchmark_timeout(config_path: Path, timeout_sec: float) -> None:
         bench["server_lifecycle"]["server_ready_timeout_s"] = timeout_sec
     envs = bench.setdefault("envs", {})
     envs["PYTHONUNBUFFERED"] = "1"
-    sync_agentx_phase_wait(envs, timeout_sec)
     config_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
 
 
@@ -102,13 +95,10 @@ def sync_benchmark_timeout(config_path: Path, timeout_sec: float) -> None:
 class GridRound:
     """One benchmark round of a grid: the config and directories it runs with, and its stop gates.
 
-    ``held`` is the round of a held test this round runs as: the test then says how the round holds the server, which
-    seed its load draws and whether it evaluates, and ``server_already_ready``, ``warmup`` and ``boot_only`` say
-    nothing. Without it the round holds its server as its point's ``server_lifecycle`` block says:
-    ``server_already_ready`` is whether an earlier round left the round's server up, ``warmup`` whether the round is a
-    discarded one, and ``boot_only`` whether it only brings its server up for the rounds after it, which an
-    inference_suite round does without a load, and ``port`` is the port that server answers on, whatever the point
-    names. ``checkpoint`` stops an AgentX round that trails its reference at the checkpoint.
+    The round holds its server as its point's ``server_lifecycle`` block says: ``server_already_ready`` is whether an
+    earlier round left the round's server up, ``warmup`` whether the round is a discarded one, and ``boot_only``
+    whether it only brings its server up for the rounds after it, which an inference_suite round does without a load.
+    ``checkpoint`` stops an AgentX round that trails its reference at the checkpoint.
     """
 
     config_path: Path
@@ -118,8 +108,6 @@ class GridRound:
     warmup: bool = False
     boot_only: bool = False
     checkpoint: AgentxCheckpoint | None = None
-    held: HeldPass | None = None
-    port: int | None = None
 
 
 _FAILED_RETURNCODE = 1
@@ -147,10 +135,7 @@ def run_grid_suite_round(
         SuiteRoundRefused: When the round is refused before it runs.
     """
     sync_benchmark_timeout(round_.config_path, round_.timeout_sec)
-    if round_.held is None:
-        ran = _run_on_point_server(route, round_, env_drop)
-    else:
-        ran = round_.held.run(route, _held_round(round_, env_drop))
+    ran = _run_on_point_server(route, round_, env_drop)
     report, run_dir = ran.report, ran.layout.root
     if report.failed_step is None:
         return SuiteRoundExit(0, run_dir)
@@ -159,16 +144,6 @@ def run_grid_suite_round(
         return SuiteRoundExit(AGENTX_EARLY_STOP_RETURNCODE, run_dir, detail)
     stopped = STOPPED_BY_FAILED_STEP.get(report.failed_step)
     return SuiteRoundExit(_FAILED_RETURNCODE if stopped is None else stopped.returncode, run_dir, detail)
-
-
-def _held_round(round_: GridRound, env_drop: frozenset[str]) -> HeldRound:
-    """What ``round_`` says to the held test it runs on; the test's owner stops the server."""
-    return HeldRound(
-        config_path=round_.config_path,
-        round_dir=round_.output_dir,
-        env_drop=env_drop,
-        checkpoint=round_.checkpoint,
-    )
 
 
 def _run_on_point_server(route: SuiteRoute, round_: GridRound, env_drop: frozenset[str]) -> RoundResult:
@@ -182,7 +157,6 @@ def _run_on_point_server(route: SuiteRoute, round_: GridRound, env_drop: frozens
         boot_only=round_.boot_only,
         env_drop=env_drop,
         checkpoint=round_.checkpoint,
-        port=round_.port,
     )
     try:
         return run_suite_round(route, request)
@@ -219,45 +193,17 @@ class VariantResult:
 
     name: str
     status: str
-    valid_measurement: bool | None = None
-    diagnostic_only: bool | None = None
-    workload_identity: str | None = None
     output_throughput: float | None = None
-    request_throughput: float | None = None
-    total_token_throughput: float | None = None
-    completed_requests: int | None = None
-    duration_seconds: float | None = None
-    ttft_mean_ms: float | None = None
-    e2el_mean_ms: float | None = None
-    gpu_power_avg_w: float | None = None
-    gpu_power_by_gpu_w: dict[str, float] | None = None
-    tpot_mean_ms: float | None = None
-    input_throughput: float | None = None
-    tpot_p90_ms: float | None = None
-    intvty_p90: float | None = None
-    intvty_p50: float | None = None
-    intvty_p50_checkpoint: float | None = None
-    request_error_rate: float | None = None
     workspace: str | None = None
-    report_path: str | None = None
-    raw_result_path: str | None = None
-    reported_success: bool | None = None
     returncode: int | None = None
     nonfatal_warnings: list[str] = field(default_factory=list)
     error: str | None = None
     # Short failure-classification tag; empty for successes.
     error_class: str = ""
     note: str = ""
-    # Wall-clock seconds the round consumed.
-    runtime_sec: float | None = None
     server_log_path: str | None = None
     launch_evidence: dict[str, Any] = field(default_factory=dict)
     launch_evidence_path: str | None = None
-    # Hard cap this run was held to, published by whoever granted it; None when no run was granted one.
-    # Readers report this number rather than deriving their own, which would describe a different run.
-    granted_cap_sec: float | None = None
-    # Last, so callers that pass the earlier fields by position keep their bindings.
-    tpot_p50_ms: float | None = None
 
 
 class RoundError(NamedTuple):

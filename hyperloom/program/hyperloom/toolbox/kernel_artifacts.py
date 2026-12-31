@@ -84,17 +84,11 @@ def mint_kernel_artifact(
     """
 
     if not data:
-        raise RequestRejected("a kernel table is empty", RejectionCode.KERNEL_ARTIFACT_INVALID)
+        raise _invalid("a kernel table is empty")
     if len(data) > MAX_ATTACHMENT_BYTES:
-        raise RequestRejected(
-            f"a kernel table is {len(data)} bytes, the cap is {MAX_ATTACHMENT_BYTES}",
-            RejectionCode.KERNEL_ARTIFACT_INVALID,
-        )
+        raise _invalid(f"a kernel table is {len(data)} bytes, the cap is {MAX_ATTACHMENT_BYTES}")
     if not TARGET_PATTERN.fullmatch(target):
-        raise RequestRejected(
-            f"a kernel target must match {TARGET_PATTERN.pattern}, got {target!r}",
-            RejectionCode.KERNEL_ARTIFACT_INVALID,
-        )
+        raise _invalid(f"a kernel target must match {TARGET_PATTERN.pattern}, got {target!r}")
     sha256 = hashlib.sha256(data).hexdigest()
     ref = f"{KERNEL_ROOT}/{kind.value}/{target}/{sha256}{TABLE_EXTENSION}"
     load: dict[str, object] = {"via": LOAD_VIA_ENV_FILE, "env": env}
@@ -105,10 +99,14 @@ def mint_kernel_artifact(
         kernel_load_env(artifact)
         kernel_rows_only(artifact)
     except RecipeError as exc:
-        raise RequestRejected(str(exc), RejectionCode.KERNEL_ARTIFACT_INVALID) from None
+        raise _invalid(str(exc)) from None
     if rows_only:
         _check_rows(data)
     return artifact
+
+
+def _invalid(reason: str) -> RequestRejected:
+    return RequestRejected(reason, RejectionCode.KERNEL_ARTIFACT_INVALID)
 
 
 def _check_rows(data: bytes) -> None:
@@ -117,11 +115,9 @@ def _check_rows(data: bytes) -> None:
     try:
         records = [record for record in csv.reader(io.StringIO(data.decode())) if record]
     except (UnicodeDecodeError, csv.Error) as exc:
-        raise RequestRejected(f"the rows are not a CSV: {exc}", RejectionCode.KERNEL_ARTIFACT_INVALID) from None
+        raise _invalid(f"the rows are not a CSV: {exc}") from None
     if len(records) < 2:
-        raise RequestRejected(
-            "rows_only needs the header line and at least one row of tuned rows", RejectionCode.KERNEL_ARTIFACT_INVALID
-        )
+        raise _invalid("rows_only needs the header line and at least one row of tuned rows")
 
 
 class KernelVariables:

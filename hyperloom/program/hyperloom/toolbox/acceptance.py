@@ -16,35 +16,34 @@ measurement (``hyperloom.measure``) through the one :class:`MeasurementPlanner` 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
 from typing import Protocol
 
-from hyperloom.contracts.toolbox import RejectionCode
-from hyperloom.common.outside_facts import TUNABLEOP_ENABLED_ENV, TUNABLEOP_TABLE_ENV, TUNABLEOP_TUNING_ENV
-from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
-from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, RecipeError, apply, diff
-from hyperloom.common.outside_facts import AITER_META_WHEEL_DIR
 from hyperloom.common.benchmark_config import read_benchmark_point
 from hyperloom.common.env_safety import launch_settings_naming_path_under
+from hyperloom.common.outside_facts import AITER_META_WHEEL_DIR
+from hyperloom.common.outside_facts import TUNABLEOP_ENABLED_ENV, TUNABLEOP_TABLE_ENV, TUNABLEOP_TUNING_ENV
+from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
+from hyperloom.contracts.measurement import Purpose, TestKind, TestRequest
+from hyperloom.contracts.recipe import LaunchConfig, Recipe, RecipeDelta, RecipeError, apply, diff
+from hyperloom.contracts.repo import ExperimentRepo
+from hyperloom.contracts.toolbox import RejectionCode, RequestRejected, WorkloadKind
+from hyperloom.frameworks.traits import framework_traits
 from hyperloom.launch.frozen_base import ServerBase
 from hyperloom.measure.compile import BaseImageMismatchError, CompiledEnvironment
 from hyperloom.measure.eval_context import EvalContextError
-from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.fake_gain import (
     GoldenLookup,
     harness_flag_refusal,
-    launch_golden_acceptance_refusal,
     launch_context_copy_refusal,
+    launch_golden_acceptance_refusal,
     pinned_speculative_refusal,
 )
+from hyperloom.measure.points import AcceptedMeasurement
 from hyperloom.measure.surface import SurfaceViolation
-from hyperloom.contracts.blackboard.vocab import INTEGRATION_BRANCH
-from hyperloom.contracts.repo import ExperimentRepo
-from hyperloom.contracts.toolbox import RequestRejected, WorkloadKind
-from hyperloom.frameworks.traits import framework_traits
 from hyperloom.rulegate.rules import retracts
 from hyperloom.toolbox.agentx_checkpoint import CheckpointReferences
 from hyperloom.toolbox.quality_reference import QualityReferenceMissing
@@ -79,15 +78,6 @@ _ACCURACY_PURPOSES = (Purpose.BASELINE, Purpose.EXPLORE, Purpose.CONFIRM, Purpos
 def backend_kind(kind: TestKind) -> str:
     """The kind a measurement backend is called with: a sweep is a test over several points."""
     return TestKind.TEST.value if kind is TestKind.SWEEP else kind.value
-
-
-def check_kind(request: TestRequest, supported: Collection[str] | None) -> None:
-    """Refuse a request whose kind the backend does not run, before anything is queued; ``None`` accepts every kind."""
-    if supported is not None and backend_kind(request.kind) not in supported:
-        raise RequestRejected(
-            f"this toolbox's backend runs kinds {sorted(supported)}, not {request.kind.value!r}",
-            RejectionCode.UNSUPPORTED_KIND,
-        )
 
 
 def _check_unmeasured(request: TestRequest) -> None:
@@ -273,7 +263,17 @@ def _check_upstream_label(parent: Recipe, request: TestRequest) -> None:
             )
 
 
-def _no_live_profile(request: TestRequest, recipe_digest: str) -> str | None:
+def _check_delta(recipe: Recipe, request: TestRequest) -> Recipe:
+    """The candidate recipe: ``recipe``, the parent's, with the request's delta applied; refused when it does not fit."""
+    try:
+        return apply(recipe, request.delta)
+    except RecipeError as error:
+        raise RequestRejected(
+            f"the delta does not fit the parent recipe: {error}", RejectionCode.DELTA_NOT_APPLICABLE
+        ) from error
+
+
+def _no_live_profile(recipe_digest: str) -> str | None:
     return None
 
 
@@ -298,8 +298,6 @@ class AcceptanceSetup:
     ``workload_kind`` is the campaign's workload (default InferenceX): in an InferenceX
     campaign every ``explore`` and ``confirm`` request is accepted with ``accuracy=True``; AgentX leaves requests as
     submitted. A recipe on an image other than ``active_image_digest`` is refused; ``None`` skips the check.
-    ``supported_kinds`` are the kinds the backend runs (a sweep counts as ``test``); any other kind is refused at
-    acceptance as ``unsupported_kind``, and ``None`` accepts every kind.
 
     ``explore_accuracy`` off leaves the accuracy evaluation (GSM8K) out of a plain ``explore`` test (one that is not a
     retraction, ``rulegate.rules.retracts``), whose accepted request then records ``accuracy=False``: the check was
@@ -332,7 +330,6 @@ class AcceptanceSetup:
     planner: MeasurementPlanner
     active_image_digest: str | None
     workload_kind: WorkloadKind = WorkloadKind.INFERENCEX
-    supported_kinds: Collection[str] | None = None
     explore_accuracy: bool = True
     aiter_builds_missing: str | None = None
     checkpoint: CheckpointReferences | None = None
@@ -352,28 +349,23 @@ class Prepared:
 
 
 class Acceptance:
+    """The checks of one toolbox, run on each request against ``setup``.
+
+    ``is_accepted`` answers whether a request id names a request the toolbox accepted. ``live_profile`` answers, for
+    the digest of the recipe a PROFILE request measures, the id of a profile of the same recipe that is queued, running
+    or measured, or ``None``; the toolbox reads both from its submit log.
+    """
+
     def __init__(
         self,
         setup: AcceptanceSetup,
         *,
         is_accepted: Callable[[str], bool],
-        live_profile: Callable[[TestRequest, str], str | None] = _no_live_profile,
+        live_profile: Callable[[str], str | None] = _no_live_profile,
     ) -> None:
-        """``live_profile`` answers, for a PROFILE request and the digest of the recipe it measures, the id of a profile
-        of the same recipe that is queued, running or measured, or ``None``; the toolbox reads it from its submit log."""
-        self._repo = setup.repo
-        self._planner = setup.planner
-        self._image = setup.active_image_digest
+        self._setup = setup
         self._is_accepted = is_accepted
         self._live_profile = live_profile
-        self._workload = setup.workload_kind
-        self._explore_accuracy = setup.explore_accuracy
-        self._aiter_builds_missing = setup.aiter_builds_missing
-        self._checkpoint = setup.checkpoint
-        self._golden = setup.golden
-        self._source_changes = setup.source_changes
-        self._session_dir = setup.session_dir
-        self._served_base = setup.served_base
         self._root: tuple[str, LaunchConfig] | None = None
 
     def with_required_accuracy(self, request: TestRequest) -> TestRequest:
@@ -385,16 +377,18 @@ class Acceptance:
         request records it) rather than refusing. AgentX campaigns and every other purpose are unchanged.
         """
 
-        if self._workload is WorkloadKind.AGENTX or request.purpose not in _ACCURACY_PURPOSES:
+        workload = self._setup.workload_kind
+        if workload is WorkloadKind.AGENTX or request.purpose not in _ACCURACY_PURPOSES:
             return request
         plain_explore = request.purpose is Purpose.EXPLORE and not retracts(request)
-        exempt = plain_explore and not self._explore_accuracy and request.kind is not TestKind.ACCURACY
-        wanted = self._workload is WorkloadKind.SCRIPTABLE or not exempt
+        exempt = plain_explore and not self._setup.explore_accuracy and request.kind is not TestKind.ACCURACY
+        wanted = workload is WorkloadKind.SCRIPTABLE or not exempt
         return request if request.accuracy == wanted else replace(request, accuracy=wanted)
 
     async def prepare(self, request: TestRequest, *, replay: bool = False) -> Prepared:
         """Run the checks; ``replay`` re-prepares an already accepted request after a restart (it has its id)."""
 
+        setup = self._setup
         if not replay and request.request_id:
             raise RequestRejected("request_id is assigned by the toolbox; submit the request without one")
         _check_unmeasured(request)
@@ -408,9 +402,9 @@ class Acceptance:
         if not replay:  # a request an earlier toolbox accepted is not withdrawn by a later rule
             await self._check_parent_is_head(request)
             _check_upstream_label(recipe, request)
-        candidate = self._check_delta(recipe, request)
-        if not self._source_changes:
-            _check_launch_config_only(recipe, candidate, self._session_dir)
+        candidate = _check_delta(recipe, request)
+        if not setup.source_changes:
+            _check_launch_config_only(recipe, candidate, setup.session_dir)
         digest = candidate.digest()
         if not replay:
             self._check_profile_exists(request, digest)
@@ -423,16 +417,17 @@ class Acceptance:
             _check_launch_flags(candidate)
         planned = self._plan(recipe, request)
         if not replay:
-            _check_aiter_sources(planned, self._aiter_builds_missing)
+            _check_aiter_sources(planned, setup.aiter_builds_missing)
             _check_ranks(planned)
         return Prepared(await self._with_checkpoint(planned, request), digest)
 
     async def _with_checkpoint(self, accepted: object, request: TestRequest) -> object:
         """``accepted`` with the AgentX checkpoint its measured round is held to, when it is judged and ``accepted`` can
         carry it."""
-        if self._checkpoint is None or not isinstance(accepted, AcceptedMeasurement):
+        checkpoint = self._setup.checkpoint
+        if checkpoint is None or not isinstance(accepted, AcceptedMeasurement):
             return accepted
-        plan = await self._checkpoint.plan(request)
+        plan = await checkpoint.plan(request)
         return accepted if plan is None else replace(accepted, checkpoint=plan)
 
     def _check_profile_exists(self, request: TestRequest, recipe_digest: str) -> None:
@@ -447,7 +442,7 @@ class Acceptance:
 
         if request.kind is not TestKind.PROFILE:
             return
-        existing = self._live_profile(request, recipe_digest)
+        existing = self._live_profile(recipe_digest)
         if existing is not None:
             raise RequestRejected(
                 f"the recipe of commit {request.parent_commit} already has a profile, request {existing}, queued, "
@@ -461,14 +456,14 @@ class Acceptance:
         keeps the last of a flag the root gives twice, as a candidate's launch does); read once, since a repository
         takes one root."""
         if self._root is None:
-            commit = await self._repo.root()
-            root = await self._repo.read_recipe(commit)
+            commit = await self._setup.repo.root()
+            root = await self._setup.repo.read_recipe(commit)
             self._root = commit, apply(root, RecipeDelta()).launch
         return self._root
 
     async def _read_parent(self, request: TestRequest) -> Recipe:
         try:
-            return await self._repo.read_recipe(request.parent_commit)
+            return await self._setup.repo.read_recipe(request.parent_commit)
         except KeyError:
             raise RequestRejected(
                 f"parent commit {request.parent_commit!r} is not in the experiment repository",
@@ -488,7 +483,7 @@ class Acceptance:
         if request.purpose is not Purpose.EXPLORE or request.branch == INTEGRATION_BRANCH:
             return
         try:
-            head = await self._repo.head(request.branch)
+            head = await self._setup.repo.head(request.branch)
         except KeyError:
             return
         if request.parent_commit != head:
@@ -503,20 +498,12 @@ class Acceptance:
         """Refuse a recipe on another base image. Only the base image is compared, as the compile does
         (:func:`~hyperloom.measure.compile.check_base_image`): a ``runtime_snapshot`` names no image to compare, and the
         compile refuses one beside native stacks (``RuntimeSourcesConflict``, ``delta_not_applicable``)."""
-        if self._image is not None and recipe.base_image_digest != self._image:
+        image = self._setup.active_image_digest
+        if image is not None and recipe.base_image_digest != image:
             raise RequestRejected(
-                f"recipe base image {recipe.base_image_digest} is not the active framework image {self._image}",
+                f"recipe base image {recipe.base_image_digest} is not the active framework image {image}",
                 RejectionCode.BASE_IMAGE_MISMATCH,
             )
-
-    @staticmethod
-    def _check_delta(recipe: Recipe, request: TestRequest) -> Recipe:
-        try:
-            return apply(recipe, request.delta)
-        except RecipeError as error:
-            raise RequestRejected(
-                f"the delta does not fit the parent recipe: {error}", RejectionCode.DELTA_NOT_APPLICABLE
-            ) from error
 
     def _check_fake_gain(self, parent: Recipe, candidate: Recipe) -> None:
         """Refuse a candidate whose gain main refuses as fake: its launch is compared with its parent's.
@@ -528,9 +515,9 @@ class Acceptance:
         """
         refusals = (
             (pinned_speculative_refusal, RejectionCode.SPECULATIVE_DECODING_PINNED),
-            (partial(harness_flag_refusal, self._served_base), RejectionCode.HARNESS_FLAG_CHANGED),
+            (partial(harness_flag_refusal, self._setup.served_base), RejectionCode.HARNESS_FLAG_CHANGED),
         )
-        if self._workload is WorkloadKind.INFERENCEX:
+        if self._setup.workload_kind is WorkloadKind.INFERENCEX:
             refusals = ((launch_context_copy_refusal, RejectionCode.SPECULATIVE_CONTEXT_COPY_ON_SYNTHETIC), *refusals)
         for refusal, code in refusals:
             reason = refusal(parent.launch, candidate.launch)
@@ -542,17 +529,16 @@ class Acceptance:
 
         The lookup runs the staged InferenceX interpreter, so it runs off the event loop.
         """
-        if self._golden is None:
+        golden = self._setup.golden
+        if golden is None:
             return
-        reason = await asyncio.to_thread(
-            launch_golden_acceptance_refusal, parent.launch, candidate.launch, self._golden
-        )
+        reason = await asyncio.to_thread(launch_golden_acceptance_refusal, parent.launch, candidate.launch, golden)
         if reason:
             raise RequestRejected(reason, RejectionCode.SPECULATIVE_ACCEPTANCE_NOT_GOLDEN_ON_SYNTHETIC)
 
     def _plan(self, recipe: Recipe, request: TestRequest) -> object:
         try:
-            return self._planner.plan(request, recipe)
+            return self._setup.planner.plan(request, recipe)
         except SurfaceViolation as error:
             raise RequestRejected(
                 f"measurement surface differs from the canonical one: {error}", RejectionCode.SURFACE_MISMATCH

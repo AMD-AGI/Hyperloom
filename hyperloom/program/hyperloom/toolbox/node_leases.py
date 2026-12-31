@@ -26,11 +26,10 @@ from types import MappingProxyType
 from typing import Any
 
 from hyperloom.common.path_segment import fs_safe_id
-from hyperloom.contracts.blackboard.records import LeaseStart
 from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, RejectionCode, RequestRejected
 from hyperloom.sandbox.launch_line import TEMPLATE
 from hyperloom.sandbox.socket import SandboxUnavailable
-from hyperloom.toolbox.lease_ledger import LeaseLedger
+from hyperloom.toolbox.lease_ledger import LeaseLedger, lease_start
 from hyperloom.toolbox.node_cards import NodeCards
 
 __all__ = ["NodeBranchLease", "NodeLeases", "lease_of", "lease_record"]
@@ -106,16 +105,7 @@ class NodeLeases:
                 lease_id, holder, gpu_ids, directory, MappingProxyType({}), self._measurement_cards(), node=node
             )
             self._granted[lease_id] = lease
-        start = LeaseStart(
-            lease_id=lease_id,
-            holder=holder,
-            branch_id=charge.branch,
-            kind=charge.kind,
-            cards=cards,
-            started_at=self.ledger.clock(),
-            tool=charge.tool,
-            sandbox_id=f"{TEMPLATE}:{node}",
-        )
+        start = lease_start(lease, charge, self.ledger.clock(), f"{TEMPLATE}:{node}")
         try:
             directory.mkdir(parents=True)
             await self.ledger.started(start)

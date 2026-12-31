@@ -121,6 +121,23 @@ def test_a_patch_to_a_source_of_a_launch_gets_a_key_of_its_own_and_adds_only_und
     assert _SeeingGrid.seen[-1]["found"] == {FLYDSL_LAUNCH: "file"}
 
 
+@pytest.mark.parametrize(("package", "path"), [COVERED[0], COVERED[1]], ids=["flydsl", "aiter"])
+def test_without_the_cache_variable_a_test_that_patches_a_source_of_a_launch_compiles_the_launch_itself(
+    rig, package, path
+) -> None:
+    """With no cache configured the runner names no directory for FlyDSL and seeds nothing from the store: the launch
+    the baseline compiled from the image's sources stays in the store, and the patched test's server compiles its own."""
+    baseline, _, base_run = rig.run("base", _arm(rig))
+    rig.publish(base_run, baseline)
+
+    patched, _, run = rig.run("patched", _arm(rig, roots=_patch(rig, package, path)), cache=False)
+
+    assert _SeeingGrid.seen[-1] == {"where": None, "found": {}}, "the baseline's launch is not given to it"
+    assert VARIABLE not in rig.grid.configs[0]["benchmark"]["envs"]
+    assert COLD_LINE in (run / "out" / "files" / "variant_0" / "server.log").read_text(encoding="utf-8")
+    assert patched.jit_cache is None
+
+
 def test_a_patch_elsewhere_is_given_the_baselines_launches_and_adds_none(rig) -> None:
     baseline, _, base_run = rig.run("base", _arm(rig))
     rig.publish(base_run, baseline)
@@ -207,7 +224,7 @@ def _key_of_points(rig: Rig, run: Path, second: dict) -> str:
         points[-1].write_text(yaml.safe_dump(point), encoding="utf-8")
     environ = {**rig.base_environ, JIT_CACHE_ENV: str(rig.store.root)}
     around = Surroundings(environ, run / "jit", run / "staging", lambda blob: b"", [])
-    session = runner_jit.build_session(spec, points, None, None, around)
+    session = runner_jit.jit_setup(spec, points, None, None, around).session
     assert session is not None
     return next(kind.key for kind in session.report(scan_builds([])).kinds if kind.kind == "flydsl")
 

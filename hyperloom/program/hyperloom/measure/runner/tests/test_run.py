@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""The runner's main flow with the measurement backend, the tool checkouts and the GPU queries stubbed."""
+"""The runner's main flow with the measurement backend and the GPU queries stubbed."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ from hyperloom.common.image_names import IMAGE_DIGEST_VAR
 from hyperloom.measure.points import default_canonical, generate_points
 from hyperloom.measure.runner import datasets_cache
 from hyperloom.measure.runner import run as runner
+from hyperloom.measure.runner.jit import JitSetup
 from hyperloom.measure.returncodes import SERVER_BOOT_TIMEOUT_RC
 from hyperloom.measure.runner.hardware import EccCounts, GpuFacts, check_settings
 from hyperloom.measure.runner.tests.test_hardware import answering, node_amd_smi
@@ -55,10 +56,12 @@ from hyperloom.rounds.workload.workload_envs import (
     WorkloadShape,
 )
 from hyperloom.tests.session_fixtures import MI325X_CARD, MI355X_CARD
-from inference_suite import staging_key
+from inference_suite import inferencex_root, staging_key
 from inference_suite.telemetry.kv_poll import server_metrics_exports
 
 SHEET_IMAGE = spec_document()["image"]["digest"]
+#: The InferenceX of the staging the ``env`` fixture lays in its runner cache, relative to the test's directory.
+STAGED_INFERENCEX = inferencex_root(Path("runner-cache") / "inference-suite" / staging_key())
 POINT = {"benchmark": {"model": "/m", "framework": "sglang", "envs": {"TP": 1, "CONC": 4, "RUN_EVAL": "false"}}}
 
 
@@ -115,7 +118,6 @@ def env(tmp_path, key, monkeypatch):
         IMAGE_DIGEST_VAR: SHEET_IMAGE,
         CACHE_ENV: str(stage_into(tmp_path / "runner-cache").parents[1]),
     }
-    monkeypatch.setattr(runner, "ensure_inferencex", lambda commit, cache, store: tmp_path / "ix")
     # this interpreter's identity of the published staging; lm-eval is not installed in CI
     monkeypatch.setattr(runner_tools, "normalised_manifest", lambda tool_cache: STAGING)
     # a machine that answers every question: the sheet's card, no errors, nothing resident
@@ -359,9 +361,9 @@ def test_the_call_is_built_from_the_sheet_and_the_environment_is_the_sandboxes(t
     assert call.task_id == REQUEST_ID and call.prep == "grid" and call.kind == "test" and not call.accuracy
     assert call.rounds.warmup_rounds == 1
     assert call.unset_envs == ("STALE_PIN",) and dict(call.env_overrides) == {"AITER_LOG_LEVEL": "WARNING"}
-    assert call.session_facts.inferencex_path == str(tmp_path / "ix")
+    assert call.session_facts.inferencex_path == str(tmp_path / STAGED_INFERENCEX)
     rewritten = yaml.safe_load(call.points[0].read_text())["benchmark"]
-    assert rewritten["inferencex_path"] == str(tmp_path / "ix")
+    assert rewritten["inferencex_path"] == str(tmp_path / STAGED_INFERENCEX)
     assert rewritten["envs"]["ROCR_VISIBLE_DEVICES"] == "0"
     assert env["NCCL_IB_SL"] == "3" and "MASTER_ADDR" not in env and "PET_RANK" not in env
     assert "HYPERLOOM_SIGNING_KEY_FILE" not in env
@@ -1004,7 +1006,7 @@ def _surface_config(tmp_path, **envs) -> dict:
     model = tmp_path / "model"
     model.mkdir(exist_ok=True)
     (model / "config.json").write_text('{"hidden": 1}')
-    scripts = tmp_path / "ix" / "benchmarks"
+    scripts = tmp_path / STAGED_INFERENCEX / "benchmarks"
     scripts.mkdir(parents=True, exist_ok=True)
     (scripts / "run.sh").write_text("run --isl $ISL\n")
     values = {"TP": 1, "CONC": 4, "RUN_EVAL": "false", "ISL": 1024, "OSL": 1024, **envs}
@@ -1038,7 +1040,7 @@ def _rewrite(path_in_tmp: str, text: str):
     [
         lambda tmp_path, config: _surface_config(tmp_path, ISL=2048),
         lambda tmp_path, config: _surface_config(tmp_path, HYPERLOOM_EVAL_LIMIT=5),
-        _rewrite("ix/benchmarks/run.sh", "run --other\n"),
+        _rewrite(str(STAGED_INFERENCEX / "benchmarks" / "run.sh"), "run --other\n"),
         _rewrite("model/config.json", '{"hidden": 2}'),
     ],
     ids=["workload", "evaluation", "benchmark_script_content", "model_file"],
@@ -1116,7 +1118,7 @@ def test_the_runner_tells_the_rounds_verdict_whether_its_farm_changed_the_framew
     farm = Farm(site=tmp_path / "farm" / "site", packages=("sglang",)) if laid else None
     call = TestCall(points=(), output_dir=tmp_path, timeout_sec=1, cwd=str(tmp_path), task_id="t")
 
-    assert runner._own_directories(context, call, None, farm, None).framework_changed is laid
+    assert runner._own_directories(context, call, JitSetup(None, None), farm).framework_changed is laid
 
 
 def test_the_runner_tells_the_rounds_verdict_which_python_files_its_farm_laid(tmp_path, monkeypatch):
@@ -1138,7 +1140,7 @@ def test_the_runner_tells_the_rounds_verdict_which_python_files_its_farm_laid(tm
     farm = Farm(site=tmp_path / "farm" / "site", packages=("sglang",), roots=(root,))
     call = TestCall(points=(), output_dir=tmp_path, timeout_sec=1, cwd=str(tmp_path), task_id="t")
 
-    laid = runner._own_directories(context, call, None, farm, None)
+    laid = runner._own_directories(context, call, JitSetup(None, None), farm)
 
     assert laid.patched_sources == {"sglang/srt/layers/rotary_embedding.py"}
 

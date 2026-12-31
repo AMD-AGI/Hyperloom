@@ -54,12 +54,11 @@ from hyperloom.toolbox.native_builds import (
     BUILD_SOURCES_ENV,
     HIPBLASLT_KERNELS_ENV,
     ROCBLAS_KERNELS_ENV,
-    compiled_needs,
+    StoreBuildDriver,
     native_builds,
 )
 from hyperloom.toolbox.pending_builds import BuildEnd, BuildHooks, PendingBuilds
 from hyperloom.toolbox.planner import HostedPlanner
-from hyperloom.toolbox.store_builds import StoreBuildDriver
 from hyperloom_common.rocm import ROCM_ROOT_VARIABLES
 from hyperloom.toolbox.tests import native_support as fake
 from hyperloom.toolbox.tests import vllm_support as vllm
@@ -117,7 +116,7 @@ class Rig:
         site = NativeSite(machine, {kit.COMPONENT: recipe}, self.tmp / "sources", self.image.site)
         self.planner = NativePlanner(site, self.blobs, {kit.COMPONENT: kit.LAYOUT})
         runner = IsolatedBuilds(self.planner, self.blobs, self._isolation, {kit.COMPONENT: kit.FACTORY})
-        self.driver = StoreBuildDriver(self.store, Signer(self._key), {kit.COMPONENT: recipe}, compiled_needs, runner)
+        self.driver = StoreBuildDriver(self.store, Signer(self._key), {kit.COMPONENT: recipe}, runner)
         self.compiler = EnvironmentCompiler(
             self.blobs, IMAGE, lambda layout: self.image.package(), {kit.COMPONENT: kit.LAYOUT}, self.planner
         )
@@ -538,7 +537,7 @@ def test_a_configured_store_gives_the_driver_the_plan_and_the_runners_the_store(
     assert site.machine.image_digest == IMAGE and site.machine.builder_image_digest == IMAGE
     assert set(site.recipes) == {"sgl_kernel", "vllm", "llamacpp"}, "every recipe"
     planner = HostedPlanner(EnvironmentCompiler(LocalBlobStore(tmp_path / "blobs"), IMAGE), None, tmp_path)  # type: ignore[arg-type]
-    compiler = planner.with_native(native.session.planner, native.session.modules)._compiler.compiler
+    compiler = planner.with_native(native.session.planner, native.session.modules).compiler
     assert compiler.native is native.session.planner, "acceptance plans with the session's planner"
     assert isinstance(compiler.modules, AiterModules), "aiter's modules build on CPU"
 

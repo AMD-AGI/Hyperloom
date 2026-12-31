@@ -6,11 +6,14 @@ recipes; llama.cpp built from its pinned checkout with a torch-free preflight.""
 
 from __future__ import annotations
 
+import os
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from hyperloom.build_runtime import isolation
 from hyperloom.measure.runner.native import recipes
 from hyperloom.measure.runner.native.recipes import (
     NATIVE_BUILD_REFUSE,
@@ -21,6 +24,7 @@ from hyperloom.measure.runner.native.recipes import (
     sgl_kernel_recipe,
     vllm_recipe,
 )
+from hyperloom.measure.runner.native.tests import _native as native_bench
 from hyperloom.build_runtime.build_actions import BuildResult
 from hyperloom.build_runtime.targeted_build import SglKernelBuild, VllmBuild
 
@@ -159,6 +163,16 @@ def test_every_factory_makes_its_components_recipe() -> None:
     assert {component: recipe.component for component, recipe in made.items()} == {c: c for c in made}
 
 
+def test_a_components_recipe_is_the_one_its_factory_makes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stand-in recipe reaches the session and the build child alike by pointing the component's factory at it."""
+    monkeypatch.setitem(RECIPE_FACTORIES, "llamacpp", f"{native_bench.__name__}:{native_bench.stepped_recipe.__name__}")
+
+    made = native_recipes(("-DX=1",), (Path("/dep"),))
+
+    assert made["llamacpp"] == replace(native_bench.stepped_recipe(), configure_args=("-DX=1",), reads=(Path("/dep"),))
+    assert made["vllm"] == vllm_recipe()
+
+
 def test_the_llamacpp_build_is_position_independent() -> None:
     configure = llamacpp_recipe().commands("python3", "gfx1201", "c" * 40)[0]
 
@@ -178,6 +192,40 @@ def test_the_operators_cmake_arguments_end_the_llamacpp_configure_step_and_are_p
     assert argued.build_version(ref).startswith(f"llamacpp/3+{ref} ")
     assert argued.build_version(ref) == replace(argued, reads=()).build_version(ref)
     assert made["vllm"] == vllm_recipe()
+
+
+@pytest.mark.parametrize("free_gb", [11, 9], ids=["enough-disk", "too-little-disk"])
+def test_the_llamacpp_preflight_needs_ten_gb_and_records_cmake_ninja_and_the_rocm_roots_clang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, free_gb: int
+) -> None:
+    tools, rocm = tmp_path / "bin", tmp_path / "rocm"
+    (rocm / "llvm" / "bin").mkdir(parents=True)
+    tools.mkdir()
+    for path, version in (
+        (tools / "cmake", "cmake version 3.28.3"),
+        (tools / "ninja", "1.11.1"),
+        (rocm / "llvm" / "bin" / "clang++", "AMD clang version 19.0.0git"),
+    ):
+        path.write_text(f'#!/bin/sh\necho "{version}"\n')
+        path.chmod(0o755)
+    for name in ("ROCM_HOME", "CUDA_HOME", "HIP_PATH"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ROCM_PATH", str(rocm))
+    monkeypatch.setenv("PATH", f"{tools}{os.pathsep}{os.environ['PATH']}")
+    usage = shutil.disk_usage(tmp_path)
+    monkeypatch.setattr(isolation, "DISK_MIN_GB", 0.0)
+    monkeypatch.setattr(isolation.shutil, "disk_usage", lambda path: usage._replace(free=free_gb * 1024**3))
+
+    checked = llamacpp_recipe().preflight(tmp_path / "scratch", "gfx1100")
+
+    if free_gb == 11:
+        assert (checked.problem, dict(checked.toolchain)) == (
+            None,
+            {"cmake": "cmake version 3.28.3", "ninja": "1.11.1", "hip_clang": "AMD clang version 19.0.0git"},
+        )
+    else:
+        assert checked.problem is not None and checked.problem.startswith("preflight_disk: insufficient disk")
+        assert checked.toolchain == {}
 
 
 def test_the_llamacpp_compile_is_given_the_rocm_root_and_its_clang(

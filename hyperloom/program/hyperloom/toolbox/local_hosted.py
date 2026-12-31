@@ -50,7 +50,6 @@ from hyperloom.measure.hosted import FILES_ROOT, HostedConfig, HostedMeasurement
 from hyperloom.measure.hosted_log import STATE_FINISHED
 from hyperloom.measure.hosted_spec import SpecContext
 from hyperloom.measure.live_log import last_output_below
-from hyperloom.measure.local import SUPPORTED_KINDS
 from hyperloom.measure.framework.base import (
     SESSION_SNAPSHOT_DIR,
     SNAPSHOT_ENV,
@@ -86,12 +85,13 @@ from hyperloom.sandbox.gpu_pool import GpuPool
 from hyperloom.sandbox.local import CARD_RELEASE_WAIT_SEC, LocalSandboxProvider, ProcessUsers, RunnerPlan
 from hyperloom.sandbox.node import node_name
 from hyperloom.sandbox.rooted import open_rooted
-from hyperloom.sandbox.socket import SandboxDenied
+from hyperloom.sandbox.socket import SandboxDenied, SandboxProvider
 from hyperloom.sandbox.templates import LocalTemplate
 from hyperloom.blackboard import LocalBlackboard
 from hyperloom.contracts.blackboard.interfaces import BlackboardError
+from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.lifecycle import HOME
-from hyperloom.contracts.toolbox import BranchLease, LeaseCharge
+from hyperloom.contracts.toolbox import BranchLease, LeaseCharge, MeasurementCapacity
 from hyperloom.toolbox.attempts import DEFAULT_MAX_INFRA_RETRIES, INFRA_BACKOFF_SECONDS
 from hyperloom.toolbox.branch_leases import BranchLeases, CardDrain
 from hyperloom.toolbox.hosted_executor import DEFAULT_TEST_TIMEOUT_SEC, HostedExecutor
@@ -100,17 +100,11 @@ from hyperloom.toolbox.jit_store import (
     named_jit_store,
     session_jit_store,
 )
+from hyperloom.toolbox.lease_ledger import LeaseLedger
 from hyperloom.toolbox.merge_smoke import merge_smoke_from
-from hyperloom.toolbox.leased_toolbox import (
-    LeasedToolbox,
-    capped_policy,
-    session_archive,
-    session_stores,
-    session_tools,
-    started_backend,
-)
 from hyperloom.toolbox.node_cards import NodeCards
 from hyperloom.toolbox.node_leases import NodeLeases
+from hyperloom.toolbox.pending_builds import BuildDriver
 from hyperloom.toolbox.queue import QueuePolicy
 from hyperloom.toolbox.resume_guard import MeasuredOn
 from hyperloom.toolbox.native_builds import (
@@ -120,15 +114,15 @@ from hyperloom.toolbox.native_builds import (
     native_builds,
     with_native_plan,
 )
+from hyperloom.toolbox.submission_log import SubmissionLog
 from hyperloom.toolbox.tools.knob_tune import KNOB_TUNE_TOOL, knob_tune_tool
-from hyperloom.toolbox.tools.base import AsyncTool
+from hyperloom.toolbox.tools.base import AsyncTool, ToolJobs
 from hyperloom.toolbox.tools.trace import trace_tool
-from hyperloom.toolbox.toolbox import ToolboxTuning
+from hyperloom.toolbox.toolbox import RealToolbox, ToolboxStores, ToolboxTuning
 from hyperloom.toolbox.acceptance import AcceptanceSetup
 
 __all__ = [
     "DEFAULT_JIT_STORE",
-    "HOST_TOOL_REPO_ENVS",
     "JIT_STORE_ENV",
     "LocalHostedToolbox",
     "LocalOptions",
@@ -138,10 +132,10 @@ __all__ = [
     "SHARE_CARDS_ENV",
     "build_local_toolbox",
     "hide_checkout",
-    "host_tool_repos",
     "hub_cache",
     "runner_cache_dir",
     "runner_plan",
+    "session_tools",
 ]
 
 #: One node serves at most eight cards, so at most ``8 / TP`` tests run at once.
@@ -151,13 +145,9 @@ SHARE_CARDS_ENV = "HYPERLOOM_SHARE_MEASUREMENT_CARDS"
 #: The shared compiled-code cache below this host's temporary directory when neither the options nor the environment
 #: name one, followed by ``-<uid>``: each account on the host keeps its own.
 DEFAULT_JIT_STORE = "hyperloom-jit-store"
-#: The variables that name where a runner clones the tools its tests run (InferenceX) from. A local runner starts from an
-#: emptied environment, so :func:`host_tool_repos` carries them from this host's.
-HOST_TOOL_REPO_ENVS: Final = ("INFERENCEX_REPO",)
 #: The runner template's variables naming what a confined runner reads: the framework snapshot, the staged rule pack,
 #: the compiled-code store, the runner cache (the suite staging), the native build store and its trust
-#: file, a local InferenceX repository, and the session's snapshot of the operator's checkout, which each test copies
-#: (never the checkout itself).
+#: file, and the session's snapshot of the operator's checkout, which each test copies (never the checkout itself).
 RUNNER_READS: Final = (
     SNAPSHOT_ENV,
     USER_TREE_ENV,
@@ -166,7 +156,6 @@ RUNNER_READS: Final = (
     RUNNER_CACHE_ENV,
     BUILD_STORE_ENV,
     BUILD_TRUST_ENV,
-    *HOST_TOOL_REPO_ENVS,
 )
 #: A Hugging Face hub repository's directory starts so; its snapshots' files, nested ones too, link into its ``blobs``.
 _HUB_REPOS = ("models--", "datasets--", "spaces--")
@@ -175,6 +164,8 @@ _BLOBS = "blobs"
 _CONDA_MARKER = "conda-meta"
 _SANDBOXES = "sandboxes"
 _BRANCH_SANDBOXES = "branch-sandboxes"
+#: Where a session's verified bundles, submit log and tool results are, below its directory.
+_ARCHIVE, _SUBMISSIONS, _TOOL_RESULTS = "archive", "toolbox/submissions.jsonl", "tool-results"
 #: Where the base builds of the frameworks built from a pinned checkout are laid for the tests to run.
 _BASE_BUILDS = "base-builds"
 _KNOB_TUNE = "knob-tune"
@@ -187,8 +178,14 @@ _ROOT = "fs"
 logger = logging.getLogger(__name__)
 
 
-class LocalHostedToolbox(LeasedToolbox):
+class LocalHostedToolbox(RealToolbox):
     """A :class:`RealToolbox` that also owns its hosted backend and local sandbox provider; ``close`` releases them.
+
+    Its measurement cards are what its ``leases`` leave, attached by :meth:`attach_leases` before it starts: it leases
+    cards from its provider's pool, hands branches a :class:`~hyperloom.contracts.toolbox.BranchLease`, reports the
+    cards tests can still run on and starts the tests that cards given back let run. The start ends the leases an
+    earlier toolbox left open in the blackboard, and the close those this one still holds
+    (:class:`~hyperloom.toolbox.lease_ledger.LeaseLedger`).
 
     ``sandboxes`` is the provider's directory, where a running test's live files are read for :meth:`progress`. The
     cards tests can run on are the provider's pool less the cards kept out of it (``provider.quarantined``) and the
@@ -203,6 +200,46 @@ class LocalHostedToolbox(LeasedToolbox):
     #: The leases on the cards of the session's other nodes, with the account of those cards; ``None`` on one node.
     node_leases: NodeLeases | None = None
     _reported_cards: frozenset[int] = frozenset()
+    _loop: asyncio.AbstractEventLoop | None = None
+
+    async def measurement_capacity(self) -> MeasurementCapacity:
+        """The cards the leases count, with the cards leased to branch sandboxes in ``leased_cards``."""
+
+        return self.leases.capacity()
+
+    async def lease_branch_sandbox(
+        self,
+        branch_id: str,
+        cards: int,
+        *,
+        wait_sec: float | None = None,
+        charge: LeaseCharge | None = None,
+        lifetime_sec: float | None = None,
+    ) -> BranchLease:
+        """Take ``cards`` cards for ``branch_id``'s agent, waiting for running tests to give them back; they stay until
+        released, whatever ``lifetime_sec`` says."""
+
+        charge = charge or LeaseCharge(LeaseKind.DEV, branch_id)
+        return await self.leases.lease(branch_id, cards, charge=charge, wait_sec=wait_sec)
+
+    def attach_leases(self, leases: BranchLeases) -> None:
+        """Take ``leases`` as the leases on the toolbox's cards: the tests the cards they give back let run start, and
+        the blackboard records their grants and returns in a ledger of this toolbox's, which the leases keep."""
+
+        self.leases = leases
+        leases.on_release = self._pump_soon
+        leases.ledger = LeaseLedger(self._lease_sink, self._clock)
+
+    def _pump_soon(self) -> None:
+        """Start what the cards just given back let run, on the toolbox's loop; safe from any thread, and nothing before
+        :meth:`start` or after the loop ended."""
+
+        if self._loop is not None:
+            with contextlib.suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(self._pump)
+
+    def _parallel_limit(self) -> int:
+        return self.leases.tests_at_once()
 
     def lease_shares(self) -> bool:
         return self.leases.shares()
@@ -225,7 +262,7 @@ class LocalHostedToolbox(LeasedToolbox):
         leases = NodeLeases(
             account, self.trace_root / _BRANCH_SANDBOXES, lambda: self.leases.capacity().measurement_cards
         )
-        leases.ledger = self._lease_ledger()
+        leases.ledger = self.leases.ledger
         self.node_leases = leases
         return account
 
@@ -248,9 +285,13 @@ class LocalHostedToolbox(LeasedToolbox):
             self.leases.release(lease_id)
 
     async def start(self) -> None:
-        """Start, after taking back the leaks an earlier run of this host recorded in the blackboard."""
+        """Start, after taking back the leaks an earlier run of this host recorded in the blackboard and ending the
+        leases an earlier toolbox left open there."""
 
         await self._restore_leaked_cards()
+        self._loop = asyncio.get_running_loop()
+        self.leases.ledger.bind(self._loop)
+        await self.leases.ledger.recover()
         await super().start()
 
     async def _restore_leaked_cards(self) -> None:
@@ -324,7 +365,11 @@ class LocalHostedToolbox(LeasedToolbox):
         self._pump_soon()
 
     async def close(self) -> None:
+        """Close as :class:`RealToolbox` does, then end in the blackboard every lease still out, before the backend gives
+        the cards back."""
+
         await super().close()
+        await self.leases.ledger.close()
         self.leases.close()
         if self.node_leases is not None:
             self.node_leases.close()
@@ -372,7 +417,7 @@ class LocalSession:
     """Where and on what the toolbox runs.
 
     ``session_dir`` is the session directory. Below it: ``sandboxes/`` (the sandboxes), ``archive/`` (verified
-    bundles, unless an archive is given), ``hosted/`` (the backend's journal; a restart re-attaches from it),
+    bundles, unless an archive is given), ``hosted/`` (the backend's journal of every attempt),
     ``toolbox/submissions.jsonl`` (the submit log) and ``tests/<request_id>/attempt-<n>`` (landed output).
     ``run_id`` is the run's id, the first part of every sandbox's idempotency key. ``cards`` is the card pool, for
     example ``[6, 7]``; at most eight are used for concurrency. ``tp`` is the tensor-parallel size of every test, that
@@ -391,9 +436,8 @@ class LocalSession:
 class LocalOptions:
     """What :func:`build_local_toolbox` may be told besides the session, the blackboard, acceptance and the spec.
 
-    ``policy`` is the quota and priority policy; its ``global_concurrency`` is lowered to ``8 // tp`` when higher.
-    ``runner_envs`` add to the launch variables the runner template carries (for example ``INFERENCEX_REPO``) and win
-    over the same name in the host's ``INFERENCEX_REPO``, which the template carries when set.
+    ``policy`` is the quota policy; its ``global_concurrency`` is lowered to ``8 // tp`` when higher.
+    ``runner_envs`` add to the launch variables the runner template carries and win over the same name there.
     ``archive`` is the result archive, a directory archive below ``session_dir`` when omitted. ``python`` is the interpreter the
     runner and the measurement run with. ``timeout_sec`` is the timeout of one attempt, ``boot_budget_sec`` how long, at
     least, its server may take to be ready (``TestCall.boot_budget_sec``; ``None`` for the default share of the timeout),
@@ -489,17 +533,6 @@ def aiter_builds_missing(runner_envs: Mapping[str, str]) -> str | None:
     if runner_envs.get(JIT_CACHE_ENV, "").strip():
         return None
     return f"no JIT store ({JIT_STORE_ENV}) gives its tests an aiter JIT directory to build the touched modules in"
-
-
-def host_tool_repos(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The variables of :data:`HOST_TOOL_REPO_ENVS` that ``environ`` (this process's by default) sets to a value.
-
-    A local runner does not inherit the host's environment, yet it clones InferenceX from the repository these name:
-    without them a session whose commit exists only in a local mirror fails at the runner's start. Hosted (sandbox)
-    runners get theirs from their own template and never from here.
-    """
-    source = os.environ if environ is None else environ
-    return {name: source[name] for name in HOST_TOOL_REPO_ENVS if source.get(name, "").strip()}
 
 
 def hub_cache(environ: Mapping[str, str] | None = None) -> Path | None:
@@ -628,7 +661,7 @@ def runner_plan(
 ) -> RunnerPlan:
     """What a confined runner of the session at ``session_dir`` reads besides its toolchain (its launcher's
     interpreter's, this process's), its own tree and its key: the interpreter ``python`` its template starts it with,
-    the trees its template's variables ``envs`` name (:data:`RUNNER_READS`; a repository named by URL names none), the
+    the trees its template's variables ``envs`` name (:data:`RUNNER_READS`), the
     session's model and what its entries link to (:func:`_model_trees`), and this host's Hugging Face hub cache
     (:func:`hub_cache` of this process's environment), and the shared tuned tables the framework snapshot
     was taken from (:func:`_snapshot_source`), which each test hashes to show it changed none of them, read-only as
@@ -714,8 +747,8 @@ def _snapshot_source(envs: Mapping[str, str]) -> tuple[Path, ...]:
 
 def _runner_template(session: LocalSession, options: LocalOptions, variables: Mapping[str, str]) -> LocalTemplate:
     """The runner template: ``variables``, the host's Hugging Face settings
-    (:func:`~hyperloom.measure.local_templates.host_hf_env`), its checkpoint prefetch switch
-    (:func:`~hyperloom.measure.local_templates.host_prefetch_env`) and tool repositories (:func:`host_tool_repos`),
+    (:func:`~hyperloom.measure.local_templates.host_hf_env`) and its checkpoint prefetch switch
+    (:func:`~hyperloom.measure.local_templates.host_prefetch_env`),
     ``runner_envs`` over them, and the variable that names the session's rule pack. ``runner_envs`` add to
     ``variables``, never replace them: without ``ROCM_PATH`` and ``LD_LIBRARY_PATH`` the runner cannot import torch on
     an image whose ROCm libraries are not in the loader's path."""
@@ -723,7 +756,6 @@ def _runner_template(session: LocalSession, options: LocalOptions, variables: Ma
         **variables,
         **host_hf_env(),
         **host_prefetch_env(),
-        **host_tool_repos(),
         **(options.runner_envs or {}),
     }
     template = local_runner_template(f"runner-{session.tp}", gpus=session.tp, python=options.python, envs=envs)
@@ -816,9 +848,44 @@ def _local_tools(
     return (trace_tool(), *tuners)
 
 
-def _accepting_local_kinds(acceptance: AcceptanceSetup) -> AcceptanceSetup:
-    """``acceptance`` that refuses, before queueing, the kinds the local backend does not run."""
-    return replace(acceptance, supported_kinds=SUPPORTED_KINDS)
+def capped_policy(policy: QueuePolicy | None, parallel: int) -> QueuePolicy:
+    """``policy`` with its global concurrency lowered to what the cards can run in parallel."""
+    base = policy or QueuePolicy()
+    return replace(base, global_concurrency=min(base.global_concurrency, parallel))
+
+
+def started_backend(provider: SandboxProvider, config: HostedConfig) -> HostedMeasurementBackend:
+    """A hosted backend over ``provider``, started."""
+    backend = HostedMeasurementBackend(provider, config)
+    backend.start()
+    return backend
+
+
+def session_archive(archive: DirResultArchive | None, directory: Path) -> DirResultArchive:
+    """``archive``, or the directory archive below the session's ``archive/``."""
+    return archive or DirResultArchive(directory / _ARCHIVE)
+
+
+def session_stores(
+    blackboard: LocalBlackboard, directory: Path, run_id: str, builds: BuildDriver | None = None
+) -> ToolboxStores:
+    """The submit log below the session directory and the blackboard as every port the toolbox
+    writes to; ``builds`` drives the native build store when the host configured one (without it no test waits for a
+    build)."""
+    return ToolboxStores(
+        log=SubmissionLog(directory / _SUBMISSIONS, run_id),
+        sink=blackboard,  # type: ignore[arg-type]
+        health=blackboard,  # type: ignore[arg-type]
+        leases=blackboard,
+        claims=blackboard,  # type: ignore[arg-type]
+        records=blackboard,  # type: ignore[arg-type]
+        builds=builds,
+    )
+
+
+def session_tools(tools: Sequence[AsyncTool], blackboard: LocalBlackboard, directory: Path) -> ToolJobs:
+    """``tools`` as the jobs ``start_analysis`` starts, their results landing below the session's ``tool-results/``."""
+    return ToolJobs(tools, blackboard, directory / _TOOL_RESULTS)  # type: ignore[arg-type]
 
 
 def build_local_toolbox(
@@ -889,7 +956,7 @@ def build_local_toolbox(
     toolbox = LocalHostedToolbox(
         session_stores(blackboard, directory, session.run_id, native.driver if native else None),
         executor,
-        _accepting_local_kinds(acceptance),
+        acceptance,
         tools=session_tools(
             _kept_tools(_local_tools(leases, options, native, directory), acceptance), blackboard, directory
         ),

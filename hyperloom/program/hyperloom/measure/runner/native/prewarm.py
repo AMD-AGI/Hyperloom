@@ -136,16 +136,6 @@ class PrewarmReport:
     seconds: float = 0.0
 
 
-def _wanted(config: Mapping[str, Any], tables: Collection[str]) -> list[str]:
-    """The config's table-generated modules that read one of ``tables``."""
-    names = set(tables)
-    return sorted(key for key, use in table_modules(config).items() if use.variables & names)
-
-
-def _missing(jit: Path, config: Mapping[str, Any], tables: Collection[str]) -> list[str]:
-    return [name for name in _wanted(config, tables) if not (jit / f"{name}{_SO}").is_file()]
-
-
 def build_environment(environ: Mapping[str, str], cu_num: int) -> dict[str, str]:
     """The environment the modules are built under: ``environ`` as a measured child gets it
     (:func:`~hyperloom_common.child_env.without_credentials`) less the GPU masks, with the card's CU count as
@@ -193,32 +183,14 @@ def isolated_builder(
     return build
 
 
-@dataclass(frozen=True)
-class _Build:
-    """What the modules are built for and under: the target, the environment (:func:`build_environment`) and the module
-    config."""
-
-    gfx: str
-    cu_num: int
-    environ: Mapping[str, str]
-    config: Mapping[str, Any]
-
-    def target(self) -> str:
-        return f"{self.gfx}/{self.cu_num}"
-
-
-def _installed_mode(jit: Path) -> int:
-    """The mode of an installed module and of the manifest: the owner reads and writes, and whoever may read ``jit``
-    may read them, as the servers of the image that load them may run as another user."""
-    return stat.S_IRUSR | stat.S_IWUSR | (stat.S_IMODE(os.stat(jit).st_mode) & (stat.S_IRGRP | stat.S_IROTH))
-
-
 def _install(jit: Path, built: Mapping[str, Path], entries: Mapping[str, dict[str, Any]]) -> None:
     """Copy every built module beside its place first, then ``os.replace`` each into it and the manifest after them: a
     copy that fails leaves the image as it was, and a module installed without its manifest entry is only one the old
-    flow's cleanup moves aside (it is then built at the first prefill)."""
+    flow's cleanup moves aside (it is then built at the first prefill). The owner reads and writes an installed module
+    and the manifest, and whoever may read ``jit`` may read them, as the servers of the image that load them may run
+    as another user."""
     pending: list[tuple[Path, Path]] = []
-    mode = _installed_mode(jit)
+    mode = stat.S_IRUSR | stat.S_IWUSR | (stat.S_IMODE(os.stat(jit).st_mode) & (stat.S_IRGRP | stat.S_IROTH))
     try:
         for name, source in sorted(built.items()):
             temporary = jit / f".{name}{_SO}.prewarm-{uuid.uuid4().hex}"
@@ -239,27 +211,70 @@ def _install(jit: Path, built: Mapping[str, Path], entries: Mapping[str, dict[st
         os.replace(temporary, target)
 
 
-def _entries(package: Path, built: Mapping[str, Path], build: _Build) -> dict[str, dict[str, Any]]:
-    """The manifest (:data:`~hyperloom.rounds.aiter_jit.AITER_PREWARM_MANIFEST`) after
-    installing ``built``: its earlier entries, with the built modules' replaced by ``{"name", "sha256", "tables_sha256",
-    "gfx", "cu_num", "build_variables", "build_environment", "built_at"}``.
+@dataclass(frozen=True)
+class _Target:
+    """The image's aiter package and what its modules are built for and under: the card (``gfx``, ``cu_num``), the
+    environment (:func:`build_environment`) and the module config."""
 
-    A cleanup that moves session-built modules aside may leave a module listed whose file still has the listed ``sha256``
-    and whose tables are still the listed ones
-    (:func:`~hyperloom.rounds.aiter_jit.tuned_tables_sha256`), when the round leaves its table
-    unset: it is what aiter builds at the first call."""
-    common: dict[str, Any] = {
-        "tables_sha256": tuned_tables_sha256(package / _CONFIGS_DIR),
-        "gfx": build.gfx,
-        "cu_num": build.cu_num,
-    }
-    stamp = now_iso("seconds", z_suffix=True)
-    entries = read_prewarm_manifest(package / _JIT_DIR)
-    meta = image_aiter_meta(package)
-    for name, path in built.items():
-        variables = build_record(build_env_names(package, meta, build.config, (name,)), build.environ)
-        entries[name] = {"name": name, "sha256": file_sha256(path), **common, **variables, "built_at": stamp}
-    return entries
+    package: Path
+    gfx: str
+    cu_num: int
+    environ: Mapping[str, str]
+    config: Mapping[str, Any]
+
+    @property
+    def card(self) -> str:
+        return f"{self.gfx}/{self.cu_num}"
+
+    def build_and_install(self, builder: ModuleBuilder, buildable: frozenset[str]) -> Mapping[str, Path]:
+        """Build ``buildable`` with ``builder`` and install them with their manifest entries, or raise before installing
+        any."""
+        with tempfile.TemporaryDirectory(prefix="hyperloom-prewarm-") as scratch:
+            built = dict(builder(self.package, frozenset(buildable), Path(scratch)))
+            absent = sorted(buildable - set(built))
+            if absent:
+                raise PrewarmError(f"the build made no {', '.join(absent)}")
+            uncovered = self._uncovered(built, Path(scratch) / "cover")
+            if uncovered:
+                raise PrewarmError(f"the built modules lack kernels of {self.card} rows of {', '.join(uncovered)}")
+            _install(self.package / _JIT_DIR, built, self._entries(built))
+        return built
+
+    def _entries(self, built: Mapping[str, Path]) -> dict[str, dict[str, Any]]:
+        """The manifest (:data:`~hyperloom.rounds.aiter_jit.AITER_PREWARM_MANIFEST`) after
+        installing ``built``: its earlier entries, with the built modules' replaced by ``{"name", "sha256",
+        "tables_sha256", "gfx", "cu_num", "build_variables", "build_environment", "built_at"}``.
+
+        A cleanup that moves session-built modules aside may leave a module listed whose file still has the listed
+        ``sha256`` and whose tables are still the listed ones
+        (:func:`~hyperloom.rounds.aiter_jit.tuned_tables_sha256`), when the round leaves its table
+        unset: it is what aiter builds at the first call."""
+        package = self.package
+        common = {"tables_sha256": tuned_tables_sha256(package / _CONFIGS_DIR), "gfx": self.gfx, "cu_num": self.cu_num}
+        stamp = now_iso("seconds", z_suffix=True)
+        entries = read_prewarm_manifest(package / _JIT_DIR)
+        meta = image_aiter_meta(package)
+        for name, path in built.items():
+            variables = build_record(build_env_names(package, meta, self.config, (name,)), self.environ)
+            entries[name] = {"name": name, "sha256": file_sha256(path), **common, **variables, "built_at": stamp}
+        return entries
+
+    def _uncovered(self, built: Mapping[str, Path], view: Path) -> list[str]:
+        """The tables the image's own launch loads (every ``AITER_CONFIG_*`` unset) whose rows for the card name a kernel
+        the built modules lack, by the launch preflight's test; ``view`` is a new directory the test reads them from."""
+        view.mkdir()
+        for name, path in built.items():
+            os.symlink(path, view / f"{name}{_SO}")
+        card = frozenset({(self.gfx, self.cu_num)})
+        uncovered: list[str] = []
+        for variable, modules in AITER_ENV_TO_SERVING_MODULES.items():
+            tuned = AITER_ENV_TO_TUNED_FILE.get(variable)
+            if not tuned or not set(modules) & set(built):
+                continue
+            for table in csvs_aiter_will_load(self.package / _CONFIGS_DIR, tuned, ""):
+                if table.is_file() and not serving_modules_cover_rows(view, modules, csv_jit_kernel_rows(table, card)):
+                    uncovered.append(table.name)
+        return uncovered
 
 
 def prewarm(
@@ -278,76 +293,41 @@ def prewarm(
     of this process's as what ``builder`` builds under. Never raises for a build or an install that fails: the report
     says why, the image is unchanged, and the launch builds them at its first prefill."""
     started = time.monotonic()
-    package = Path(image_root)
-    jit = package / _JIT_DIR
-    try:
-        config = read_config(config_path(package))
-    except (OSError, ValueError) as exc:
-        return _ended(PrewarmReport(failure=f"the module config cannot be read: {exc}"), started)
-    missing = _missing(jit, config, tables)
-    present = tuple(name for name in _wanted(config, tables) if name not in missing)
-    buildable = buildable_modules(config, missing)
-    left = tuple(sorted(set(missing) - buildable))
-    if not buildable:
-        return _ended(PrewarmReport(present=present, left=left), started)
-    build = _Build(gfx, cu_num, build_environment(os.environ, cu_num), config)
-    logger.warning(
-        "aiter prewarm: building %s for %s on CPU, about %d s (each module's typical build on a card)",
-        ", ".join(sorted(buildable)),
-        build.target(),
-        sum(module_build_seconds(name, config) for name in buildable),
-    )
-    try:
-        built = _built_and_installed(package, builder, buildable, build)
-    except (PrewarmError, BuildInfraError, FarmError, OSError, ValueError) as exc:
-        report = PrewarmReport(present=present, left=left, failure=f"{type(exc).__name__}: {exc}")
-        return _ended(report, started)
-    report = PrewarmReport(tuple(sorted(built)), present, left, manifest=str(jit / AITER_PREWARM_MANIFEST))
-    return _ended(report, started)
-
-
-def _built_and_installed(
-    package: Path, builder: ModuleBuilder, buildable: frozenset[str], build: _Build
-) -> Mapping[str, Path]:
-    """Build ``buildable`` with ``builder`` and install them with their manifest entries, or raise before installing any."""
-    with tempfile.TemporaryDirectory(prefix="hyperloom-prewarm-") as scratch:
-        built = dict(builder(package, frozenset(buildable), Path(scratch)))
-        absent = sorted(buildable - set(built))
-        if absent:
-            raise PrewarmError(f"the build made no {', '.join(absent)}")
-        uncovered = _uncovered(package, built, (build.gfx, build.cu_num), Path(scratch) / "cover")
-        if uncovered:
-            raise PrewarmError(f"the built modules lack kernels of {build.target()} rows of {', '.join(uncovered)}")
-        _install(package / _JIT_DIR, built, _entries(package, built, build))
-    return built
-
-
-def _uncovered(package: Path, built: Mapping[str, Path], target: tuple[str, int], view: Path) -> list[str]:
-    """The tables the image's own launch loads (every ``AITER_CONFIG_*`` unset) whose rows for ``target`` name a kernel
-    the built modules lack, by the launch preflight's test; ``view`` is a new directory the test reads them from."""
-    view.mkdir()
-    for name, path in built.items():
-        os.symlink(path, view / f"{name}{_SO}")
-    uncovered: list[str] = []
-    for variable, modules in AITER_ENV_TO_SERVING_MODULES.items():
-        tuned = AITER_ENV_TO_TUNED_FILE.get(variable)
-        if not tuned or not set(modules) & set(built):
-            continue
-        for table in csvs_aiter_will_load(package / _CONFIGS_DIR, tuned, ""):
-            if table.is_file() and not serving_modules_cover_rows(
-                view, modules, csv_jit_kernel_rows(table, frozenset({target}))
-            ):
-                uncovered.append(table.name)
-    return uncovered
-
-
-def _ended(report: PrewarmReport, started: float) -> PrewarmReport:
+    report = _prewarmed(Path(image_root), builder, (gfx, cu_num), tables)
     report = replace(report, seconds=round(time.monotonic() - started, 3))
     if report.failure:
         logger.warning("aiter prewarm installed nothing; the launch builds at its first prefill: %s", report.failure)
     elif report.built:
         logger.info("aiter prewarm installed %s", ", ".join(report.built))
     return report
+
+
+def _prewarmed(package: Path, builder: ModuleBuilder, card: tuple[str, int], tables: Collection[str]) -> PrewarmReport:
+    """What :func:`prewarm` did for the card (``gfx``, ``cu_num``), before it is timed and logged."""
+    jit = package / _JIT_DIR
+    try:
+        config = read_config(config_path(package))
+    except (OSError, ValueError) as exc:
+        return PrewarmReport(failure=f"the module config cannot be read: {exc}")
+    wanted = sorted(name for name, use in table_modules(config).items() if use.variables & set(tables))
+    missing = [name for name in wanted if not (jit / f"{name}{_SO}").is_file()]
+    present = tuple(name for name in wanted if name not in missing)
+    buildable = buildable_modules(config, missing)
+    left = tuple(sorted(set(missing) - buildable))
+    if not buildable:
+        return PrewarmReport(present=present, left=left)
+    target = _Target(package, *card, build_environment(os.environ, card[1]), config)
+    logger.warning(
+        "aiter prewarm: building %s for %s on CPU, about %d s (each module's typical build on a card)",
+        ", ".join(sorted(buildable)),
+        target.card,
+        sum(module_build_seconds(name, config) for name in buildable),
+    )
+    try:
+        built = target.build_and_install(builder, buildable)
+    except (PrewarmError, BuildInfraError, FarmError, OSError, ValueError) as exc:
+        return PrewarmReport(present=present, left=left, failure=f"{type(exc).__name__}: {exc}")
+    return PrewarmReport(tuple(sorted(built)), present, left, manifest=str(jit / AITER_PREWARM_MANIFEST))
 
 
 def preflight_build(package: Path, tables: Sequence[str], gfx: str, cu_num: int) -> dict[str, Any]:

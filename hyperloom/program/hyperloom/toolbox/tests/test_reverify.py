@@ -379,3 +379,36 @@ async def test_a_record_claiming_cache_states_the_bundle_does_not_sign_is_named(
     assert (
         executor.difference(claimed) == f"jit_cache: recorded {claimed.jit_cache}, the bundle signs {result.jit_cache}"
     )
+
+
+@pytest.mark.parametrize(
+    ("field", "edited"), [("concurrency", 999), ("completed_requests", 123456), ("failed_requests", 123456)]
+)
+async def test_an_edited_field_of_a_round_is_named_before_its_metrics(
+    tmp_path: Path, rig, field: str, edited: int
+) -> None:
+    executor, result = await _accepted(tmp_path, rig, fake_throughput=4321.5)
+    first = result.rounds[0]
+    forged = replace(first, **{field: edited}, metrics={**first.metrics, THROUGHPUT: 9999.0})
+
+    assert executor.difference(replace(result, rounds=(forged,))) == (
+        f"rounds[0].{field}: recorded {edited}, the bundle has {getattr(first, field)!r}"
+    )
+
+
+async def test_the_rounds_warnings_come_first_then_the_card_s_then_the_runner_s_notes(tmp_path: Path, rig) -> None:
+    executor, result = await _accepted(
+        tmp_path,
+        rig,
+        fake_warnings=WARNINGS,
+        fake_card_occupancy=json.dumps(KEPT_BESIDE_A_PROCESS),
+        fake_notes=json.dumps(RUNNER_NOTES),
+    )
+
+    assert result.nonfatal_warnings == (
+        "warmup_round_seed:1",
+        "other",
+        f"foreign_process_on_card, a process outside the test was seen on its cards and the result kept: {FOREIGN_REASON}",
+        *RUNNER_NOTES,
+    )
+    assert executor.difference(result) is None

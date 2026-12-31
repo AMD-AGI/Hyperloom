@@ -362,6 +362,16 @@ removed argument fails with `TypeError`, and one that reads a removed attribute 
 | `get_openai_client`, `get_anthropic_client`, `chat_completion`, `anthropic_messages` (`hyperloom_common.llm.llm_config`) | removed; `get_async_openai_client`, `get_async_anthropic_client`, `achat_completion` and `aanthropic_messages` stay |
 | `hyperloom_common.secret_values.find_secret_value` | removed; `is_secret_value` and `redact_secret_values` stay |
 | `StopRule`, `StallBar` (`hyperloom.blackboard.rsi.frontier`) | removed; `stall_evidence` and `score_branch` take the round's stop bar as an `int`, `probation_event` takes no rule, and the probation share and length are the constants `PROBATION_SHARE` and `PROBATION_TESTS` |
+| `hyperloom.rounds.suite.held_test`; `GridLaunch.held`, `.port`, `.ready_server_log`, `.measured_cold`, `.caller_holds_server`, `.discards_a_warmup` (`hyperloom.rounds.grid.grid_runner`); `GridRound.held`, `.port` and `WARMUP_ROUND_DIR` (`hyperloom.rounds.grid.grid_base`); `SuiteRound.evaluates`, `.port` (`hyperloom.rounds.suite.rounds`); the `slot` argument of `hyperloom.rounds.workload.launch_evidence.build_launch_evidence` | removed; `run_grid` runs a variant as one round. A test's warm-up stays a round of its own, in the slot `variant_00_warmup` |
+| `ensure_inferencex`, `fill_inferencex_store`, `INFERENCEX_STORE`, `TOOL_CHECKOUTS_DIR` (`hyperloom.measure.runner.tools`); `host_tool_repos`, `HOST_TOOL_REPO_ENVS` (`hyperloom.toolbox.local_hosted`); `inference_suite.staged_inferencex_commit` | removed; `inference_suite.inferencex_root` is the InferenceX of a staging |
+| `hyperloom.measure.runner.inventory`, `.trace_fit`, `.aiperf_gzip` | `hyperloom.measure.runner.output` holds `inventory`, `OutputRejected`, `drop_agentx_runtime`, `AGENTX_RUNTIME_DIR`, `fit_traces`, `fit_failed_output`, `TRACE_FIT_FILE`, `gzip_aiperf_diagnostics`, `gzip_in_place` and `AIPERF_DIAGNOSTICS`; `GZIP_SUFFIX` is removed |
+| `hyperloom.measure.hosted_copy` | `copy_listed`, `DownloadIncomplete` and `DOWNLOAD_BUDGET_SEC` are in `hyperloom.measure.hosted`; `backoff`, `RECOPIES`, `BACKOFF_FIRST_SEC` and `BACKOFF_MAX_SEC` are removed |
+| `hyperloom.toolbox.leased_toolbox` | `LeasedToolbox` is folded into `LocalHostedToolbox`; `capped_policy`, `session_archive`, `session_stores`, `session_tools` and `started_backend` are in `hyperloom.toolbox.local_hosted` |
+| `hyperloom.toolbox.reverify`, `hyperloom.toolbox.store_builds` | removed; `hyperloom.toolbox.evidence.first_difference` says why a recorded result does not follow from its bundle, and `StoreBuildDriver` is in `hyperloom.toolbox.native_builds` |
+| `hyperloom.measure.runner.cache_build_lock`, `hyperloom.measure.runner.native.harvest` | removed |
+| `ended` (`hyperloom.measure.local_outcome`); `where` (`hyperloom.measure.hosted_log`); `SeenProgress` (`hyperloom.measure.hosted_logs`); `build_session` (`hyperloom.measure.runner.jit`); `Planned`, `PlannedBuild` (`hyperloom.measure.runner.native.planning`); `point_configs`, `stale_entries` (`hyperloom.measure.runner.own_jit`); `AttemptTag`, `sandbox_priority`, `REQUEST_ID_KEY`, `BRANCH_ID_KEY`, `PURPOSE_KEY` (`hyperloom.measure.sandboxes`) | removed; `server_environments` of `hyperloom.measure.runner.own_jit` is in `hyperloom.measure.runner.jit` |
+| `check_kind` (`hyperloom.toolbox.acceptance`); `SPLIT_HINT_PARAMS`, `TRACE_INPUT_PARAM`, `point_split_hints` (`hyperloom.toolbox.analysis`); `NodeFailure` and the `on_node_failure` argument of `AttemptRunner` (`hyperloom.toolbox.attempts`); `Quarantine.count_failure` (`hyperloom.toolbox.quarantine`); `refuse_unfit_cards` (`hyperloom.toolbox.branch_leases`); `SPECIALIST_KINDS`, `SPECIALIST_PURPOSES` (`hyperloom.toolbox.mcp_tools`); `HOSTED_COMPARED`, `MeasurementEnvironment` (`hyperloom.toolbox.resume_guard`); `degraded_reason` (`hyperloom.toolbox.tools.op_shares`) | removed |
+| `sync_agentx_phase_wait` (`hyperloom.rounds.subprocess_kill`); `flydsl_extra_source_dirs`, `ENV_FLYDSL_EXTRA_SOURCE_DIRS` (`hyperloom.frameworks.framework_paths`) | removed |
 
 `python -m hyperloom.measure.runner.native.prewarm` has no command line any more, and the module stays: the command
 prints nothing, builds nothing and exits 0 whatever it is given, where 1.3.0 printed its JSON report, exited 1 without a
@@ -638,6 +648,31 @@ Nothing reads these. Drop them from launchers, `.env` and `kernel-agent.env`:
 
 `HYPERLOOM_AGENTX` is still read, but no longer chooses the workload; see
 [`hyperloom-multibranch` and `--judge-interval-sec` are removed](#required-hyperloom-multibranch-and---judge-interval-sec-are-removed-one-branch-by-default).
+
+### Recommended: a test fetches no InferenceX, and `INFERENCEX_REPO` is read by `install.sh` alone
+
+1.3.0 checked the InferenceX commit of each test's sheet out into the test's own scratch, from
+`<runner cache>/tools/InferenceX.git` when the session had filled it and from `INFERENCEX_REPO` or upstream otherwise.
+No round ran that checkout: a round runs the InferenceX client of the inference_suite staging the session publishes
+into the runner cache. The checkout and the store are gone.
+
+* No test reads `INFERENCEX_REPO`, and a test no longer ends as `runner_start_failed: git fetch failed` where the
+  repository cannot be reached. `install.sh` still fetches the pinned commit from it when it stages the client, so
+  keep it where the installer needs a mirror. The session's publish of the staging into the runner cache is
+  unchanged.
+* `<runner cache>/tools/` is no longer written or read: delete it. The WARNING `the runner cache's InferenceX store
+  was not filled` at a session's start is gone.
+* Inside a test, `INFERENCEX_PATH`, and `benchmark.inferencex_path` in the point YAML a round writes into its run
+  directory, name the InferenceX of that staging, `<runner cache>/inference-suite/<key>/inferencex/<commit>/`, where
+  they named the test's checkout. It holds what a round runs, not the repository: the `infx` package's client, eval
+  task, result aggregation and recorded acceptance lengths, `configs/amd-master.yaml` and the AgentX client
+  environment, laid out as the repository's `inferencex-e2e/` is. An operator's benchmark script
+  (`--benchmark-scripts-dir`) that reads another file below `$INFERENCEX_PATH`, such as
+  `inferencex-e2e/benchmarks/*.sh`, no longer finds it: read it from a checkout of your own.
+* A confined test no longer reads the directory `INFERENCEX_REPO` names.
+
+A test's sheet still names the InferenceX commit (`tools.inferencex.commit`) and its signed result still records it
+(`runner.inferencex_commit`), so a sheet's fingerprint is the one 1.3.0 computed.
 
 ### Recommended: check that `amd-smi` reports ECC counts
 

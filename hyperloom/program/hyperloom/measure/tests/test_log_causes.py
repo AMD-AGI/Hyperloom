@@ -422,6 +422,21 @@ def test_a_log_that_does_not_end_the_dumps_traceback_on_its_exception_has_no_sna
     assert log_causes.profiler_snapshot_failure(log) is None
 
 
+def test_an_exception_raised_with_no_message_is_the_error_a_log_ended_on() -> None:
+    """``raise TimeoutError`` prints the bare name, dotted when the class is not a builtin."""
+    log = 'Traceback (most recent call last):\n  File "/w/serve.py", line 3, in step\n    raise TimeoutError\nTimeoutError\n'
+    dump = '  File "/venv/torch/cuda/memory.py", line 1059, in _dump_snapshot\n    s = _snapshot()\ntorch.OutOfMemoryError\n'
+
+    assert log_causes.python_exception(log) == "TimeoutError"
+    assert _classify(log) == (FailureClass.UNCLEAR, "python_exception: TimeoutError")
+    assert log_causes.profiler_snapshot_failure(dump) == "torch.OutOfMemoryError"
+
+
+def test_the_last_line_of_a_log_is_its_last_line_with_text() -> None:
+    assert log_causes.last_line("INFO serving\nhandler still waiting \n \t\n\n") == "handler still waiting"
+    assert log_causes.last_line("\n \n") == "" and log_causes.last_line("") == ""
+
+
 # The four logs below are cut from servers that died on a candidate's patched code, their paths shortened: the files a
 # test's patch lays sit in its farm (``/work/farm/site``) beside links to every other file of the package, so only the
 # path below the import path tells a patched file from the rest.

@@ -16,7 +16,7 @@ import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from hyperloom.contracts.recipe import PATCH_ROOT, ComponentPatches, PatchRef
+from hyperloom.contracts.recipe import PATCH_ROOT, PatchRef
 from hyperloom.measure.compile import CompileError, CompiledEnvironment
 from hyperloom.measure.farm import FarmError, build_farm, built_roots
 from hyperloom.measure.jit.native.laying import NativeLayError, sheet_builds
@@ -26,8 +26,6 @@ from hyperloom.measure.spec import EnvRoot as SpecEnvRoot
 __all__ = ["SessionNativeBuilds", "TreeBuild", "lay_executables"]
 
 logger = logging.getLogger(__name__)
-
-_UTF8 = "utf-8"
 
 
 @dataclass(frozen=True)
@@ -53,43 +51,32 @@ class SessionNativeBuilds:
 
     def build_patch(self, patch: bytes) -> TreeBuild:
         """The build of ``patch``, a git patch over the base commit (empty for the base as it is), its executables laid
-        below ``root``; a build whose executables cannot be laid is the machine's failure."""
-        stack = self._stack(patch)
-        return self._laid(self._build(stack), stack)
+        below ``root``. A patch no build may take is its compile error, with no key; a build whose executables cannot
+        be laid is the machine's failure."""
+        session, component = self.session, self.component
+        stack = session.planner.base_stack(component)
+        if patch:
+            sha256 = session.compiler.blobs.put(patch)
+            stack = replace(stack, patches=(PatchRef(f"{PATCH_ROOT}/{component}/{sha256}.patch", sha256),))
+        try:
+            outcome = session.build(stack) if patch else session.base(component)
+        except CompileError as refused:
+            return TreeBuild(BuildStatus.COMPILE_ERROR, detail=str(refused))
+        found = TreeBuild(outcome.status, outcome.inputs.key, outcome.detail)
+        if found.status is not BuildStatus.BUILT:
+            return found
+        environment = session.environment(stack) if patch else session.base_environment(component)
+        try:
+            laid = lay_executables(session, component, found.key, environment, self.root / "farms")
+        except (FarmError, NativeLayError, OSError) as unlaid:
+            logger.warning("the %s build %s cannot be laid: %s", component, found.key, unlaid)
+            return replace(found, status=BuildStatus.INFRA, detail=f"the build cannot be laid: {unlaid}")
+        return replace(found, bin=laid)
 
     def read_upstream(self, path: str) -> str:
         """The text of ``path`` (a path in the upstream tree) at the base commit."""
         sources = self.session.planner.site.sources
-        return (sources / self.component / self.base_commit / path).read_text(encoding=_UTF8)
-
-    def _laid(self, found: TreeBuild, stack: ComponentPatches) -> TreeBuild:
-        if found.status is not BuildStatus.BUILT:
-            return found
-        environment = (
-            self.session.environment(stack) if stack.patches else self.session.base_environment(self.component)
-        )
-        try:
-            return replace(found, bin=self._lay(found.key, environment))
-        except (FarmError, NativeLayError, OSError) as unlaid:
-            logger.warning("the %s build %s cannot be laid: %s", self.component, found.key, unlaid)
-            return replace(found, status=BuildStatus.INFRA, detail=f"the build cannot be laid: {unlaid}")
-
-    def _stack(self, patch: bytes) -> ComponentPatches:
-        base = self.session.planner.base_stack(self.component)
-        if not patch:
-            return base
-        sha256 = self.session.compiler.blobs.put(patch)
-        return replace(base, patches=(PatchRef(f"{PATCH_ROOT}/{self.component}/{sha256}.patch", sha256),))
-
-    def _build(self, stack: ComponentPatches) -> TreeBuild:
-        try:
-            outcome = self.session.build(stack) if stack.patches else self.session.base(self.component)
-        except CompileError as refused:
-            return TreeBuild(BuildStatus.COMPILE_ERROR, detail=str(refused))
-        return TreeBuild(outcome.status, outcome.inputs.key, outcome.detail)
-
-    def _lay(self, key: str, environment: CompiledEnvironment) -> Path:
-        return lay_executables(self.session, self.component, key, environment, self.root / "farms")
+        return (sources / self.component / self.base_commit / path).read_text(encoding="utf-8")
 
 
 def lay_executables(
@@ -108,7 +95,8 @@ def lay_executables(
         return laid
     builds = sheet_builds(environment.build_refs, session.store, session.planner.site.machine.image_digest)
     roots = [SpecEnvRoot.parse(root.to_document(), "environment.roots") for root in environment.roots]
-    staged = Path(tempfile.mkdtemp(prefix=f".{key[:16]}.", dir=_directory(farms)))
+    farms.mkdir(parents=True, exist_ok=True)
+    staged = Path(tempfile.mkdtemp(prefix=f".{key[:16]}.", dir=farms))
     farm = build_farm(built_roots(roots, builds), staged, python=sys.executable, read_blob=_no_blob)
     if farm is None or farm.bin != (staged / component / "bin",):
         raise FarmError(f"the {component} build {key} laid no executables of its own")
@@ -124,8 +112,3 @@ def lay_executables(
 
 def _no_blob(address: str) -> bytes:
     raise FileNotFoundError(f"an executable build lays no recipe file, and {address} was asked for")
-
-
-def _directory(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True)
-    return path

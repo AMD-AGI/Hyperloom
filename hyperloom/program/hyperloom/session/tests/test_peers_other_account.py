@@ -48,7 +48,7 @@ from hyperloom.session.tests.test_local_peers import AGENTX, HOST, WORKLOAD, _Pu
 from hyperloom.specialist.model_sessions import ModelSessions
 from hyperloom.tests.staging_rig import verified_tool_cache
 from hyperloom.toolbox.hosted_executor import OUTPUTS_DIR
-from hyperloom.toolbox.leased_toolbox import session_tools
+from hyperloom.toolbox.local_hosted import session_tools
 from hyperloom.toolbox.tools.base import RESULT_FILE, ToolJobs, ToolOutput, ToolRequest
 from hyperloom.toolbox.tools.shared_jobs import SHARED_JOBS_FILE
 

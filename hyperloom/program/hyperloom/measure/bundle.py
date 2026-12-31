@@ -19,6 +19,7 @@ account of the group and reads them: there the output directory and the ones mad
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import os
@@ -27,13 +28,15 @@ import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator, Mapping
+from typing import Any, Callable, Iterable, Iterator, Mapping, TypeVar
 
 from hyperloom_common.shared_storage import make_shared_dirs, parent_is_shared
 from hyperloom.measure import fsafe
 from hyperloom.measure.docs import DocumentError, parse_json_object
 from hyperloom.measure.manifest import RESERVED_NAMES, RESULT_SCHEMA, ManifestFile, ResultManifest, manifest_sha256
 from hyperloom.measure.signing import SigningError, public_key_fingerprint, verify
+
+T = TypeVar("T")
 
 MANIFEST_NAME, SIGNATURE_NAME = RESERVED_NAMES
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
@@ -42,6 +45,10 @@ _SEAL = object()
 #: A landed file and a directory made for one, in an output directory on shared storage: the group reads them.
 LANDED_FILE_MODE = 0o640
 LANDED_DIR_MODE = 0o2750
+#: How an entry of a directory this module made is opened below it: itself, never what a link there points at.
+_NOFOLLOW = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+#: Why ``os.link`` cannot place a file where a copy still can.
+_NO_LINK = (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK)
 
 
 class RejectReason(str, Enum):
@@ -100,15 +107,17 @@ class VerifiedBundle:
     _seal: object = field(default=None, repr=False, compare=False)
 
     def read_file(self, relative: str) -> bytes:
-        """The bytes of one listed file, read through the manifest's size and hash: tamper after verification is caught."""
-        expected = {entry.path: entry for entry in self.result.files}.get(relative)
-        if expected is None:
+        """The bytes of one listed file, read through the manifest's size and hash: tamper after verification is caught.
+
+        No more than one byte past the listed size is read, so a file that grew after verification costs no more
+        memory than the one that was verified.
+        """
+        entry = {entry.path: entry for entry in self.result.files}.get(relative)
+        if entry is None:
             raise ResultRejected(RejectReason.UNLISTED_FILE, relative)
-        root_fd = _open_staging(self.staging_dir)
-        try:
-            data = _read_checked(root_fd, expected)
-        finally:
-            os.close(root_fd)
+        with fsafe.closing(_open_staging(self.staging_dir)) as root_fd:
+            data = _read_listed(root_fd, relative, lambda fd: b"".join(fsafe.stream(fd, entry.size)))
+        _compare(entry, len(data), hashlib.sha256(data).hexdigest())
         return data
 
 
@@ -147,8 +156,7 @@ def verify_bundle(
 
     Any failure raises :class:`ResultRejected`.
     """
-    root_fd = _open_staging(Path(staging_dir))
-    try:
+    with fsafe.closing(_open_staging(Path(staging_dir))) as root_fd:
         manifest_raw = _read_small(
             root_fd, MANIFEST_NAME, MAX_MANIFEST_BYTES, RejectReason.MANIFEST_MISSING, RejectReason.MANIFEST_TOO_LARGE
         )
@@ -163,8 +171,6 @@ def verify_bundle(
             # The sum is not shown: sizes thousands of digits long can add up to more digits than str() converts.
             raise ResultRejected(RejectReason.TOO_LARGE, f"the listed files hold more than {max_total_bytes} bytes")
         _check_files(root_fd, manifest)
-    finally:
-        os.close(root_fd)
     return VerifiedBundle(
         manifest=document,
         result=manifest,
@@ -189,6 +195,16 @@ def reverify_record(bundle_dir: Path, expected: BundleExpectation, recorded: Rec
     return bundle
 
 
+# -- reading the staging directory ---------------------------------------------------------------------------------
+
+
+def _unreadable(what: str, exc: OSError) -> ResultRejected:
+    """The refusal for a staging entry the operating system would not let us read: the sandbox wrote the directory, so
+    whatever it holds that cannot be read (or that changed while it was read) is refused, never raised past the
+    caller."""
+    return ResultRejected(RejectReason.UNSAFE_PATH, f"{what}: cannot be read ({exc.strerror or type(exc).__name__})")
+
+
 def _open_staging(staging_dir: Path) -> int:
     try:
         return fsafe.open_root(staging_dir)
@@ -200,21 +216,31 @@ def _open_staging(staging_dir: Path) -> int:
         raise _unreadable(os.fspath(staging_dir), exc) from None
 
 
-def _unreadable(what: str, exc: OSError) -> ResultRejected:
-    """The refusal for a staging entry the operating system would not let us read: the sandbox wrote the directory, so
-    whatever it holds that cannot be read (or that changed while it was read) is refused, never raised past the
-    caller."""
-    return ResultRejected(RejectReason.UNSAFE_PATH, f"{what}: cannot be read ({exc.strerror or type(exc).__name__})")
+def _open_listed(root_fd: int, relative: str, missing: RejectReason = RejectReason.FILE_MISSING) -> int:
+    try:
+        return fsafe.open_beneath(root_fd, relative)
+    except fsafe.MissingEntry:
+        raise ResultRejected(missing, relative) from None
+    except fsafe.UnsafeEntry as exc:
+        raise ResultRejected(RejectReason.UNSAFE_PATH, str(exc)) from None
+    except OSError as exc:
+        raise _unreadable(relative, exc) from None
+
+
+def _read_listed(
+    root_fd: int, relative: str, read: Callable[[int], T], missing: RejectReason = RejectReason.FILE_MISSING
+) -> T:
+    """What ``read`` makes of the descriptor of the file ``relative`` below ``root_fd``, opened without following a
+    link; a file that is not there is refused as ``missing``, and one that cannot be opened or read as unsafe."""
+    with fsafe.closing(_open_listed(root_fd, relative, missing)) as fd:
+        try:
+            return read(fd)
+        except OSError as exc:
+            raise _unreadable(relative, exc) from None
 
 
 def _read_small(root_fd: int, name: str, limit: int, missing: RejectReason, too_large: RejectReason) -> bytes:
-    fd = _open_listed(root_fd, name, missing=missing)
-    try:
-        data = os.read(fd, limit + 1)
-    except OSError as exc:
-        raise _unreadable(name, exc) from None
-    finally:
-        os.close(fd)
+    data = _read_listed(root_fd, name, lambda fd: os.read(fd, limit + 1), missing)
     if len(data) > limit:
         raise ResultRejected(too_large, f"{name} is longer than {limit} bytes")
     return data
@@ -256,56 +282,25 @@ def _check_identity(manifest: ResultManifest, fingerprint: str, expected: Bundle
         raise ResultRejected(RejectReason.SPEC_HASH_MISMATCH, "the manifest measured other spec bytes")
     if manifest.runner.sandbox_id != expected.sandbox_id:
         raise ResultRejected(RejectReason.SANDBOX_MISMATCH, "the manifest was made in another sandbox")
-    if expected.rule_pack_digest is not None:
-        _check_rule_pack(manifest, expected.rule_pack_digest)
-
-
-def _check_rule_pack(manifest: ResultManifest, session_digest: str) -> None:
     stated = manifest.runner.rule_pack
-    if stated.digest != session_digest:
+    if expected.rule_pack_digest is not None and stated.digest != expected.rule_pack_digest:
+        session = expected.rule_pack_digest
         raise ResultRejected(
             RejectReason.RULE_PACK_MISMATCH,
-            f"the runner read rule pack {stated.version} ({stated.digest}), the session reads {session_digest}",
+            f"the runner read rule pack {stated.version} ({stated.digest}), the session reads {session}",
         )
 
 
-def _read_checked(root_fd: int, entry: ManifestFile) -> bytes:
-    """Read a listed file and compare it with the manifest; used for the small ``read_file`` path.
-
-    No more than ``entry.size + 1`` bytes are read, so a file that grew after verification costs no more memory than
-    the one that was verified.
-    """
-    fd = _open_listed(root_fd, entry.path)
-    try:
-        data = b"".join(fsafe.stream(fd, entry.size))
-    except OSError as exc:
-        raise _unreadable(entry.path, exc) from None
-    finally:
-        os.close(fd)
-    _compare(entry.path, len(data), hashlib.sha256(data).hexdigest(), entry.size, entry.sha256)
-    return data
-
-
-def _compare(relative: str, actual_size: int, actual_sha: str, size: int, sha256: str) -> None:
-    if actual_size != size:
+def _compare(entry: ManifestFile, actual_size: int, actual_sha: str) -> None:
+    """Refuse what was read of ``entry`` unless it has the size and the hash the manifest lists."""
+    if actual_size != entry.size:
         # The file is read to one byte past its listed size at most, so a longer one says only that it is longer.
-        read = f"more than {size}" if actual_size > size else str(actual_size)
+        read = f"more than {entry.size}" if actual_size > entry.size else str(actual_size)
         raise ResultRejected(
-            RejectReason.FILE_SIZE_MISMATCH, f"{relative}: {read} bytes read, the manifest lists {size}"
+            RejectReason.FILE_SIZE_MISMATCH, f"{entry.path}: {read} bytes read, the manifest lists {entry.size}"
         )
-    if actual_sha != sha256:
-        raise ResultRejected(RejectReason.FILE_HASH_MISMATCH, relative)
-
-
-def _open_listed(root_fd: int, relative: str, *, missing: RejectReason = RejectReason.FILE_MISSING) -> int:
-    try:
-        return fsafe.open_beneath(root_fd, relative)
-    except fsafe.MissingEntry:
-        raise ResultRejected(missing, relative) from None
-    except fsafe.UnsafeEntry as exc:
-        raise ResultRejected(RejectReason.UNSAFE_PATH, str(exc)) from None
-    except OSError as exc:
-        raise _unreadable(relative, exc) from None
+    if actual_sha != entry.sha256:
+        raise ResultRejected(RejectReason.FILE_HASH_MISMATCH, entry.path)
 
 
 def _check_files(root_fd: int, manifest: ResultManifest) -> None:
@@ -324,14 +319,11 @@ def _check_files(root_fd: int, manifest: ResultManifest) -> None:
     if extra:
         raise ResultRejected(RejectReason.UNLISTED_FILE, extra[0])
     for entry in manifest.files:
-        fd = _open_listed(root_fd, entry.path)
-        try:
-            sha256, size = fsafe.sha256_and_size(fd, entry.size)
-        except OSError as exc:
-            raise _unreadable(entry.path, exc) from None
-        finally:
-            os.close(fd)
-        _compare(entry.path, size, sha256, entry.size, entry.sha256)
+        sha256, size = _read_listed(root_fd, entry.path, lambda fd: fsafe.sha256_and_size(fd, entry.size))
+        _compare(entry, size, sha256)
+
+
+# -- placing the verified files ------------------------------------------------------------------------------------
 
 
 def materialize(bundle: VerifiedBundle, output_dir: Path) -> None:
@@ -347,24 +339,16 @@ def materialize(bundle: VerifiedBundle, output_dir: Path) -> None:
         raise ResultRejected(RejectReason.NOT_VERIFIED, "the bundle was not produced by verify_bundle")
     output = make_shared_dirs(Path(output_dir))
     shared = parent_is_shared(output / MANIFEST_NAME)
-    out_fd = os.open(output, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     scratch_name = f".hl-materialize-{uuid.uuid4().hex}"
-    try:
+    with fsafe.closing(os.open(output, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)) as out_fd:
         _refuse_existing(out_fd, bundle.result.files)
         os.mkdir(scratch_name, 0o700, dir_fd=out_fd)
         try:
-            scratch_fd = os.open(
-                scratch_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=out_fd
-            )
-            try:
+            with fsafe.closing(os.open(scratch_name, _NOFOLLOW | os.O_DIRECTORY, dir_fd=out_fd)) as scratch_fd:
                 _stage_files(bundle, scratch_fd)
                 _place_all(bundle.result.files, scratch_fd, out_fd, shared)
-            finally:
-                os.close(scratch_fd)
         finally:
             shutil.rmtree(output / scratch_name, ignore_errors=True)
-    finally:
-        os.close(out_fd)
 
 
 def _refuse_existing(out_fd: int, files: tuple[ManifestFile, ...]) -> None:
@@ -378,17 +362,11 @@ def _refuse_existing(out_fd: int, files: tuple[ManifestFile, ...]) -> None:
 
 
 def _stage_files(bundle: VerifiedBundle, scratch_fd: int) -> None:
-    root_fd = _open_staging(bundle.staging_dir)
-    try:
+    with fsafe.closing(_open_staging(bundle.staging_dir)) as root_fd:
         for entry in bundle.result.files:
             *parents, name = entry.path.split("/")
-            parent = fsafe.open_dir_beneath(scratch_fd, parents, created=[])
-            try:
+            with fsafe.closing(fsafe.open_dir_beneath(scratch_fd, parents, created=[])) as parent:
                 _copy_checked(root_fd, entry, parent, name)
-            finally:
-                os.close(parent)
-    finally:
-        os.close(root_fd)
 
 
 def _copy_checked(root_fd: int, entry: ManifestFile, parent: int, name: str) -> None:
@@ -398,22 +376,18 @@ def _copy_checked(root_fd: int, entry: ManifestFile, parent: int, name: str) -> 
     bytes are read and none past ``entry.size`` is written.
     """
     digest, total = hashlib.sha256(), 0
-    source = _open_listed(root_fd, entry.path)
-    try:
-        target = fsafe.create_exclusive(parent, name)
-        try:
-            for chunk in _read_staged(source, entry):
-                total += len(chunk)
-                if total > entry.size:
-                    break
-                digest.update(chunk)
-                fsafe.write_all(target, chunk)
-            written = os.fstat(target).st_size
-        finally:
-            os.close(target)
-    finally:
-        os.close(source)
-    _compare(entry.path, total, digest.hexdigest(), entry.size, entry.sha256)
+    with (
+        fsafe.closing(_open_listed(root_fd, entry.path)) as source,
+        fsafe.closing(fsafe.create_exclusive(parent, name)) as target,
+    ):
+        for chunk in _read_staged(source, entry):
+            total += len(chunk)
+            if total > entry.size:
+                break
+            digest.update(chunk)
+            fsafe.write_all(target, chunk)
+        written = os.fstat(target).st_size
+    _compare(entry, total, digest.hexdigest())
     _check_written(entry.path, written, entry.size)
 
 
@@ -439,82 +413,61 @@ def _place_all(files: tuple[ManifestFile, ...], scratch_fd: int, out_fd: int, sh
             _place(entry, scratch_fd, out_fd, created)
             placed.append(entry.path)
         if shared:
-            _share_landed(out_fd, ((rel, LANDED_FILE_MODE) for rel in placed))
-            _share_landed(out_fd, ((rel, LANDED_DIR_MODE) for rel in created))
+            _share_landed(out_fd, placed, LANDED_FILE_MODE)
+            _share_landed(out_fd, created, LANDED_DIR_MODE)
     except BaseException:
-        _roll_back(out_fd, placed, created)
+        # Each step is best effort, so a failure of the rollback cannot hide the error that started it.
+        _remove_each(out_fd, reversed(placed), os.unlink)
+        _remove_each(out_fd, reversed(created), os.rmdir)
         raise
 
 
 def _place(entry: ManifestFile, scratch_fd: int, out_fd: int, created: list[str]) -> None:
     *parents, name = entry.path.split("/")
-    source_parent = fsafe.open_dir_beneath(scratch_fd, parents)
-    try:
+    with fsafe.closing(fsafe.open_dir_beneath(scratch_fd, parents)) as source_parent:
         try:
             destination = fsafe.open_dir_beneath(out_fd, parents, created=created)
         except fsafe.UnsafeEntry:
             raise MaterializeError(f"{entry.path} lies behind a symlink in the output directory") from None
-        try:
+        with fsafe.closing(destination):
             _link_or_copy(source_parent, destination, name, entry.size)
-        finally:
-            os.close(destination)
-    finally:
-        os.close(source_parent)
 
 
 def _link_or_copy(source_parent: int, destination: int, name: str, size: int) -> None:
+    """Link the checked file ``name`` of the scratch directory into the output directory, or, where it cannot be
+    linked there, copy it; a copy that does not come out whole is removed before anything else happens."""
     try:
         os.link(name, name, src_dir_fd=source_parent, dst_dir_fd=destination, follow_symlinks=False)
         return
     except FileExistsError:
         raise MaterializeError(f"{name} appeared in the output directory during placement") from None
     except OSError as exc:
-        if exc.errno not in (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK):
+        if exc.errno not in _NO_LINK:
             raise
-    _copy_exclusive(source_parent, destination, name, size)
-
-
-def _copy_exclusive(source_parent: int, destination: int, name: str, size: int) -> None:
-    """Copy a checked file of the scratch directory to the output directory when it cannot be linked there; a copy that
-    does not come out whole is removed before anything else happens."""
-    source = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=source_parent)
-    try:
+    with fsafe.closing(os.open(name, _NOFOLLOW, dir_fd=source_parent)) as source:
         try:
             target = fsafe.create_exclusive(destination, name)
         except FileExistsError:
             raise MaterializeError(f"{name} appeared in the output directory during placement") from None
-        try:
-            for chunk in fsafe.stream(source, size):
-                fsafe.write_all(target, chunk)
-            _check_written(name, os.fstat(target).st_size, size)
-        except BaseException:
-            os.unlink(name, dir_fd=destination)
-            raise
-        finally:
-            os.close(target)
-    finally:
-        os.close(source)
+        with fsafe.closing(target):
+            try:
+                for chunk in fsafe.stream(source, size):
+                    fsafe.write_all(target, chunk)
+                _check_written(name, os.fstat(target).st_size, size)
+            except BaseException:
+                os.unlink(name, dir_fd=destination)
+                raise
 
 
-def _share_landed(out_fd: int, entries: Iterable[tuple[str, int]]) -> None:
-    """Give each landed ``(relative path, mode)`` its mode, reached below ``out_fd`` without following a link."""
-    for rel, mode in entries:
+def _share_landed(out_fd: int, rels: Iterable[str], mode: int) -> None:
+    """Give each landed entry its mode, reached below ``out_fd`` without following a link."""
+    for rel in rels:
         *parents, name = rel.split("/")
-        parent = fsafe.open_dir_beneath(out_fd, parents)
-        try:
-            landed = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
-        finally:
-            os.close(parent)
-        try:
+        with (
+            fsafe.closing(fsafe.open_dir_beneath(out_fd, parents)) as parent,
+            fsafe.closing(os.open(name, _NOFOLLOW, dir_fd=parent)) as landed,
+        ):
             os.fchmod(landed, mode)
-        finally:
-            os.close(landed)
-
-
-def _roll_back(out_fd: int, placed: list[str], created: list[str]) -> None:
-    """Undo a partial placement; each step is best effort so one failure cannot hide the original error."""
-    _remove_each(out_fd, reversed(placed), os.unlink)
-    _remove_each(out_fd, reversed(created), os.rmdir)
 
 
 def _remove_each(out_fd: int, rels: Iterable[str], remove: Callable[..., None]) -> None:
@@ -524,10 +477,5 @@ def _remove_each(out_fd: int, rels: Iterable[str], remove: Callable[..., None]) 
             parent = fsafe.open_dir_beneath(out_fd, parents)
         except (fsafe.MissingEntry, fsafe.UnsafeEntry):
             continue
-        try:
+        with fsafe.closing(parent), contextlib.suppress(OSError):
             remove(name, dir_fd=parent)
-        except OSError:
-            # Best effort: a rollback step that fails must not mask the error that triggered the rollback.
-            pass
-        finally:
-            os.close(parent)

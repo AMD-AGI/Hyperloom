@@ -348,18 +348,14 @@ def env_names_in(paths: Iterable[Path]) -> frozenset[str]:
 
 
 def _python_files(path: Path) -> Iterable[Path]:
+    """``path`` when it is a ``.py`` file, and the ``.py`` files below it when it is a directory: links to directories
+    followed, each directory read once (a link that points back above itself ends there)."""
     if path.is_file():
-        return (path,) if path.suffix == _PYTHON_SUFFIX else ()
-    if not path.is_dir():
-        return ()
-    return _python_files_below(path)
-
-
-def _python_files_below(directory: Path) -> Iterable[Path]:
-    """The ``.py`` files below ``directory``, links to directories followed, each directory read once (a link that
-    points back above itself ends there)."""
+        if path.suffix == _PYTHON_SUFFIX:
+            yield path
+        return
     seen: set[str] = set()
-    for current, directories, files in os.walk(directory, followlinks=True):
+    for current, directories, files in os.walk(path, followlinks=True):
         real = os.path.realpath(current)
         if real in seen:
             directories.clear()

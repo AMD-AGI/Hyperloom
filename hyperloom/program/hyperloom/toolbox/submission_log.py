@@ -55,6 +55,17 @@ class LogEntry:
     def unwritten(self) -> bool:
         return self.outcome is not None and not self.settled and not self.aborted
 
+    def mark(self, record: Mapping[str, object]) -> None:
+        """Take what a line of the log after the entry's own says of it: its outcome, or that it is settled or
+        aborted."""
+        kind = record["type"]
+        if kind == OUTCOME:
+            self.outcome = record["outcome"]  # type: ignore[assignment]
+        elif kind == SETTLED:
+            self.settled = True
+        elif kind == ABORTED:
+            self.aborted = True
+
 
 def append_line(path: Path, record: Mapping[str, object]) -> None:
     """Append ``record`` to the JSON-lines file ``path`` as one line, flushed and fsynced before this returns. A new
@@ -81,6 +92,9 @@ def complete_lines(path: Path) -> list[str]:
 
 @dataclass
 class SubmissionLog:
+    """The log in the file ``path`` of the campaign ``campaign_id``, read back when it is opened. Every change is in
+    the file before the call that made it returns."""
+
     path: Path
     campaign_id: str
     _entries: dict[str, LogEntry] = field(default_factory=dict)
@@ -111,34 +125,32 @@ class SubmissionLog:
 
     def accept(self, entry: LogEntry) -> None:
         self._entries[entry.request_id] = entry
-        self._append(
-            {
-                "type": ACCEPTED,
-                "request_id": entry.request_id,
-                "branch": entry.branch,
-                "sequence": entry.sequence,
-                "request": entry.request,
-                "priority": entry.priority,
-                "queued_at": entry.queued_at,
-                **({RECIPE_DIGEST: entry.recipe_digest} if entry.recipe_digest else {}),
-            }
-        )
+        record = {
+            "type": ACCEPTED,
+            "request_id": entry.request_id,
+            "branch": entry.branch,
+            "sequence": entry.sequence,
+            "request": entry.request,
+            "priority": entry.priority,
+            "queued_at": entry.queued_at,
+        }
+        if entry.recipe_digest:
+            record[RECIPE_DIGEST] = entry.recipe_digest
+        append_line(self.path, record)
 
     def record_outcome(self, request_id: str, outcome: Mapping[str, object]) -> None:
-        self._entries[request_id].outcome = outcome
-        self._append({"type": OUTCOME, "request_id": request_id, "outcome": outcome})
+        self._mark({"type": OUTCOME, "request_id": request_id, "outcome": outcome})
 
     def settle(self, request_id: str) -> None:
-        self._entries[request_id].settled = True
-        self._append({"type": SETTLED, "request_id": request_id})
+        self._mark({"type": SETTLED, "request_id": request_id})
 
     def abort(self, request_id: str) -> None:
         """The submit failed after it was logged: the id is consumed and nothing will run."""
 
-        self._entries[request_id].aborted = True
-        self._append({"type": ABORTED, "request_id": request_id})
+        self._mark({"type": ABORTED, "request_id": request_id})
 
-    def _append(self, record: Mapping[str, object]) -> None:
+    def _mark(self, record: Mapping[str, object]) -> None:
+        self._entries[str(record["request_id"])].mark(record)
         append_line(self.path, record)
 
     def _replay(self) -> None:
@@ -147,30 +159,20 @@ class SubmissionLog:
                 record = json.loads(line)
             except json.JSONDecodeError:
                 continue  # a torn line an earlier append ran on into: neither half reads back
-            self._apply(record, number)
-
-    def _apply(self, record: Mapping[str, object], number: int) -> None:
-        kind, request_id = record["type"], str(record["request_id"])
-        if kind == ACCEPTED:
-            branch = str(record["branch"])
-            sequence = int(record["sequence"])  # type: ignore[call-overload]
-            self._sequences[branch] = max(self._sequences.get(branch, 0), sequence)
-            self._entries[request_id] = LogEntry(
-                request_id,
-                branch,
-                sequence,
-                record["request"],  # type: ignore[arg-type]
-                int(record["priority"]),  # type: ignore[call-overload]
-                float(record["queued_at"]),  # type: ignore[arg-type]
-                recipe_digest=str(record.get(RECIPE_DIGEST) or ""),
-            )
-            return
-        entry = self._entries.get(request_id)
-        if entry is None:
-            raise ValueError(f"{self.path}:{number}: {kind} entry for the unlogged request {request_id}")
-        if kind == OUTCOME:
-            entry.outcome = record["outcome"]  # type: ignore[assignment]
-        elif kind == SETTLED:
-            entry.settled = True
-        elif kind == ABORTED:
-            entry.aborted = True
+            kind, request_id = record["type"], str(record["request_id"])
+            if kind == ACCEPTED:
+                branch, sequence = str(record["branch"]), int(record["sequence"])
+                self._sequences[branch] = max(self._sequences.get(branch, 0), sequence)
+                self._entries[request_id] = LogEntry(
+                    request_id,
+                    branch,
+                    sequence,
+                    record["request"],
+                    int(record["priority"]),
+                    float(record["queued_at"]),
+                    recipe_digest=str(record.get(RECIPE_DIGEST) or ""),
+                )
+            elif request_id in self._entries:
+                self._entries[request_id].mark(record)
+            else:
+                raise ValueError(f"{self.path}:{number}: {kind} entry for the unlogged request {request_id}")

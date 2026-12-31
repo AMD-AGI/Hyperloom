@@ -20,6 +20,7 @@ from hyperloom.measure.runner.card_watch import (
     BEFORE_TEST,
     DURING_TEST,
     ENDED_AT_SIGHTING,
+    GONE_ON_REREAD,
     CardStatement,
     CardWatch,
 )
@@ -329,3 +330,49 @@ def test_a_holder_that_outlasts_the_settle_time_before_the_test_is_foreign_and_a
     assert sum(settle_clock.sleeps) == pytest.approx(EXCESS_SETTLE_SEC)
     with pytest.raises(RunnerFailure, match=r"pid 900 on card 1, first seen \S+ before the test"):
         watch.enforce_guard()
+
+
+def _with_and_without_a_holder(tree: KernelTree) -> tuple[CardReading, CardReading]:
+    """What the machine reads as while a process outside the test holds card 1, and what it reads as without."""
+    tree.process(900, command=("python3", "held.py"))
+    without = read_the_machine((0, 1), kfd=tree.kfd, procfs=tree.procfs)
+    tree.holds(900, 1)
+    return read_the_machine((0, 1), kfd=tree.kfd, procfs=tree.procfs), without
+
+
+def test_a_holder_seen_during_the_test_counts_when_the_look_cannot_read_the_cards_again(
+    tree: KernelTree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The enforcing look reads again to let a short-lived holder go; a read that cannot say lets nothing go."""
+    held, _ = _with_and_without_a_holder(tree)
+    reads = iter([held])
+    unreadable = CardReading(unavailable="no AMD GPU driver")
+    monkeypatch.setattr(card_occupancy, "read_holders", lambda cards: next(reads, unreadable))
+    watch = _watch(tree)
+
+    watch.check(DURING_TEST)
+
+    with pytest.raises(RunnerFailure, match=r"pid 900 on card 1, first seen \S+ during the test: python3 held.py$"):
+        watch.enforce_guard()
+    assert watch.statement().state == CARD_FOREIGN  # type: ignore[union-attr]
+
+
+def test_a_holder_gone_at_one_look_and_still_there_at_a_later_one_refuses_with_the_time_it_was_first_seen(
+    tree: KernelTree, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held, free = _with_and_without_a_holder(tree)
+    reads = iter([held, free])
+    monkeypatch.setattr(card_occupancy, "read_holders", lambda cards: next(reads, held))
+    clock = itertools.count(1_700_000_000)
+    watch = _watch(tree, clock=lambda: float(next(clock)))
+
+    watch.check(DURING_TEST)
+    watch.enforce_guard()
+    assert watch.statement().state == CARD_CLEAN  # type: ignore[union-attr]
+    seen = "pid 900 on card 1, first seen 2023-11-14T22:13:20Z during the test"
+    assert (watch.observation() or "").endswith(f"{seen}, {GONE_ON_REREAD}: python3 held.py")
+    watch.check(DURING_TEST)
+
+    with pytest.raises(RunnerFailure, match=f"{seen}: python3 held.py$"):
+        watch.enforce_guard()
+    assert watch.observation() is None

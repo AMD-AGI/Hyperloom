@@ -314,15 +314,13 @@ def lineage_blackboard(
 
 
 def freeze_base_at(session: Path, commit: str) -> None:
-    """Freeze the fixture base as ``session``'s with its client pinned at ``commit``, the commit of the stand-in
-    InferenceX repository a real runner checks out for the sheet."""
+    """Freeze the fixture base as ``session``'s with its client pinned at ``commit``."""
     base = base_launch()
     freeze_base(session, replace(base, client=replace(base.client, commit=commit)))
 
 
 def pin_inferencex_at(commit: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Pin this install's InferenceX client at ``commit``, the stand-in repository's, so a base frozen there is on the
-    pin."""
+    """Pin this install's InferenceX client at ``commit``, so a base frozen there is on the pin."""
     monkeypatch.setattr(frozen_base, "INFERENCEX_CLIENT_COMMIT", commit)
 
 
@@ -342,6 +340,5 @@ def pinned_runner_python(directory: Path, commit: str) -> str:
 
 def stage_runner_cache(tmp: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Name, as this host's runner cache, one below ``tmp`` that already holds a staging that verifies: a local toolbox
-    tells its runners this host's cache, and the stand-in InferenceX repository is not at the commit the staging pins,
-    so a runner that staged from it would refuse the staging."""
+    tells its runners this host's cache, and a runner stages nothing itself."""
     monkeypatch.setenv(CACHE_ENV, str(stage_into(tmp / "runner-cache").parents[1]))

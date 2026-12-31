@@ -132,28 +132,21 @@ def baseline_prefix_cache_refusal(round_dir: Path) -> str:
     """
     if not is_round_folder(round_dir):
         raise RoundUnreadable(f"{round_dir}: not an inference_suite run_dir")
-    return _suite_round_refusal(round_dir, _server_log(round_dir))
-
-
-def _suite_round_refusal(run_dir: Path, log: str | None) -> str:
+    log = _server_log(round_dir)
     try:
-        folder = RoundFolder.read(run_dir)
+        folder = RoundFolder.read(round_dir)
     except (OSError, ValueError) as error:
-        raise RoundUnreadable(f"{run_dir}: {error}") from error
+        raise RoundUnreadable(f"{round_dir}: {error}") from error
     if folder.launch is None or not folder.measurement()["valid_measurement"]:
         return ""
     framework = folder.launch.framework.name.value
-    return _cacheless_refusal(
-        run_dir,
-        {
-            "framework": framework,
-            "observed_server_config": observed_server_config_from_log(log, framework) if log else {},
-        },
-    )
-
-
-def _cacheless_refusal(run_dir: Path, evidence: dict[str, Any]) -> str:
-    measured: dict[str, Any] = {"status": "succeeded", "workspace": str(run_dir), "launch_evidence": evidence}
+    observed = observed_server_config_from_log(log, framework) if log else {}
+    # The round as main's check takes it: a succeeded row, which the check turns into a failed one with its reason.
+    measured: dict[str, Any] = {
+        "status": "succeeded",
+        "workspace": str(round_dir),
+        "launch_evidence": {"framework": framework, "observed_server_config": observed},
+    }
     refuse_cacheless_agentx_baseline(measured)
     return str(measured.get("error") or "") if measured["status"] != "succeeded" else ""
 

@@ -43,10 +43,9 @@ from hyperloom.sandbox.card_occupancy import CardReading, read_listed
 from hyperloom.sandbox.gated_pool import CardsHeld
 from hyperloom.sandbox.local import LocalSandboxProvider
 from hyperloom.sandbox.socket import SandboxUnavailable
-from hyperloom.contracts.blackboard.records import LeaseStart
 from hyperloom.contracts.blackboard.vocab import LeaseKind
 from hyperloom.contracts.toolbox import RejectionCode, BranchLease, LeaseCharge, MeasurementCapacity, RequestRejected
-from hyperloom.toolbox.lease_ledger import LeaseLedger
+from hyperloom.toolbox.lease_ledger import LeaseLedger, lease_start
 
 __all__ = [
     "BranchLeases",
@@ -91,7 +90,8 @@ class BranchLeases:
 
     ``area`` is the directory the leases' working directories are made in, each holder's in a directory of its own
     (:meth:`holder_area`), so a holder's agent may be shown its own leases and no other's; ``cards_per_test`` the
-    cards one test of the session needs, ``env`` the environment a lease's commands start from. All state is
+    cards one test of the session needs, ``env`` the environment a lease's commands start from: a measured child's
+    (:func:`~hyperloom_common.child_env.without_credentials`) without a mask of the visible cards. All state is
     guarded by one lock, so a lease and its release may race from any task or thread: a lease's cards go back exactly
     once. ``on_release`` is called after cards went back (on the thread that released, or on the one that waited for
     them to be freed), so the toolbox can start the tests they now let run. ``drain`` says how a released lease's
@@ -112,15 +112,13 @@ class BranchLeases:
         self._area = area
         self.cards_per_test = cards_per_test
         self.idle_for_sharing: Callable[[], bool] | None = None
-        self._env = _agent_env(env)
+        self._env = without_credentials({name: value for name, value in env.items() if name not in GPU_MASK_ENV_NAMES})
         self._guard = threading.Lock()
         self._promised: dict[str, int] = {}
         self._granted: dict[str, BranchLease] = {}
         self._closed = False
         self.on_release: Callable[[], None] = _nothing
-        self._read = drain.read
-        self._drain_sec = drain.drain_sec
-        self._recheck_sec = drain.recheck_sec
+        self._drain = drain
         self._held_out: set[int] = set()
         self._stopped = threading.Event()
         self._unread = ""
@@ -151,7 +149,7 @@ class BranchLeases:
         """Whether a lease of ``cards`` would leave as many cards as one test needs, as far as the pool's size goes."""
 
         with self._guard:
-            return self._leaves_a_test(cards)
+            return self._capacity().measurement_cards - cards >= self.cards_per_test
 
     def check(self, cards: int) -> None:
         """Refuse, as :meth:`lease` would now, a lease of ``cards`` that would leave fewer cards than one test needs.
@@ -199,17 +197,7 @@ class BranchLeases:
             if shared and (busy := self._busy(gpu_ids)):
                 raise SandboxUnavailable(f"cannot confirm the shared card is free: {busy[gpu_ids[0]]}")
             lease = self._grant(holder, gpu_ids, root)
-            start = LeaseStart(
-                lease_id=lease.lease_id,
-                holder=holder,
-                branch_id=charge.branch,
-                kind=charge.kind,
-                cards=cards,
-                started_at=self.ledger.clock(),
-                tool=charge.tool,
-                gpu_ids=gpu_ids,
-            )
-            await self._recorded(start)
+            await self._recorded(lease, charge)
             return lease
         except BaseException:
             self._forget(holder, gpu_ids)
@@ -237,7 +225,7 @@ class BranchLeases:
         self._give_back(lease_id, [card for card in lease.gpu_ids if card not in busy])
         if busy:
             name = f"hl-lease-drain-{lease_id}"
-            threading.Thread(target=self._drain, args=(lease_id, busy), name=name, daemon=True).start()
+            threading.Thread(target=self._wait_drained, args=(lease_id, busy), name=name, daemon=True).start()
 
     def close(self) -> None:
         """Release every lease and refuse the waiting ones their cards."""
@@ -257,11 +245,18 @@ class BranchLeases:
         leased = sum(self._promised.values()) + len(self._held_out) + len(withheld)
         return MeasurementCapacity(total, usable, leased_cards=min(leased, usable))
 
-    def _leaves_a_test(self, cards: int) -> bool:
-        return self._capacity().measurement_cards - cards >= self.cards_per_test
-
     def _check(self, cards: int) -> None:
-        refuse_unfit_cards(cards, self._capacity().measurement_cards, self.cards_per_test)
+        """Refuse a lease of ``cards`` the cards tests can run on now do not allow; the caller holds the lock."""
+
+        measuring = self._capacity().measurement_cards
+        if cards < 1:
+            raise RequestRejected(f"a lease needs at least one card, not {cards}")
+        if measuring - cards < self.cards_per_test:
+            raise RequestRejected(
+                f"leasing {cards} of the {measuring} cards tests run on would leave fewer than the "
+                f"{self.cards_per_test} one test needs",
+                RejectionCode.LEASE_LEAVES_NO_MEASUREMENT,
+            )
 
     def _promise(self, holder: str, cards: int, charge: LeaseCharge) -> bool:
         """Reserve cards, returning whether this is the exclusive, interruptible single-card lease."""
@@ -304,14 +299,15 @@ class BranchLeases:
         reason = "the toolbox is closing" if self._closed else f"not freed within {wait:g} s{held}"
         raise SandboxUnavailable(f"no {cards} cards for the branch sandbox lease: {reason}")
 
-    async def _recorded(self, start: LeaseStart) -> None:
-        """Record ``start``; a lease the blackboard did not record is withdrawn, its cards left to the caller."""
+    async def _recorded(self, lease: BranchLease, charge: LeaseCharge) -> None:
+        """Record the grant of ``lease``; one the blackboard did not record is withdrawn, its cards left to the
+        caller."""
 
         try:
-            await self.ledger.started(start)
+            await self.ledger.started(lease_start(lease, charge, self.ledger.clock()))
         except BaseException:
             with self._guard:
-                self._granted.pop(start.lease_id, None)
+                self._granted.pop(lease.lease_id, None)
             raise
 
     def _grant(self, holder: str, gpu_ids: tuple[int, ...], root: Path | None) -> BranchLease:
@@ -331,7 +327,7 @@ class BranchLeases:
     def _busy(self, cards: Sequence[int]) -> dict[int, str]:
         """Shared use needs positive clearance, including compute queues with no resident memory."""
 
-        reading = self._read(cards)
+        reading = self._drain.read(cards)
         if reading.unavailable is not None:
             if self.idle_for_sharing is not None:
                 return dict.fromkeys(cards, reading.unavailable)
@@ -361,13 +357,14 @@ class BranchLeases:
         self.ledger.returned(lease_id, cards)
         self.on_release()
 
-    def _drain(self, lease_id: str, busy: dict[int, str]) -> None:
+    def _wait_drained(self, lease_id: str, busy: dict[int, str]) -> None:
         """Read ``busy`` again until nothing is listed on them, giving each card back as it is freed: every second for
-        ``drain_sec``, then, the cards kept out with a warning, every ``recheck_sec``; until the leases close."""
+        the drain time, then, the cards kept out with a warning, every recheck time; until the leases close."""
 
-        deadline = time.monotonic() + self._drain_sec
+        drain_sec, recheck_sec = self._drain.drain_sec, self._drain.recheck_sec
+        deadline = time.monotonic() + drain_sec
         kept_out = False
-        while busy and not self._stopped.wait(self._recheck_sec if kept_out else min(_DRAIN_STEP_SEC, self._drain_sec)):
+        while busy and not self._stopped.wait(recheck_sec if kept_out else min(_DRAIN_STEP_SEC, drain_sec)):
             still = self._busy(tuple(busy))
             freed = [card for card in busy if card not in still]
             self._give_back(lease_id, freed)
@@ -381,8 +378,8 @@ class BranchLeases:
                     "cards of lease %s still hold memory %g s after its release; kept out of the pool and read again "
                     "every %g s: %s",
                     lease_id,
-                    self._drain_sec,
-                    self._recheck_sec,
+                    drain_sec,
+                    recheck_sec,
                     held,
                 )
 
@@ -409,30 +406,5 @@ def lease_wait(wait_sec: float | None) -> float:
     return float(wait_sec)
 
 
-def refuse_unfit_cards(cards: int, measuring: int, cards_per_test: int) -> None:
-    """The refusals of a lease of ``cards`` cards: ``measuring`` is the cards tests can run on now.
-
-    Raises:
-        RequestRejected: ``invalid_request`` for fewer than one card, ``lease_leaves_no_measurement`` when fewer than
-            one test's cards would be left.
-    """
-
-    if cards < 1:
-        raise RequestRejected(f"a lease needs at least one card, not {cards}")
-    if measuring - cards < cards_per_test:
-        raise RequestRejected(
-            f"leasing {cards} of the {measuring} cards tests run on would leave fewer than the "
-            f"{cards_per_test} one test needs",
-            RejectionCode.LEASE_LEAVES_NO_MEASUREMENT,
-        )
-
-
 def _nothing() -> None:
     """The release hook of a holder of cards that has nothing to start when they come back."""
-
-
-def _agent_env(env: Mapping[str, str]) -> dict[str, str]:
-    """``env`` as a measured child gets it (:func:`~hyperloom_common.child_env.without_credentials`), without a mask
-    of the visible cards."""
-
-    return without_credentials({name: value for name, value in env.items() if name not in GPU_MASK_ENV_NAMES})

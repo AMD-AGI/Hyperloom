@@ -63,7 +63,6 @@ from hyperloom.common.workload_defaults import (
 )
 from hyperloom.common.workspace import session_dir
 from hyperloom.rounds.shipped_configs import shipped_config
-from hyperloom.frameworks.framework_paths import ENV_FLYDSL_EXTRA_SOURCE_DIRS, flydsl_extra_source_dirs
 from hyperloom.launch.server_args import (
     WorkloadTokenWindow,
     dedup_vllm_server_args,
@@ -644,14 +643,8 @@ def _pin_accuracy_eval_envs(envs: dict[str, Any]) -> None:
         envs[ENV_EVAL_TOKENIZED_REQUESTS] = _eval_tok_env
 
 
-def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None, flydsl_source_dirs: bool) -> None:
+def _pin_runtime_build_envs(bench: dict[str, Any], model_path: str | None) -> None:
     envs = bench["envs"]
-    # FlyDSL folds only same-directory helpers into its JIT cache key, so a patched
-    # helper one directory over is served from a stale binary. Naming the roots
-    # folds their sources into the key. Only the run that applied such a patch has
-    # that hazard; setdefault so an operator-set value (YAML / extra_envs) wins.
-    if flydsl_source_dirs and (_flydsl_dirs := flydsl_extra_source_dirs()):
-        envs.setdefault(ENV_FLYDSL_EXTRA_SOURCE_DIRS, _flydsl_dirs)
     # sglang FP8 per-channel/per-token CK fast path: a dense FP8 checkpoint
     # with per-channel weight + per-token (dynamic) activation falls into the
     # slow unfused _apply_fallback_scaled_mm in sglang's apply_fp8_linear
@@ -837,7 +830,6 @@ class MaterializeOptions:
     out_name: str = "baseline_config.with_envs.yaml"
     establish_quality_ref: bool = False
     quality_ref: str | None = None
-    flydsl_source_dirs: bool = False
     server_base: ServerBase | None = None
 
 
@@ -951,7 +943,7 @@ def materialize_config_with_envs(
     _finalize_framework_server_args(bench, window)
     _pin_client_model_access(bench, target.model_path)
     _pin_accuracy_eval_envs(envs)
-    _pin_runtime_build_envs(bench, target.model_path, options.flydsl_source_dirs)
+    _pin_runtime_build_envs(bench, target.model_path)
     _fill_platform_envs(bench, base)
     _apply_caller_removals(envs, framework_env, launch.remove_args, launch.unset_envs)
     _restate_profile_capture(envs, framework_env, window, replace_args)

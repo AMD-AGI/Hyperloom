@@ -133,7 +133,7 @@ class BootGuard:
 
         def watch() -> None:
             while not stop.wait(poll):
-                if self._ready_since(started):
+                if any(stamp.ready_unix >= started for stamp in _stamps(self._output_dir)):
                     return
                 now = time.time()
                 builds.observe(now, self._building(started))
@@ -149,13 +149,6 @@ class BootGuard:
         finally:
             stop.set()
             thread.join(timeout=poll + 1)
-
-    def _ready_since(self, started: float) -> bool:
-        try:
-            stamps = list(self._output_dir.rglob(READY_STAMP))
-        except OSError:
-            return False
-        return any((read := _read_stamp(stamp)) is not None and read.ready_unix >= started for stamp in stamps)
 
     def _building(self, started: float) -> str | None:
         """The module aiter is building, as the last line of the newest server log written since ``started`` says (an
@@ -207,12 +200,23 @@ def _last_line(path: Path) -> str:
     return lines[-1] if lines else ""
 
 
-def _read_stamp(stamp: Path) -> ReadyStamp | None:
-    """The ready stamp at ``stamp``; ``None`` for one that records none or cannot be read."""
+def read_ready_stamp(directory: Path) -> ReadyStamp | None:
+    """The stamp beside a round's server log, or ``None`` when the round left none or it cannot be read; its
+    ``boot_sec`` is 0 for a round that found its server ready."""
     try:
-        return parse_ready_stamp(stamp.read_text(encoding=_UTF8))
+        return parse_ready_stamp((directory / READY_STAMP).read_text(encoding=_UTF8))
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def _stamps(directory: Path) -> list[ReadyStamp]:
+    """The ready stamp of every round below ``directory`` that left one that can be read; none when the tree cannot be
+    walked."""
+    try:
+        rounds = [stamp.parent for stamp in directory.rglob(READY_STAMP)]
+    except OSError:
+        return []
+    return [stamp for stamp in map(read_ready_stamp, rounds) if stamp is not None]
 
 
 def boot_seconds(directory: Path) -> float | None:
@@ -221,27 +225,12 @@ def boot_seconds(directory: Path) -> float | None:
     A test boots its server once, in its first round, and its later rounds reuse it and stamp no boot, so the longest
     one is the boot of the test. A stamp that cannot be read is no boot.
     """
-    try:
-        stamps = list(directory.rglob(READY_STAMP))
-    except OSError:
-        return None
-    booted = [read.boot_sec for read in map(_read_stamp, stamps) if read is not None and read.boot_sec > 0.0]
-    return max(booted, default=None)
+    return max((stamp.boot_sec for stamp in _stamps(directory) if stamp.boot_sec > 0.0), default=None)
 
 
 def server_ready(directory: Path) -> bool:
     """Whether a round below ``directory`` stamped its server ready; a stamp that cannot be read is not ready."""
-    try:
-        stamps = list(directory.rglob(READY_STAMP))
-    except OSError:
-        return False
-    return any(_read_stamp(stamp) is not None for stamp in stamps)
-
-
-def read_ready_stamp(directory: Path) -> ReadyStamp | None:
-    """The stamp beside a round's server log, or ``None`` when the round left none or it cannot be read; its
-    ``boot_sec`` is 0 for a round that found its server ready."""
-    return _read_stamp(directory / READY_STAMP)
+    return bool(_stamps(directory))
 
 
 #: The ``progress.json`` key the runner sets once a round's server has reported ready.
