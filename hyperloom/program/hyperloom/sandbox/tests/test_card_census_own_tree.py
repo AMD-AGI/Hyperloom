@@ -1010,16 +1010,16 @@ def test_a_single_card_server_and_its_served_probe_read_clean_whatever_each_drif
 
 
 def test_memory_beyond_the_tolerance_per_holder_is_unaccounted_for_on_a_card_of_two_holders(tmp_path: Path) -> None:
-    """The same server and probe, each at what its files say, and 1.1 GiB more listed on the card than any process of
-    the container reports (a holder's memory the kernel lists twice the tolerance off): more than the tolerance for each
-    of the two holders, so the first look reports it."""
+    """The same server and probe, each at what its files say, and 100 MiB more listed on the card than the tolerance for
+    each of the two holders and the context save areas of their six queues: the first look reports it."""
     tree = _pod(tmp_path)
     tree.process(2100, command=("python3", "-m", "hyperloom.measure.runner"))
     tree.process(2153, parent=2100, command=("python3", "-m", "sglang.launch_server"))
     tree.process(2400, parent=2100, command=("python3", "probe.py"))
     tree.renders(2153, _SPAWN_CARD, kib=_PROBE_SERVER_VRAM >> 10)
     tree.renders(2400, _SPAWN_CARD, kib=_PROBE_VRAM >> 10)
-    tree.holds(_SOLO_HOST, _SPAWN_CARD, vram=_PROBE_SERVER_VRAM + (1100 << 20), queues=4)
+    allowed = 2 * card_occupancy.UNACCOUNTED_VRAM_TOLERANCE + 6 * card_occupancy.QUEUE_CONTEXT_VRAM
+    tree.holds(_SOLO_HOST, _SPAWN_CARD, vram=_PROBE_SERVER_VRAM + allowed + (100 << 20), queues=4)
     tree.holds(_SOLO_CHILD_HOST, _SPAWN_CARD, vram=_PROBE_VRAM, queues=2)
     own = OwnProcesses(frozenset({2100}), procfs=tree.procfs)
 

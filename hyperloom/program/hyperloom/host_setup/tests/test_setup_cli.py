@@ -1533,7 +1533,7 @@ def test_isolated_vllm_wheel_install_proceeds_on_an_atom_host(tmp_path: Path):
     assert "would create/update isolated vLLM venv" in res.stdout
 
 
-# vllm/vllm-openai-rocm:v0.35.0-rocm101 ships vLLM on a ROCm 10.1 / torch HIP 7.16 stack no install route covers.
+# vllm/vllm-openai-rocm:v0.36.0-rocm101 ships vLLM on a ROCm 10.1 / torch HIP 7.16 stack no install route covers.
 _UNROUTABLE_VLLM_STACK = 'detect_vllm_stack() { echo "10.1|7.16.0"; }\n'
 _MAIN_ONLY_INSTALLS = "base_preflight() { :; }\nresolve_credentials() { :; }\n"
 

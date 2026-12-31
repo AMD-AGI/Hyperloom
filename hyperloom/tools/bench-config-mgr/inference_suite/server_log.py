@@ -89,6 +89,29 @@ READY_MARKERS: tuple[str, ...] = (
     '{"event":"ready"',
 )
 
+#: What reports a wave that faulted: ROCr's status for it, or the line it prints before it aborts the process for a
+#: memory fault. ROCr suspends the queue the wave ran on, so work on that queue never completes. A failed HSA call
+#: reports other statuses (``HSA_STATUS_ERROR_OUT_OF_RESOURCES``), which a server may survive.
+_GPU_FAULT = re.compile(
+    r"\bHSA_STATUS_ERROR_(?:MEMORY_FAULT|MEMORY_APERTURE_VIOLATION|EXCEPTION|ILLEGAL_INSTRUCTION)\b"
+    r"|\bMemory access fault by GPU node\b"
+)
+#: How much of the line that reports a GPU fault is kept, and how much of that may come before the words that report it.
+_GPU_FAULT_MAX_CHARS = 240
+_GPU_FAULT_LEAD_CHARS = 120
+
+
+def _gpu_fault_excerpt(line: str) -> str | None:
+    """``line`` when it reports a GPU fault, cut to the part around the words that report it when it is longer than
+    :data:`_GPU_FAULT_MAX_CHARS`; ``None`` when it reports none."""
+    text = line.strip()
+    found = _GPU_FAULT.search(text)
+    if found is None:
+        return None
+    start = min(max(0, found.start() - _GPU_FAULT_LEAD_CHARS), max(0, len(text) - _GPU_FAULT_MAX_CHARS))
+    return text[start : start + _GPU_FAULT_MAX_CHARS].strip()
+
+
 #: SGLang's per-rank lines around a model's weight load. Every rank logs both, under its own prefix (``[<time> TP3]``),
 #: and logs ``Load weight end`` before the barrier that waits for the other ranks, so one rank's end says nothing about
 #: the others. vLLM logs its ``Loading weights took`` once per node, from the first rank only and before the others are
@@ -225,6 +248,8 @@ class LogScan(NamedTuple):
     server_line: str | None = None
     #: The weight-load begin and end lines the server log gained, in order, as ``(rank, ended)``.
     weight_loads: tuple[tuple[str, bool], ...] = ()
+    #: The first line a server log gained in this pass that reports a GPU fault, ``None`` when none gained one.
+    gpu_fault: str | None = None
 
     def including(self, scan: "_IncrementScan", previous_offset: int) -> "LogScan":
         """What this pass has found once one log's increment is folded in."""
@@ -236,6 +261,7 @@ class LogScan(NamedTuple):
             saw_measured_begin=self.saw_measured_begin or scan.saw_measured_begin,
             server_line=self.server_line,
             weight_loads=self.weight_loads + scan.weight_loads,
+            gpu_fault=self.gpu_fault,
         )
 
 
@@ -253,6 +279,8 @@ class _IncrementScan(NamedTuple):
     last_line: str | None = None
     #: The weight-load begin and end lines among the increment's whole lines, in order, as ``(rank, ended)``.
     weight_loads: tuple[tuple[str, bool], ...] = ()
+    #: The first of the increment's whole lines that reports a GPU fault, ``None`` when none does.
+    gpu_fault: str | None = None
 
 
 #: Access lines for the endpoints monitors poll on their own tick. An HTTP front end whose engine died keeps answering
@@ -302,8 +330,10 @@ class LogCursor:
             self.offsets[path] = scan.offset
             self.residuals[path] = scan.residual
             found = found.including(scan, prev)
-            if scan.last_line is not None and (path == server_log_path or Path(path).name == _SERVER_LOG_NAME):
-                found = found._replace(server_line=scan.last_line)
+            if path == server_log_path or Path(path).name == _SERVER_LOG_NAME:
+                found = found._replace(
+                    server_line=scan.last_line or found.server_line, gpu_fault=found.gpu_fault or scan.gpu_fault
+                )
         return found
 
 
@@ -340,6 +370,7 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
     active = not complete or bool(spoken)
     # Whole lines only: a line split across two reads is counted once, from the read that completes it.
     weight_loads = tuple(event for event in map(_weight_load_event, complete) if event is not None)
+    faults = (excerpt for excerpt in map(_gpu_fault_excerpt, complete) if excerpt is not None)
     return _IncrementScan(
         size,
         saw_ready,
@@ -349,6 +380,7 @@ def _scan_increment(path: str, from_offset: int, residual: str = "") -> _Increme
         active=active,
         last_line=spoken[-1] if spoken else None,
         weight_loads=weight_loads,
+        gpu_fault=next(faults, None),
     )
 
 

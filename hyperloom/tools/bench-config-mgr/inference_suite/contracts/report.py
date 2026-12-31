@@ -68,6 +68,8 @@ class FailedStep(str, Enum):
     SERVER_EXITED_BEFORE_READY = "server_exited_before_ready"
     #: The server stayed up but reports a model it could not prepare (``FrameworkFacts.prepare_status``).
     SERVER_MODEL_FAILED = "server_model_failed"
+    #: The server logged a GPU fault and then exited, or was still not ready after its grace.
+    SERVER_GPU_FAULT = "server_gpu_fault"
     #: ``hung_before_ready``.
     SERVER_SILENT_BEFORE_READY = "server_silent_before_ready"
     #: ``SERVER_BOOT_TIMEOUT_RC``.

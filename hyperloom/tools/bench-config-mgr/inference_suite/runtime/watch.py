@@ -4,8 +4,8 @@
 """The round's stop gates: what ends a round, or the server it runs against, before it finishes.
 
 :class:`RoundGate` holds the round to its cancel, its absolute deadline and its budget. :class:`ServerWatch` reads the
-server's log as it grows: before ready, an exit, the boot budget and pre-ready silence end the boot; once live, a
-death or a silence ends the round. Each gate that trips names a :class:`FailedStep`. A server whose log's last line
+server's log as it grows: before ready, an exit, a GPU fault, the boot budget and pre-ready silence end the boot; once
+live, a death or a silence ends the round. Each gate that trips names a :class:`FailedStep`. A server whose log's last line
 says aiter started building a JIT module is working, for as long as a module of its kind may take to build, and that
 time does not count against the boot budget.
 
@@ -14,6 +14,10 @@ large-checkpoint load can spend half an hour without a line, CPU-busy or IO-boun
 well, so CPU use extends the silence only up to :data:`PRE_READY_BUSY_SILENCE_SEC`. A server whose resident memory or
 reads keep growing is making progress, which a spin does not: that restarts the silence like a log line, and only the
 boot budget bounds it. A server that neither writes, grows nor uses CPU for the pre-ready silence limit is hung.
+
+A GPU fault ends a boot whatever else its processes do. The runtime aborts the rank that faulted, and the server exits
+once it notices. Where the runtime leaves that rank running, it never answers and the others wait for it with a busy
+CPU, so the boot has :data:`GPU_FAULT_GRACE_SEC` after the fault to exit by itself or to be ready after all.
 """
 
 from __future__ import annotations
@@ -31,6 +35,9 @@ from inference_suite.server_log import LogCursor, aiter_build_module, death_exce
 
 #: How often a wait looks up from what it waits on to check its gates.
 POLL_SEC = 0.5
+
+#: How long a boot may go on after its log reports a GPU fault.
+GPU_FAULT_GRACE_SEC = 300.0
 
 #: Asked at each poll; a non-empty answer is why the round was cancelled.
 Cancel = Callable[[], str]
@@ -147,6 +154,12 @@ class _Build:
         return min(now - self.since, module_build_limit_sec(self.module))
 
 
+@dataclass(frozen=True)
+class _GpuFault:
+    line: str
+    at: float
+
+
 class ServerWatch:
     """What the server's log has said since ``offset``, and the server gates it decides."""
 
@@ -165,6 +178,7 @@ class ServerWatch:
         self._last_output = now
         self._build: _Build | None = None
         self._built_sec = 0.0
+        self._gpu_fault: _GpuFault | None = None
         self.ready_logged = False
         self._loading_ranks: set[str] = set()
         self._loads_ended: dict[str, int] = {}
@@ -186,6 +200,8 @@ class ServerWatch:
         scan = self._cursor.advance(self._log)
         self.ready_logged = self.ready_logged or scan.saw_ready
         self._follow_weight_loads(scan.weight_loads)
+        if self._gpu_fault is None and scan.gpu_fault is not None:
+            self._gpu_fault = _GpuFault(scan.gpu_fault, now)
         if scan.grew:
             self._last_output = now
         if scan.server_line is not None:
@@ -261,8 +277,7 @@ class ServerWatch:
 
     def before_ready(self, now: float, exit_code: int | None) -> Stop | None:
         if exit_code is not None:
-            detail = self._death(f"the server exited with code {exit_code} before it was ready")
-            return Stop(FailedStep.SERVER_EXITED_BEFORE_READY, detail)
+            return self._exited(now, exit_code)
         boot = self._boot_sec(now)
         if boot >= self._deadlines.boot_sec:
             return Stop(FailedStep.SERVER_BOOT_TIMEOUT, f"not ready after {boot:.1f}s of boot, aiter builds excluded")
@@ -281,6 +296,25 @@ class ServerWatch:
                 FailedStep.SERVER_SILENT_BEFORE_READY, f"{detail} while its processes stayed busy, which may be a spin"
             )
         return None
+
+    def _exited(self, now: float, exit_code: int) -> Stop:
+        """The stop of a boot whose server exited: for the GPU fault its log reports, when it reports one."""
+        # The server may have written its last lines after this poll read the log.
+        self.advance(now)
+        fault = self._gpu_fault
+        if fault is not None:
+            detail = f"exited with code {exit_code} {now - fault.at:.1f}s after a GPU fault: {fault.line}"
+            return Stop(FailedStep.SERVER_GPU_FAULT, detail)
+        detail = self._death(f"the server exited with code {exit_code} before it was ready")
+        return Stop(FailedStep.SERVER_EXITED_BEFORE_READY, detail)
+
+    def faulted(self, now: float) -> Stop | None:
+        """The stop of a boot whose log reported a GPU fault :data:`GPU_FAULT_GRACE_SEC` ago or longer. A poll asks once
+        it has found the server not ready, so a server that is ready when its grace ends is kept."""
+        fault = self._gpu_fault
+        if fault is None or now - fault.at < GPU_FAULT_GRACE_SEC:
+            return None
+        return Stop(FailedStep.SERVER_GPU_FAULT, f"not ready {now - fault.at:.1f}s after a GPU fault: {fault.line}")
 
     def _growth_evidence(self, flat: float, joint: str) -> str:
         """What the memory and IO readings showed, after ``joint``; empty when neither was watched."""
@@ -338,6 +372,7 @@ __all__ = [
     "BootReaders",
     "CPU_ACTIVE_SHARE",
     "CPU_SAMPLE_SEC",
+    "GPU_FAULT_GRACE_SEC",
     "IO_GROWTH_BYTES",
     "POLL_SEC",
     "RSS_GROWTH_BYTES",

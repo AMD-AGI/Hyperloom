@@ -179,6 +179,7 @@ def test_failed_step_is_a_closed_list() -> None:
         "gpus_unavailable",
         "server_exited_before_ready",
         "server_model_failed",
+        "server_gpu_fault",
         "server_silent_before_ready",
         "server_boot_timeout",
         "server_stalled",

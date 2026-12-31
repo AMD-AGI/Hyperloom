@@ -171,6 +171,13 @@ it.
   PyTorch profiler a replayed kernel no longer gets the module of an eager kernel of its name. See
   [Upgrade](reference/upgrade.md#required-a-second-tracer-declared-as-an-entry-point-is-no-longer-asked).
 
+- **The validated vLLM stack is 0.36.0 (ROCm 10.1 docker image and source build).** The recommended image is
+  `docker.io/vllm/vllm-openai-rocm:v0.36.0-rocm101` (docs, examples and the installer hint), and the bare-metal
+  defaults are `VLLM_VERSION=0.36.0` with `VLLM_SOURCE_REF` at the `v0.36.0` release commit. vLLM 0.36.0 publishes
+  only a ROCm 10.1 wheel, so the ROCm 7.2.x wheel route still stops before any change. The bare-metal source route now
+  stops on Python 3.10, which vLLM no longer supports. Upgrade note: move from `v0.35.0-rocm101` to
+  `v0.36.0-rocm101`, and use Python >= 3.11, < 3.15 for a source build. 0.36.0 removed no vLLM server argument.
+
 - **An AgentX session tests accuracy, in PRELUDE and in FINAL.** It judged correctness by the request error rate alone,
   so a change that made the model answer wrongly could be handed on, and its report said accuracy had passed. GSM8K
   now runs, in a test of its own, on the root and on each candidate of FINAL, with the draft kept and no simulated
@@ -481,6 +488,12 @@ it.
 
 ### Resolved Issues
 
+- **A test's own server is no longer refused as `foreign_process_on_card` for the memory its queues need.** In a
+  container, the kernel lists about 177 MiB more per GPU queue on an MI300X than a server's own files say, the area the
+  driver saves the queue's state in. The card guard allowed 512 MiB in all, so a server first seen with three or more
+  queues was taken for another process, and the test was ended and retried after 60 s or more. vLLM 0.36.0 opens three
+  queues within a second of its start and hit this often. The guard now allows 192 MiB more for each queue.
+
 - **Staging the load tools no longer changes the Python that serves.** `install.sh` and
   `python -m inference_suite.staging stage` installed lm-eval and its whole dependency tree into the interpreter they
   ran under, which moved packages the framework needs: with the vLLM 0.35.0 image, `vllm serve` then exited because
@@ -520,6 +533,14 @@ it.
   `WARNING`, `<package path> names no upstream commit: ...`, says why. A
   `component_layout` entry of the rule pack may add `repository` and `tuned`, both optional; see
   [Upgrade](reference/upgrade.md#recommended-the-shipped-rule-pack-is-version-33).
+- **A server that hits a GPU fault while it boots no longer holds its cards until the boot timeout.** The rank that
+  faulted (`HSA_STATUS_ERROR_MEMORY_FAULT`, for example) never answered, the others waited for it with a busy CPU, and
+  the round ended about an hour later as `server_boot_timeout`. The server, and every client and eval of a round, now
+  runs with `HIP_SKIP_ABORT_ON_GPU_ERROR=0`, whatever the launch sets, so the runtime aborts the rank and the server
+  exits; one that is neither ready nor gone 300 s after its log reports a fault is stopped. The round ends as
+  `server_gpu_fault`, which quotes the line that reports the fault, and its test is run once more, on another node
+  where there is one: a second failure is the candidate's. A rank that faults no longer leaves a Python traceback, and
+  a server that logs only `Memory access fault by GPU node` as it dies while serving fails as `hip_runtime_error`.
 
 ## Hyperloom 1.3.0 release
 
