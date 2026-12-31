@@ -22,13 +22,13 @@ from hyperloom.measure.jit.store import BLOBS_DIR
 
 A, C, D, E, F = ("a" * 64, "c" * 64, "d" * 64, "e" * 64, "f" * 64)
 INPUTS = BuildInputs(f"sha256:{A}", f"sha256:{C}", "fakepkg", "gfx942", E, "fake/1 -DX='a b'")
-KEY = "09b087e57cdc681b3cb304808f7c120ec663d7bd9f8b79ea29beb202be3c6c09"
+INPUTS_SHA256 = "09b087e57cdc681b3cb304808f7c120ec663d7bd9f8b79ea29beb202be3c6c09"
 _INPUTS_JSON = (
     f'{{"builder_image":"sha256:{C}","component":"fakepkg","gfx":"gfx942","image":"sha256:{A}",'
     f'"native_digest":"{E}","recipe_version":"fake/1 -DX=\'a b\'","schema":"hyperloom.native-build/v1"}}'
 )
 READY = BuildRecord(
-    key=KEY,
+    key=INPUTS_SHA256,
     inputs=INPUTS,
     status="ready",
     outputs=(OutputFile("fakepkg/kernel.so", D, 38, "0755"), OutputFile("fakepkg/data.so", F, 0, "0644")),
@@ -38,14 +38,14 @@ READY = BuildRecord(
     wall_seconds=2.0,
 )
 READY_JSON = (
-    f'{{"build_seconds":1.5,"built_at":"2026-11-02T00:00:00Z","failure":"","inputs":{_INPUTS_JSON},"key":"{KEY}",'
+    f'{{"build_seconds":1.5,"built_at":"2026-11-02T00:00:00Z","failure":"","inputs":{_INPUTS_JSON},"key":"{INPUTS_SHA256}",'
     f'"outputs":[{{"mode":"0755","path":"fakepkg/kernel.so","sha256":"{D}","size":38}},'
     f'{{"mode":"0644","path":"fakepkg/data.so","sha256":"{F}","size":0}}],'
     '"schema":"hyperloom.native-build-record/v1","status":"ready",'
     '"toolchain":{"compiler":"fake","env_CC":"gcc","isolation":"uid+netns"},"wall_seconds":2.0}'
 )
 FAILED = BuildRecord(
-    key=KEY,
+    key=INPUTS_SHA256,
     inputs=INPUTS,
     status="failed",
     outputs=(),
@@ -58,7 +58,7 @@ FAILED = BuildRecord(
 FAILED_JSON = (
     '{"build_seconds":0.0,"built_at":"2026-11-02T00:00:00Z",'
     '"failure":"compile_error: the compile exited 1: src/kernel.c:1: error: stop",'
-    f'"inputs":{_INPUTS_JSON},"key":"{KEY}","outputs":[],"schema":"hyperloom.native-build-record/v1",'
+    f'"inputs":{_INPUTS_JSON},"key":"{INPUTS_SHA256}","outputs":[],"schema":"hyperloom.native-build-record/v1",'
     '"status":"failed","toolchain":{},"wall_seconds":12.125}'
 )
 
@@ -73,7 +73,7 @@ def test_the_key_is_the_hash_of_the_inputs_document() -> None:
         "native_digest": E,
         "recipe_version": "fake/1 -DX='a b'",
     }
-    assert INPUTS.key == KEY == hashlib.sha256(_INPUTS_JSON.encode()).hexdigest()
+    assert INPUTS.key == INPUTS_SHA256 == hashlib.sha256(_INPUTS_JSON.encode()).hexdigest()
 
 
 def test_the_native_digest_of_a_changed_an_added_and_a_removed_file(tmp_path: Path) -> None:
@@ -103,7 +103,7 @@ def test_the_store_keeps_an_entry_its_signature_its_log_and_its_blobs_where_a_re
     store = BuildStore(tmp_path / "store", Trust((TrustedKey(signing.public_key_pem(key), 1),), 1))
     payload = b"\x7fELF payload"
     record = BuildRecord(
-        key=KEY,
+        key=INPUTS_SHA256,
         inputs=INPUTS,
         status="ready",
         outputs=(
@@ -123,9 +123,9 @@ def test_the_store_keeps_an_entry_its_signature_its_log_and_its_blobs_where_a_re
 
     store.publish(record, staging, log, Signer(key))
 
-    entry = tmp_path / "store" / "builds" / "fakepkg" / KEY
-    assert store.entry_dir(INPUTS) == store.entry_dir_of("fakepkg", KEY) == entry
-    assert store.lock_path(INPUTS) == tmp_path / "store" / f".{KEY}.lock"
+    entry = tmp_path / "store" / "builds" / "fakepkg" / INPUTS_SHA256
+    assert store.entry_dir(INPUTS) == store.entry_dir_of("fakepkg", INPUTS_SHA256) == entry
+    assert store.lock_path(INPUTS) == tmp_path / "store" / f".{INPUTS_SHA256}.lock"
     raw = (entry / "manifest.json").read_bytes()
     assert raw == record.to_bytes()
     assert signing.verify(raw, (entry / "manifest.sig").read_text("ascii"), signing.public_key_pem(key))

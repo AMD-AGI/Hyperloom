@@ -85,7 +85,8 @@ def test_the_key_of_a_stack_names_its_image_its_recipe_and_the_sources_it_leaves
         "native_digest": "4b7dc0538fe883419694a9cda266402216e1e29534e477c4ac081a753acdd22a",
         "recipe_version": "fake/1",
     }
-    assert inputs.key == "3ae507fcfec754385c1b738c88a7ab1bc2b8ed886395463c4d84996b31870f1b"
+    sha256_of_document = "3ae507fcfec754385c1b738c88a7ab1bc2b8ed886395463c4d84996b31870f1b"
+    assert inputs.key == sha256_of_document
 
 
 def test_the_llamacpp_compile_is_a_cmake_configure_and_a_build_of_its_two_targets() -> None:
