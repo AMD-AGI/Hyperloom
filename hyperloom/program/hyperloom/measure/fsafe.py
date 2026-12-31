@@ -10,7 +10,6 @@ which makes a symlink anywhere on the path a refusal instead of a redirect. Linu
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import hashlib
 import os
@@ -66,13 +65,17 @@ def open_root(root: Path) -> int:
         raise
 
 
-@contextlib.contextmanager
-def closing(fd: int) -> Iterator[int]:
+class closing:
     """``fd`` for the length of a ``with`` block, closed when the block ends however it ends."""
-    try:
-        yield fd
-    finally:
-        os.close(fd)
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+
+    def __enter__(self) -> int:
+        return self._fd
+
+    def __exit__(self, *exc: object) -> None:
+        os.close(self._fd)
 
 
 def open_beneath(root_fd: int, rel: str) -> int:
