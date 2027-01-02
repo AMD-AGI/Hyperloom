@@ -82,6 +82,8 @@ jobs:
     name: test (py${{ matrix.python-version }} shard ${{ matrix.shard }}/12)
     needs: prepare-durations
     runs-on: ubuntu-latest
+    # Above the limit on pytest itself (the pytest step), which ends a stuck shard with its stacks in the log.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -215,8 +217,11 @@ jobs:
           # machine-readable debugging artifact (its <error> body carries the
           # full collection-error traceback that the one-line summary elides).
           export COVERAGE_FILE=".coverage.shard${SHARD}"
+          # A shard that is stuck ends after 20 minutes instead of when somebody notices. By then the process that is
+          # stuck has written where (scripts/ci_stacks.py).
           set +e
-          python -m pytest -p scripts.ci_durations "${PARGS[@]}" --group "${SHARD}" "${SPLIT_ARGS[@]}" \
+          timeout --signal=KILL 1200 \
+            python -m pytest -p scripts.ci_durations -p scripts.ci_stacks "${PARGS[@]}" --group "${SHARD}" "${SPLIT_ARGS[@]}" \
             --store-durations --clean-durations --durations-path ".test_durations.shard${SHARD}" \
             --junitxml="pytest-junit.shard${SHARD}.xml" \
             --cov-fail-under=0 -rfE "${EXTRA[@]}" 2>&1 | tee pytest-output.log
@@ -225,6 +230,13 @@ jobs:
           # solely by this.
           PYTEST_RC="${PIPESTATUS[0]}"
           set -e
+          # At its limit GNU timeout ends with 137, the one newer Ubuntu images ship with 124.
+          if [ "$PYTEST_RC" -eq 137 ] || [ "$PYTEST_RC" -eq 124 ]; then
+            echo "::error title=shard-stuck::Shard ${SHARD} did not end within its time limit; the log and the uploaded pytest-output.log end with where its processes were."
+          fi
+          if grep -q 'most recent call first' pytest-stacks.*.txt; then
+            cat pytest-stacks.*.txt | tee -a pytest-output.log
+          fi
           exit "$PYTEST_RC"
 
       - name: Record shard outcome

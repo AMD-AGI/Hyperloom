@@ -414,6 +414,8 @@ pytest_ci_args = [
     "--cov=.", "--cov-report=",
     # A worker that runs out of tests takes some from the other, so a shard does not end on one worker's long tests.
     "--dist", "worksteal",
+    # The slowest tests of the shard.
+    "--durations=15",
 ]
 # In-runner pytest-xdist workers per shard job.
 xdist_workers = 2
