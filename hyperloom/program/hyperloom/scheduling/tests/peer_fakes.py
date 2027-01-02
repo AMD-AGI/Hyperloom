@@ -187,6 +187,8 @@ class VirtualClock:
             seen = self._activity
             for _ in range(SETTLE_YIELDS):
                 await asyncio.sleep(0)
+            if not self._holds and seen != self._activity:
+                continue  # not quiet, and nothing in flight to wait for
             await asyncio.sleep(SETTLE_REAL_SECONDS)
             if not self._holds and seen == self._activity:
                 self._wake_earliest()
@@ -209,6 +211,7 @@ class HeldGitRepo(GitExperimentRepo):
     def __init__(self, path: Path, blobs: BlobStore, time: VirtualClock) -> None:
         super().__init__(path, blobs)
         self.time = time
+        self._branches = path.resolve() / "refs" / "heads"
 
     async def init_root(self, recipe: Recipe) -> str:
         async with self.time.held():
@@ -227,8 +230,16 @@ class HeldGitRepo(GitExperimentRepo):
             await super().create_branch(branch, at_commit)
 
     async def head(self, branch: str) -> str:
-        async with self.time.held():
-            return await super().head(branch)
+        """The commit ``branch`` is at, read from the file git keeps it in, which git replaces whole when the branch moves.
+
+        A session asks for its heads every few virtual seconds, so a git process for each answer is most of what its
+        test takes. A branch git keeps no file of its own for is git's to answer."""
+
+        try:
+            return (self._branches / branch).read_text(encoding="ascii").strip()
+        except FileNotFoundError:
+            async with self.time.held():
+                return await super().head(branch)
 
     async def commit(self, branch: str, parent: str, recipe: Recipe, message: str) -> str:
         async with self.time.held():
