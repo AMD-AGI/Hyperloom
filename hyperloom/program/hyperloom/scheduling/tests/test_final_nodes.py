@@ -25,6 +25,7 @@ from hyperloom.scheduling.final_nodes import Anchor, session_anchor
 from hyperloom.scheduling.final_steps import FinalRecords
 from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT
 from hyperloom.scheduling.tests.test_final import METRIC, WORKLOAD, AgentXRefusingGate, Bench, _row
+from hyperloom.scheduling.tests.test_final_steps import gate_waits_on_the_bench_s_clock  # noqa: F401
 from hyperloom.session.requests import SessionChecks
 
 #: The node the session began on, and the one it was carried to.
