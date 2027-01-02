@@ -59,7 +59,7 @@ def test_matrix_uses_one_resolved_duration_seed():
     assert resolve["with"]["lookup-only"] is True
     assert resolve["with"]["restore-keys"].strip() == "test-durations-v1-"
     assert "cache-matched-key" in select["env"]["MATCHED_KEY"]
-    assert test_job["needs"] == "prepare-durations"
+    assert "prepare-durations" in test_job["needs"]
     assert restore["if"] == "needs.prepare-durations.outputs.key != 'cold-cache'"
     assert restore["with"]["key"] == "${{ needs.prepare-durations.outputs.key }}"
     assert "restore-keys" not in restore["with"]

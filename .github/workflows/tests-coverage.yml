@@ -50,9 +50,8 @@ jobs:
     uses: ./.github/workflows/code-changes.yml
 
   prepare-durations:
+    # Beside ``changes``, not after it: the lookup takes seconds, and the shards wait for both.
     name: select test duration seed
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     outputs:
       key: ${{ steps.select.outputs.key }}
@@ -80,7 +79,8 @@ jobs:
   # ---------------------------------------------------------------------------
   test:
     name: test (py${{ matrix.python-version }} shard ${{ matrix.shard }}/12)
-    needs: prepare-durations
+    needs: [changes, prepare-durations]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # Above the limit on pytest itself (the pytest step), which ends a stuck shard with its stacks in the log.
     timeout-minutes: 30

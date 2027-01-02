@@ -146,8 +146,8 @@ def test_coverage_reports_on_every_event_and_measures_only_code():
 
 def test_shards_run_only_for_code():
     jobs = _jobs("tests-coverage.yml")
-    assert jobs["prepare-durations"]["if"] == CODE
-    assert jobs["test"]["needs"] == "prepare-durations"
+    assert jobs["test"]["if"] == CODE
+    assert jobs["test"]["needs"] == ["changes", "prepare-durations"]
 
 
 def test_ruff_runs_on_every_event_the_inspector_frontend_on_its_changes_and_the_other_lint_jobs_on_code():
