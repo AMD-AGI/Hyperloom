@@ -29,7 +29,9 @@ def step(job: str, name: str) -> dict:
 
 def test_the_matrix_lists_every_configured_shard():
     total = CONFIG["tool"]["hyperloom"]["tests_coverage"]["total_shards"]
-    assert WORKFLOW["jobs"]["test"]["strategy"]["matrix"]["shard"] == list(range(1, total + 1))
+    job = WORKFLOW["jobs"]["test"]
+    assert job["strategy"]["matrix"]["shard"] == list(range(1, total + 1))
+    assert f"matrix.shard }}}}/{total})" in job["name"]
 
 
 @pytest.mark.parametrize(
