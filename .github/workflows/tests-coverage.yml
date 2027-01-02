@@ -132,6 +132,15 @@ jobs:
           fi
           printf 'Using test duration seed: %s\n' "$SEED_KEY"
 
+      # Every worker of every shard collects the whole suite, and pytest rewrites the asserts of each test module it
+      # collects. It keeps the result with the hash of the module's source and uses it only for that source, so the
+      # modules of another commit are safe to start from. Saved by the main run the duration seed comes from.
+      - name: Restore rewritten test modules
+        uses: actions/cache/restore@v6
+        with:
+          path: "**/__pycache__/*-pytest-*.pyc"
+          key: rewritten-tests-py${{ matrix.python-version }}-${{ needs.prepare-durations.outputs.key }}
+
       # The agent isolation tests launch real bubblewrap sandboxes as the runner user: install bubblewrap (refreshing
       # the apt index only when the cached one cannot), and let a user namespace an unprivileged process makes hold
       # capabilities (kernel.apparmor_restrict_unprivileged_userns=1 on the image), or bubblewrap cannot write its id map.
@@ -233,6 +242,14 @@ jobs:
             cat pytest-stacks.*.txt | tee -a pytest-output.log
           fi
           exit "$PYTEST_RC"
+
+      - name: Save rewritten test modules
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.pytest.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: "**/__pycache__/*-pytest-*.pyc"
+          # The key of the duration seed this run publishes, so a run that selects that seed finds these.
+          key: rewritten-tests-py${{ matrix.python-version }}-test-durations-v1-${{ github.run_id }}
 
       - name: Record shard outcome
         if: always()
