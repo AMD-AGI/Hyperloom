@@ -101,21 +101,16 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-          # Cache the pip download/wheel cache keyed on the dependency spec, so
-          # the per-shard installs (this job runs total_shards x python-version
-          # times) don't re-download every run. Cache miss just falls back to a
-          # normal install.
-          cache: 'pip'
-          cache-dependency-path: pyproject.toml
 
+      # No package cache: uv downloads and links everything in less time than restoring its cache takes.
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
+          pip install "uv==0.14.0"
           # A CPU-only torch, for ruppell's test that drives its hooks on a model. It is not in
           # the ``test`` extra: from the default index the same name is a build with accelerator libraries,
           # several times the size. Pinned to a release that has a wheel for each Python of the matrix.
-          pip install "torch==2.14.1" --index-url https://download.pytorch.org/whl/cpu
-          pip install -e ".[test,ci]"
+          uv pip install --system "torch==2.14.1" --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --system -e ".[test,ci]"
 
       # All shards, including partial reruns, must use the same immutable key.
       - name: Restore selected test durations
