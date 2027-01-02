@@ -4,6 +4,7 @@
 import json
 import os
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ from hyperloom.specialist.backends.claude import ALLOWED_TOOLS, TOOLS
 from hyperloom.specialist.backends.codex import MODULE as CODEX_CLI
 from hyperloom.specialist.backends.dsh import MODULE as DSH_CLI
 from hyperloom.specialist.backends.base import IMPORT_ROOTS
+from hyperloom.specialist.tests.test_specialist_agent_sandbox import _until
 
 #: What a bridge is told to import the app from: every folder the checkout holds packages in, this package's first.
 APP_IMPORTS = os.pathsep.join(map(str, IMPORT_ROOTS))
@@ -301,7 +303,7 @@ async def test_a_run_past_its_time_is_killed_with_what_it_started(tmp_path: Path
     assert [recorded.tokens for recorded in usage.recorded] == [TokenCounts(10, 40)]
     assert child.exists()
     for pid in (json.loads(record.read_text(encoding="utf-8"))["pid"], int(child.read_text(encoding="utf-8"))):
-        assert _ended(pid)
+        await _until(partial(_ended, pid))  # a killed process is there until the kernel has run its exit
 
 
 def _ended(pid: int) -> bool:

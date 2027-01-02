@@ -717,8 +717,8 @@ async def test_a_keep_after_one_the_branch_committed_imports_only_its_own_change
 
 
 async def test_an_import_waits_while_the_last_one_is_measured_or_judged(tmp_path: Path) -> None:
-    later = [0.0]
-    rig = await _rig(tmp_path, Agent(tail=30.0), clock=lambda: time.time() + later[0])
+    now = [time.time()]  # the session's time stands still, so the import is being judged until the test moves it
+    rig = await _rig(tmp_path, Agent(tail=30.0), clock=lambda: now[0])
 
     await rig.session.preflight()
     running = asyncio.create_task(rig.session.run())
@@ -727,7 +727,7 @@ async def test_an_import_waits_while_the_last_one_is_measured_or_judged(tmp_path
     await rig.toolbox_blackboard.write_result(result("r1"))
     await asyncio.sleep(0.2)
     assert len(rig.toolbox.requests) == 1
-    later[0] = 1.0
+    now[0] = time.time() + 1.0
     await _until(lambda: len(rig.toolbox.requests) == 2, "the import once the first one is judged")
 
     await rig.session.stop()

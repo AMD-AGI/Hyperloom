@@ -12,7 +12,7 @@ name: Tests with Coverage
 # Pytest argv for CI lives in ``pyproject.toml`` -> ``[tool.hyperloom.tests_coverage]``.
 # This workflow reads that table with inline Python.
 #
-# Parallelism has two independent layers so a 2-vCPU GitHub runner is not the
+# Parallelism has two independent layers so one GitHub runner is not the
 # ceiling:
 #   1. Cross-job sharding (pytest-split): the suite is split into
 #      ``total_shards`` groups, one GitHub job each (matrix ``shard`` axis).
@@ -50,9 +50,8 @@ jobs:
     uses: ./.github/workflows/code-changes.yml
 
   prepare-durations:
+    # Beside ``changes``, not after it: the lookup takes seconds, and the shards wait for both.
     name: select test duration seed
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     outputs:
       key: ${{ steps.select.outputs.key }}
@@ -79,9 +78,12 @@ jobs:
   # file. No gate here -- a single shard's coverage is intentionally incomplete.
   # ---------------------------------------------------------------------------
   test:
-    name: test (py${{ matrix.python-version }} shard ${{ matrix.shard }}/6)
-    needs: prepare-durations
+    name: test (py${{ matrix.python-version }} shard ${{ matrix.shard }}/12)
+    needs: [changes, prepare-durations]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    # Above the limit on pytest itself (the pytest step), which ends a stuck shard with its stacks in the log.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -89,7 +91,7 @@ jobs:
         # NOTE: keep this list length in sync with ``total_shards`` in
         # pyproject.toml ([tool.hyperloom.tests_coverage]). GitHub matrices
         # cannot read that value dynamically, so it is mirrored here.
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     env:
       # The agent isolation tests (real bubblewrap sandboxes) fail here instead of skipping when they cannot run.
       HYPERLOOM_REQUIRE_ISOLATION_TESTS: "1"
@@ -99,21 +101,16 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
-          # Cache the pip download/wheel cache keyed on the dependency spec, so
-          # the per-shard installs (this job runs total_shards x python-version
-          # times) don't re-download every run. Cache miss just falls back to a
-          # normal install.
-          cache: 'pip'
-          cache-dependency-path: pyproject.toml
 
+      # No package cache: uv downloads and links everything in less time than restoring its cache takes.
       - name: Install dependencies
         run: |
-          pip install --upgrade pip
+          pip install "uv==0.14.0"
           # A CPU-only torch, for ruppell's test that drives its hooks on a model. It is not in
           # the ``test`` extra: from the default index the same name is a build with accelerator libraries,
           # several times the size. Pinned to a release that has a wheel for each Python of the matrix.
-          pip install "torch==2.14.1" --index-url https://download.pytorch.org/whl/cpu
-          pip install -e ".[test,ci]"
+          uv pip install --system "torch==2.14.1" --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --system -e ".[test,ci]"
 
       # All shards, including partial reruns, must use the same immutable key.
       - name: Restore selected test durations
@@ -134,6 +131,15 @@ jobs:
             exit 1
           fi
           printf 'Using test duration seed: %s\n' "$SEED_KEY"
+
+      # Every worker of every shard collects the whole suite, and pytest rewrites the asserts of each test module it
+      # collects. It keeps the result with the hash of the module's source and uses it only for that source, so the
+      # modules of another commit are safe to start from. Saved by the main run the duration seed comes from.
+      - name: Restore rewritten test modules
+        uses: actions/cache/restore@v6
+        with:
+          path: "**/__pycache__/*-pytest-*.pyc"
+          key: rewritten-tests-py${{ matrix.python-version }}-${{ needs.prepare-durations.outputs.key }}
 
       # The agent isolation tests launch real bubblewrap sandboxes as the runner user: install bubblewrap (refreshing
       # the apt index only when the cached one cannot), and let a user namespace an unprivileged process makes hold
@@ -215,8 +221,11 @@ jobs:
           # machine-readable debugging artifact (its <error> body carries the
           # full collection-error traceback that the one-line summary elides).
           export COVERAGE_FILE=".coverage.shard${SHARD}"
+          # A shard that is stuck ends after 20 minutes instead of when somebody notices. By then the process that is
+          # stuck has written where (scripts/ci_stacks.py).
           set +e
-          python -m pytest -p scripts.ci_durations "${PARGS[@]}" --group "${SHARD}" "${SPLIT_ARGS[@]}" \
+          timeout --signal=KILL 1200 \
+            python -m pytest -p scripts.ci_durations -p scripts.ci_stacks "${PARGS[@]}" --group "${SHARD}" "${SPLIT_ARGS[@]}" \
             --store-durations --clean-durations --durations-path ".test_durations.shard${SHARD}" \
             --junitxml="pytest-junit.shard${SHARD}.xml" \
             --cov-fail-under=0 -rfE "${EXTRA[@]}" 2>&1 | tee pytest-output.log
@@ -225,7 +234,22 @@ jobs:
           # solely by this.
           PYTEST_RC="${PIPESTATUS[0]}"
           set -e
+          # At its limit GNU timeout ends with 137, the one newer Ubuntu images ship with 124.
+          if [ "$PYTEST_RC" -eq 137 ] || [ "$PYTEST_RC" -eq 124 ]; then
+            echo "::error title=shard-stuck::Shard ${SHARD} did not end within its time limit; the log and the uploaded pytest-output.log end with where its processes were."
+          fi
+          if grep -q 'most recent call first' pytest-stacks.*.txt; then
+            cat pytest-stacks.*.txt | tee -a pytest-output.log
+          fi
           exit "$PYTEST_RC"
+
+      - name: Save rewritten test modules
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.shard == 1 && steps.pytest.outcome == 'success'
+        uses: actions/cache/save@v6
+        with:
+          path: "**/__pycache__/*-pytest-*.pyc"
+          # The key of the duration seed this run publishes, so a run that selects that seed finds these.
+          key: rewritten-tests-py${{ matrix.python-version }}-test-durations-v1-${{ github.run_id }}
 
       - name: Record shard outcome
         if: always()
@@ -658,8 +682,13 @@ jobs:
           # A PR's .gitattributes could mark *.py ``-diff`` (binary), hiding its
           # lines from diff-cover; info/attributes takes precedence over it.
           attrs="$(git rev-parse --git-path info/attributes)"; mkdir -p "$(dirname "$attrs")"; echo '*.py diff' >> "$attrs"
-          # fail_under is the total gate's job; the XML is only diff-cover's input.
-          coverage xml -o coverage.xml --fail-under=0
+          # diff-cover reads the changed files alone, so only they go into its input; every file does when a changed
+          # name could be read as a pattern or a list, or when none of them is measured (coverage then fails).
+          mapfile -t changed < <(git diff --name-only --diff-filter=d HEAD^1 HEAD -- '*.py')
+          include="$(IFS=,; printf '%s' "${changed[*]}")"
+          if [[ "$(printf '%s' "${changed[@]}")" =~ [^A-Za-z0-9_./-] ]]; then include=""; fi
+          # fail_under is the total gate's job.
+          coverage xml -o coverage.xml --fail-under=0 --include="$include" || coverage xml -o coverage.xml --fail-under=0
           set +e
           diff-cover coverage.xml --compare-branch="$(git rev-parse HEAD^1)" --fail-under=80 --format markdown:diff-cover.md
           rc=$?

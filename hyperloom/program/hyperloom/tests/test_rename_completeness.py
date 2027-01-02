@@ -148,11 +148,15 @@ def test_the_old_package_directory_is_gone(root: Path) -> None:
 
 def test_nothing_imports_the_deleted_single_branch_packages(root: Path) -> None:
     found: list[str] = []
+    last_names = {deleted.rpartition(".")[2] for deleted in _DELETED}
     for rel in _tracked(root):
         if not rel.endswith(".py"):
             continue
+        source = (root / rel).read_text(encoding="utf-8")
+        if not any(name in source for name in last_names):
+            continue  # an import of a deleted package spells its last name, so there is nothing to parse for
         try:
-            tree = ast.parse((root / rel).read_text(encoding="utf-8"))
+            tree = ast.parse(source)
         except SyntaxError:  # a shipped example that is not Python 3 source imports nothing of ours
             continue
         for node in ast.walk(tree):

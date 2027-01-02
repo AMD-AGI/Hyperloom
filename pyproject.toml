@@ -412,12 +412,15 @@ fail_under = 90
 pytest_ci_args = [
     "-m", "not targeted_build_e2e and not upstream_sources",
     "--cov=.", "--cov-report=",
+    # A worker that runs out of tests takes some from the other, so a shard does not end on one worker's long tests.
+    "--dist", "worksteal",
+    # The slowest tests of the shard.
+    "--durations=15",
 ]
-# In-runner pytest-xdist workers per shard job (``-n auto`` yields 1 on the
-# 2-vCPU GitHub runner, so pin it).
+# In-runner pytest-xdist workers per shard job.
 xdist_workers = 2
 # GitHub matrix shards the suite is split across (pytest-split).
-total_shards = 6
+total_shards = 12
 
 # White-box code-metrics gate: ``scripts/code_metrics.py``, run by
 # ``.github/workflows/code-metrics.yml``. Each number below carries its reason.

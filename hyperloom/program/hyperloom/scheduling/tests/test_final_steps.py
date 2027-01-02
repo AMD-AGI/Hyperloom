@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from hyperloom.contracts.blackboard import Role
 from hyperloom.contracts.gate import RegressionOutcome, ResultUnverified
 from hyperloom.contracts.measurement import FailureClass, Purpose, TestKind, TestRequest, TestResult, Validity
+from hyperloom.rulegate import regression
 from hyperloom.scheduling.final import FinalSelector
 from hyperloom.scheduling.final_candidates import FinalCandidates
 from hyperloom.scheduling.final_root import COLD_START
@@ -35,7 +38,7 @@ from hyperloom.scheduling.final_steps import (
     session_state,
 )
 from hyperloom.scheduling.tests.peer_fakes import MAIN_POINT, FakeRegressionCheck
-from hyperloom.scheduling.tests.test_final import AGENTX, CONC, STATE, Bench, CrashedSweepTests, _row
+from hyperloom.scheduling.tests.test_final import AGENTX, CONC, STATE, Bench, CrashedSweepTests, Curves, _row
 from hyperloom.session.layout import FINAL_DIR
 from hyperloom.session.requests import SessionTests
 from hyperloom.toolbox.tests.fake_model import Fate
@@ -46,6 +49,27 @@ FIRST, OTHER = "node-a", "node-b"
 TEST_SECONDS = 600.0
 CURVES = {frozenset({"i1"}): {MAIN_POINT: 1040.0, 128: 1040.0}}
 TWO_CURVES = {**CURVES, frozenset({"c7"}): {MAIN_POINT: 1060.0, 128: 1060.0}}
+
+
+@pytest.fixture(autouse=True)
+def gate_waits_on_the_bench_s_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule gate's wait for a test's record passes on the clock of the bench the test built, not in real time."""
+
+    build = Bench.build
+
+    async def built(bench: Bench, curves: Curves) -> Bench:
+        monkeypatch.setattr(regression, "sleep", bench.time.sleep)
+        return await build(bench, curves)
+
+    monkeypatch.setattr(Bench, "build", built)
+
+
+@pytest.fixture
+async def records_read_in_turn() -> None:
+    """FINAL starts a candidate's steps together, and each reads its record on a thread of the loop before it asks the
+    window for time. With one thread they ask in the order FINAL started them, not in the order the threads ended."""
+
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
 
 
 class HeldSweepTests(SessionTests):
@@ -99,14 +123,25 @@ def _records(bench: Bench, attempt: str = f"{STATE}-1") -> dict[str, dict]:
     return {path.stem: json.loads(path.read_text()) for path in sorted(directory.glob("*.json"))}
 
 
+async def _root_done(bench: Bench) -> bool:
+    """Whether FINAL is done with the root's test: its start is kept, or it ended without measuring. FINAL asks for it
+    beside the candidate's tests, so those can end before it has ended, or before it is asked for."""
+
+    if (_final(bench) / CHECKS_DIR / f"{STATE}-1" / bench.root / f"{COLD_START.name}.json").exists():
+        return True
+    observer = bench.handle(Role.OBSERVER)
+    results = [(await observer.record(request_id)).result for request_id in bench.root_starts()]
+    return any(result is not None and result.validity is not Validity.SUCCEEDED for result in results)
+
+
 async def _cut_with_its_sweep_under_way(bench: Bench, node: str = FIRST) -> None:
-    """A FINAL of the integration head on ``node`` that is cancelled once its reproduction and its regression set
-    ended, its sweep still running."""
+    """A FINAL of the integration head on ``node`` that is cancelled once its reproduction, its regression set and the
+    root's test beside them ended, its sweep still running."""
 
     measuring = bench.tests
     bench.tests = HeldSweepTests(bench.toolbox, bench.time.clock)
     selecting = asyncio.ensure_future(_selector(bench, node).select(_candidates(bench)))
-    while set(_records(bench)) != {REPRODUCTION, REGRESSION}:
+    while set(_records(bench)) != {REPRODUCTION, REGRESSION} or not await _root_done(bench):
         await asyncio.sleep(0)
     selecting.cancel()
     with pytest.raises(asyncio.CancelledError):
@@ -253,6 +288,7 @@ async def test_a_step_that_ended_without_an_answer_runs_again(tmp_path: Path) ->
     assert set(_records(bench)) == {REPRODUCTION, REGRESSION, SWEEP}
 
 
+@pytest.mark.usefixtures("records_read_in_turn")
 async def test_an_accuracy_test_left_or_kept_by_a_leg_is_run_once(tmp_path: Path) -> None:
     """The first leg has time for the reproduction alone and leaves the accuracy test; the second runs it and is cut
     before FINAL chooses; the third, on another node, reads the score back."""

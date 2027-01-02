@@ -440,7 +440,8 @@ _PLANTS = [
     pytest.param(_alternate_refs, "", id="alternate-refs-command"),
     pytest.param(_verifies("openpgp", "gpg.program"), "", id="verify-gpg-program"),
     pytest.param(_verifies("openpgp", "gpg.openpgp.program"), "", id="verify-gpg-openpgp-program"),
-    pytest.param(_verifies("ssh", "gpg.ssh.program"), "", id="verify-gpg-ssh-program"),
+    # git hands the commit to the ssh program without ignoring SIGPIPE, so a program that ends unread can end git too.
+    pytest.param(_verifies("ssh", "gpg.ssh.program"), None, id="verify-gpg-ssh-program"),
     pytest.param(_verifies("x509", "gpg.x509.program"), "", id="verify-gpg-x509-program"),
     pytest.param(_shows_signature, "signed", id="log-show-signature"),
     pytest.param(_signs("commit.gpgSign", "commit", "-qm", "c"), "", id="sign-commit"),

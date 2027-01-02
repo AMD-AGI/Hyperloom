@@ -29,7 +29,9 @@ def step(job: str, name: str) -> dict:
 
 def test_the_matrix_lists_every_configured_shard():
     total = CONFIG["tool"]["hyperloom"]["tests_coverage"]["total_shards"]
-    assert WORKFLOW["jobs"]["test"]["strategy"]["matrix"]["shard"] == list(range(1, total + 1))
+    job = WORKFLOW["jobs"]["test"]
+    assert job["strategy"]["matrix"]["shard"] == list(range(1, total + 1))
+    assert f"matrix.shard }}}}/{total})" in job["name"]
 
 
 @pytest.mark.parametrize(
@@ -57,7 +59,7 @@ def test_matrix_uses_one_resolved_duration_seed():
     assert resolve["with"]["lookup-only"] is True
     assert resolve["with"]["restore-keys"].strip() == "test-durations-v1-"
     assert "cache-matched-key" in select["env"]["MATCHED_KEY"]
-    assert test_job["needs"] == "prepare-durations"
+    assert "prepare-durations" in test_job["needs"]
     assert restore["if"] == "needs.prepare-durations.outputs.key != 'cold-cache'"
     assert restore["with"]["key"] == "${{ needs.prepare-durations.outputs.key }}"
     assert "restore-keys" not in restore["with"]
@@ -102,19 +104,40 @@ def test_seed_selection_records_cold_miss_separately(matched, tmp_path):
     assert output.read_text() == f"key={matched or 'cold-cache'}\n"
 
 
-def test_a_failing_shard_exits_with_pytests_code_through_tee(tmp_path):
-    command = next(item for item in WORKFLOW["jobs"]["test"]["steps"] if item.get("id") == "pytest")["run"]
+def _run_the_pytest_step(tmp_path: Path, command: str, pytest_stand_in: str) -> subprocess.CompletedProcess[str]:
     (tmp_path / "pyproject.toml").write_text((ROOT / "pyproject.toml").read_text(encoding="utf-8"), encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    (bin_dir / "python").write_text("#!/bin/sh\necho 'FAILED test_x.py::test_y'\nexit 3\n", encoding="utf-8")
+    (bin_dir / "python").write_text(pytest_stand_in, encoding="utf-8")
     (bin_dir / "python3").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
     for shim in bin_dir.iterdir():
         shim.chmod(0o755)
     env = dict(os.environ, PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", SHARD="1")
-    result = subprocess.run(["bash", "-c", command], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    return subprocess.run(["bash", "-c", command], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+
+
+def _pytest_command() -> str:
+    return next(item for item in WORKFLOW["jobs"]["test"]["steps"] if item.get("id") == "pytest")["run"]
+
+
+def test_a_failing_shard_exits_with_pytests_code_through_tee(tmp_path):
+    stand_in = "#!/bin/sh\necho 'FAILED test_x.py::test_y'\nexit 3\n"
+    result = _run_the_pytest_step(tmp_path, _pytest_command(), stand_in)
     assert result.returncode == 3, result.stdout + result.stderr
     assert "FAILED test_x.py::test_y" in (tmp_path / "pytest-output.log").read_text(encoding="utf-8")
+
+
+def test_a_stuck_shard_says_where_it_was_and_fails_before_the_job_is_cut(tmp_path):
+    command, limit = _pytest_command(), "--signal=KILL 1200 "
+    assert command.count(limit) == 1
+    assert 1200 < WORKFLOW["jobs"]["test"]["timeout-minutes"] * 60
+
+    stuck = "#!/bin/sh\necho 'Thread 0x1 (most recent call first):' > pytest-stacks.gw0.txt\nexec sleep 25\n"
+    result = _run_the_pytest_step(tmp_path, command.replace(limit, "--signal=KILL 1 "), stuck)
+
+    assert result.returncode in {124, 137}, result.stdout + result.stderr
+    assert "title=shard-stuck" in result.stdout
+    assert "most recent call first" in (tmp_path / "pytest-output.log").read_text(encoding="utf-8")
 
 
 def test_failed_shards_and_missing_data_still_fail():
