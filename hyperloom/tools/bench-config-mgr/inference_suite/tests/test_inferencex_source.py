@@ -81,14 +81,20 @@ def _agentx(model: str, *, concurrencies, framework: str = "sglang", board: str 
 
 def every_point(bundle: RepoBundle) -> tuple[InferencexPoint, ...]:
     """Every point of ``bundle``, as the queries for each model and framework its master config names see them on each
-    board its runner config labels."""
-    master = yaml.safe_load(bundle.text(MASTER))
-    boards = [label for label in yaml.safe_load(bundle.text(RUNNERS))["labels"] if ":" not in label]
+    board its runner config labels.
+
+    The queries are hundreds and read the same two documents, so the documents are parsed once for all of them."""
+    documents = {path: yaml.safe_load(bundle.text(path)) for path in (MASTER, RUNNERS)}
+    boards = [label for label in documents[RUNNERS]["labels"] if ":" not in label]
     served: dict[str, InferencexPoint] = {}
-    for model, framework in sorted({(entry["model"], entry["framework"]) for entry in master.values()}):
-        for board in boards:
-            query = _fixed(model, framework=framework, board=board)
-            served.update((point.key, point) for point in served_points(query, bundle).points)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(inferencex, "_yaml_mapping", lambda _bundle, path: documents[path])
+        for model, framework in sorted({(each["model"], each["framework"]) for each in documents[MASTER].values()}):
+            for board in boards:
+                query = _fixed(model, framework=framework, board=board)
+                served.update((point.key, point) for point in served_points(query, bundle).points)
+    for path, document in documents.items():
+        assert document == yaml.safe_load(bundle.text(path)), f"a query changed {path} for the queries after it"
     return tuple(served.values())
 
 
